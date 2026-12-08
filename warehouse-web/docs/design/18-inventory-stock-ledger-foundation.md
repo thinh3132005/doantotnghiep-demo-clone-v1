@@ -1,0 +1,9 @@
+# 18 — Nền sổ tồn của Kho theo điểm và lô
+
+**Trạng thái:** Lát BE đầu tiên của nghiệp vụ Kho. Căn cứ đặc tả 0.72, FR-01, FR-03–05, FR-07, FR-24; thiết kế 04, 13, 16 và 17. Không thay đổi nghiệp vụ đã chốt hoặc tự đặt ngưỡng QC.
+
+- `StockPosition` lưu số dư hiện tại theo cặp điểm tồn–`StockLot`. Lô tham chiếu SKU chuẩn của Bán hàng. `physical`, `reserved`, `quarantined` dùng `NUMERIC(18,6)`; `available = physical - reserved - quarantined`. Cơ sở dữ liệu từ chối lượng âm, giữ/cách ly vượt tồn thực tế và hai vị thế trùng điểm–lô. Cách ly là một phần của tồn thực tế, không cộng thêm vào tồn.
+- `StockLedgerEntry` ghi delta của ba lượng trên cùng điểm–lô, thời điểm, tác nhân tài khoản hoặc hệ thống, lý do và tham chiếu nghiệp vụ. Bản ghi sổ chỉ bổ sung qua ứng dụng; dịch vụ `apply_stock_change` khóa vị thế, kiểm tra bước lượng SKU, cập nhật số dư, ghi sổ và `AuditEntry` trong cùng một giao dịch PostgreSQL. Nếu một bước thất bại, toàn bộ thay đổi rollback.
+- `read_stock_snapshot` trả số dư theo từng lô và tổng SKU tại một điểm. Đây là hàm đọc nội bộ, chưa phải API cho khu vận hành Kho hoặc trang tổng quan Admin. Bên gọi phải kiểm tra quyền đọc theo hồ sơ, thao tác và phạm vi điểm trước khi đưa dữ liệu ra client.
+- Dịch vụ ghi là primitive nội bộ, **không** thay cho luồng nhận hàng, duyệt QC, giữ toàn giỏ, bàn giao, kiểm kê hay điều chuyển. Mỗi luồng phải kiểm tra điều kiện nghiệp vụ và chống lặp trước khi gọi. Không gọi primitive này trực tiếp từ trình duyệt hoặc coi một `StockLot` mới là hàng khả dụng.
+- `incoming` chưa thuộc vị thế điểm–lô này: PO hoặc điều chuyển đang về có thể chưa gắn với một lô đã nhận tại điểm đích. Luồng mua/điều chuyển sẽ ghi nhận đang về theo chứng từ và chỉ tăng tồn thực tế đích khi nhận. API/FE đọc tồn dùng phiên Django và mã thao tác `inventory.view_stock` được cấp rõ theo hồ sơ và điểm; không cấp quyền từ cờ `is_staff`/`is_superuser`.

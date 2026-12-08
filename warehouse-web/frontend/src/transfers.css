@@ -1,0 +1,12 @@
+.transfers-workspace .qcw-table {
+  min-width: 760px;
+}
+
+.transfers-workspace .qcw-table th,
+.transfers-workspace .qcw-table .qcw-button {
+  white-space: nowrap;
+}
+
+.transfers-workspace .qcw-table td:first-child {
+  min-width: 210px;
+}

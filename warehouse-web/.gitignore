@@ -1,0 +1,26 @@
+# Ghi chú trao đổi nội bộ chưa thuộc baseline chia sẻ
+docs/specs/ghi-chu-trao-doi-giang-vien.txt
+
+# Cấu hình cục bộ và bí mật
+.env
+.env.*
+!.env.example
+.local_emails/
+.private_qc/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Frontend
+node_modules/
+dist/
+build/
+
+# Dữ liệu và kết quả lớn tạo trong quá trình nghiên cứu
+data/raw/
+data/processed/
+artifacts/

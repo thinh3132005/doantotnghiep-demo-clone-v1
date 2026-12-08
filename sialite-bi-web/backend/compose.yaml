@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sialite_db
+      POSTGRES_USER: sialite_user
+      POSTGRES_PASSWORD: sialite_password
+    ports:
+      - "5437:5432"
+    volumes:
+      - sialite_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sialite_user -d sialite_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://sialite_user:sialite_password@db:5432/sialite_db
+      SECRET_KEY: ${SECRET_KEY:-sialite-graduation-thesis-secret-key-2026}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TEAMMATE_SALES_API_URL: ${TEAMMATE_SALES_API_URL:-}
+      TEAMMATE_INVENTORY_API_URL: ${TEAMMATE_INVENTORY_API_URL:-}
+      TEAMMATE_WEBHOOK_SECRET: ${TEAMMATE_WEBHOOK_SECRET:-sialite-shared-webhook-2026}
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://sialite_user:sialite_password@db:5432/sialite_db
+    command: ["python", "-m", "app.worker", "--interval", "3600"]
+
+  frontend:
+    build:
+      context: ../../free-react-tailwind-admin-dashboard-main/free-react-tailwind-admin-dashboard-main
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  sialite_pgdata:
