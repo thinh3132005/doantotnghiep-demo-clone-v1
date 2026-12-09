@@ -1,17 +1,12 @@
 const TOKEN_KEY = "retailpro_token";
 const LEGACY_SERVER_KEY = "retailpro_server_url";
 
-// Public HTTPS backend endpoint (configure via VITE_DEFAULT_SERVER_URL in .env)
+// Permanent Cloud HTTPS backend endpoint on Render.com + Neon PostgreSQL (24/7 on 4G/5G & any Wi-Fi)
 export const PUBLIC_API_BASE_URL =
   (import.meta.env.VITE_DEFAULT_SERVER_URL as string | undefined)?.trim() ||
-  "http://localhost:8010";
+  "https://retailpro-pos-web.onrender.com";
 
-// Optional local LAN fallback if public tunnel is temporarily offline on same Wi-Fi
-const LAN_FALLBACK_URL =
-  (import.meta.env.VITE_LAN_FALLBACK_URL as string | undefined)?.trim() ||
-  "http://localhost:8010";
-
-// Clear any legacy manually-saved LAN IP so older APK installs immediately switch to automatic HTTPS
+// Clear any legacy manually-saved LAN IP so older APK installs immediately switch to permanent cloud HTTPS
 try {
   localStorage.removeItem(LEGACY_SERVER_KEY);
 } catch {
@@ -41,25 +36,32 @@ export function setToken(token: string | null) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+// Silently warm up Render Free instance as soon as the Android APK opens
+if (isNativeApp()) {
+  fetch(resolveApiUrl("/api/health", PUBLIC_API_BASE_URL)).catch(() => {
+    // ignore background warm-up errors
+  });
+}
+
 async function fetchWithAutoFallback(path: string, init: RequestInit): Promise<Response> {
   if (!isNativeApp()) {
     return fetch(path, init);
   }
-  try {
-    const res = await fetch(resolveApiUrl(path, PUBLIC_API_BASE_URL), init);
-    // If Cloudflare tunnel returned 502/503/530, try local LAN seamlessly
-    if (res.status === 502 || res.status === 503 || res.status === 530) {
-      try {
-        return await fetch(resolveApiUrl(path, LAN_FALLBACK_URL), init);
-      } catch {
+  const url = resolveApiUrl(path, PUBLIC_API_BASE_URL);
+  let lastRes: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
         return res;
       }
+      lastRes = res;
+    } catch (err) {
+      if (attempt === 2) throw err;
     }
-    return res;
-  } catch {
-    // Public endpoint unreachable -> try local LAN transparently
-    return fetch(resolveApiUrl(path, LAN_FALLBACK_URL), init);
+    await new Promise((r) => setTimeout(r, 3000));
   }
+  return lastRes as Response;
 }
 
 export async function apiRequest<T>(

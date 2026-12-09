@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
@@ -135,23 +135,34 @@ def _read_app_version() -> dict:
 @app.get("/api/app-version")
 def get_app_version():
     v = _read_app_version()
+    vname = v.get("versionName", "1.0.004")
     return {
-        "versionName": v.get("versionName", "1.0.001"),
-        "versionCode": v.get("versionCode", 10001),
+        "versionName": vname,
+        "versionCode": v.get("versionCode", 10004),
         "download_url": "/api/download-apk",
+        "github_download_url": (
+            f"https://github.com/thinh3132005/doantotnghiep-demo-clone-v1/releases/download/"
+            f"v{vname}/RetailPro-POS-v{vname}.apk"
+        ),
     }
 
 
 @app.get("/api/download-apk")
 def download_apk():
+    vname = _read_app_version().get("versionName", "1.0.004")
     apk_path = _find_project_file("RetailPro-POS.apk")
-    if not apk_path:
-        raise HTTPException(status_code=404, detail="Chưa có file RetailPro-POS.apk")
-    vname = _read_app_version().get("versionName", "1.0.001")
-    return FileResponse(
-        path=str(apk_path),
-        media_type="application/vnd.android.package-archive",
-        filename=f"RetailPro-POS-v{vname}.apk",
+    if apk_path:
+        return FileResponse(
+            path=str(apk_path),
+            media_type="application/vnd.android.package-archive",
+            filename=f"RetailPro-POS-v{vname}.apk",
+        )
+    return RedirectResponse(
+        url=(
+            f"https://github.com/thinh3132005/doantotnghiep-demo-clone-v1/releases/download/"
+            f"v{vname}/RetailPro-POS-v{vname}.apk"
+        ),
+        status_code=302,
     )
 
 
