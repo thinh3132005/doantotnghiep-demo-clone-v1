@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from dotenv import load_dotenv
 
@@ -9,20 +10,21 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR.parent / ".env")
 
-SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "warehouse-datn-default-secret-change-in-prod")
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",")
+    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,.onrender.com").split(",")
     if host.strip()
 ]
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
-    for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+    for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "https://*.onrender.com").split(",")
     if origin.strip()
 ]
 if DEBUG:
     CSRF_TRUSTED_ORIGINS.extend(["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"])
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 INSTALLED_APPS = [
     "django.contrib.auth",
@@ -61,7 +63,27 @@ TEMPLATES = [
 ]
 WSGI_APPLICATION = "config.wsgi.application"
 
-if os.getenv("DJANGO_DB_ENGINE", "sqlite").strip().lower() == "sqlite":
+_database_url = os.getenv("DATABASE_URL", "").strip()
+if _database_url.startswith(("postgres://", "postgresql://")):
+    _parsed = urlparse(_database_url)
+    _q = parse_qs(_parsed.query)
+    _pg_options = {k: v[0] for k, v in _q.items() if v}
+    if "sslmode" not in _pg_options:
+        _pg_options["sslmode"] = "require"
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": _parsed.path.lstrip("/"),
+            "USER": _parsed.username or "",
+            "PASSWORD": _parsed.password or "",
+            "HOST": _parsed.hostname or "127.0.0.1",
+            "PORT": str(_parsed.port or 5432),
+            "CONN_MAX_AGE": 120,
+            "CONN_HEALTH_CHECKS": True,
+            "OPTIONS": _pg_options,
+        }
+    }
+elif os.getenv("DJANGO_DB_ENGINE", "sqlite").strip().lower() == "sqlite":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",

@@ -1,7 +1,8 @@
 """API routes shared by the customer website and internal Admin Panel."""
 
-from django.http import JsonResponse
-from django.urls import include, path
+from pathlib import Path
+from django.http import FileResponse, Http404, JsonResponse
+from django.urls import include, path, re_path
 
 from access_audit.auth_views import admin_login, admin_logout, admin_session
 from access_audit.views import AdminAccessView
@@ -76,4 +77,28 @@ urlpatterns = [
     path("api/inventory/supplier-price-versions/<int:price_id>/withdraw/", SupplierPriceVersionWithdrawView.as_view(), name="inventory-supplier-price-version-withdraw"),
     path("api/inventory/supplier-price-versions/<int:price_id>/reject/", SupplierPriceVersionRejectView.as_view(), name="inventory-supplier-price-version-reject"),
     path("api/inventory/supplier-price-versions/<int:price_id>/draft-from-rejected/", SupplierPriceVersionDraftFromRejectedView.as_view(), name="inventory-supplier-price-version-draft-from-rejected"),
+]
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+def serve_spa(_request, resource_path=""):
+    if resource_path.startswith("api/"):
+        raise Http404("Not Found")
+    if _STATIC_DIR.exists():
+        candidate = (_STATIC_DIR / resource_path).resolve()
+        try:
+            candidate.relative_to(_STATIC_DIR.resolve())
+            if resource_path and candidate.is_file():
+                return FileResponse(open(candidate, "rb"))
+        except ValueError:
+            pass
+        index_html = _STATIC_DIR / "index.html"
+        if index_html.is_file():
+            return FileResponse(open(index_html, "rb"), content_type="text/html; charset=utf-8")
+    raise Http404("Frontend build not found")
+
+
+urlpatterns += [
+    re_path(r"^(?P<resource_path>.*)$", serve_spa),
 ]

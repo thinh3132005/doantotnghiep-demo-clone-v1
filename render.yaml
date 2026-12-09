@@ -14,3 +14,43 @@ services:
         generateValue: true
       - key: STORE_NAME
         value: RetailPro Mart - Chi nhánh Trung tâm
+      - key: SIALITE_SYNC_URL
+        value: https://sialite-bi-web.onrender.com/api/admin/sync-store-account/
+      - key: WAREHOUSE_API_URL
+        value: https://retailpro-warehouse-web.onrender.com
+
+  - type: web
+    name: sialite-bi-web
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./sialite-bi-web/Dockerfile.render
+    dockerContext: ./sialite-bi-web
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: WAREHOUSE_API_URL
+        value: https://retailpro-warehouse-web.onrender.com
+
+  - type: web
+    name: retailpro-warehouse-web
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./warehouse-web/Dockerfile.render
+    dockerContext: ./warehouse-web
+    healthCheckPath: /api/health/
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost,127.0.0.1,.onrender.com
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: https://*.onrender.com

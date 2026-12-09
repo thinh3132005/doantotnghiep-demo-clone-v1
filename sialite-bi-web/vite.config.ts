@@ -28,7 +28,6 @@ export default defineConfig({
       "react-dom": path.resolve(import.meta.dirname, "./node_modules/react-dom"),
     },
   },
-  cacheDir: "C:/datn/datn-retail-management-system/node_modules/.vite-smartbi-cache",
   optimizeDeps: {
     include: [
       "react",

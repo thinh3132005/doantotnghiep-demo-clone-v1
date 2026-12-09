@@ -1,0 +1,27 @@
+# Unified multi-stage Dockerfile for SIA-Lite BI (5173 + 8001) on Render.com Free
+
+FROM node:22-alpine AS frontend-builder
+WORKDIR /frontend
+COPY package*.json ./
+RUN npm ci
+COPY index.html tsconfig*.json vite.config.ts ./
+COPY public ./public
+COPY src ./src
+RUN npm run build
+
+FROM python:3.12-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+COPY backend/app ./app
+COPY backend/assets ./assets
+COPY --from=frontend-builder /frontend/dist ./static
+
+EXPOSE 10000
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

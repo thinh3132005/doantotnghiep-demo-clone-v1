@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, select, text
 
 from .config import DATABASE_URL, FRONTEND_ORIGINS
@@ -164,6 +167,7 @@ app.add_middleware(GZipMiddleware, minimum_size=512)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ORIGINS,
+    allow_origin_regex=r"^https://[a-z0-9\-]+\.onrender\.com$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -176,6 +180,7 @@ app.include_router(reports_sync_router.router)
 app.include_router(integration_router.router)
 
 
+@app.get("/api/health", tags=["System Health"], include_in_schema=False)
 @app.get("/api/health/", tags=["System Health"])
 def health_check() -> dict:
     return {
@@ -184,3 +189,24 @@ def health_check() -> dict:
         "database_engine": "postgresql" if IS_POSTGRES else "sqlite",
         "docs_url": "/docs",
     }
+
+
+# Unified single-service Web SPA hosting (used on Render / Docker cloud deploys)
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+if _STATIC_DIR.exists() and (_STATIC_DIR / "index.html").exists():
+    _ASSETS_DIR = _STATIC_DIR / "assets"
+    if _ASSETS_DIR.exists():
+        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="sia-spa-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_sia_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        target = (_STATIC_DIR / full_path).resolve()
+        try:
+            target.relative_to(_STATIC_DIR.resolve())
+            if full_path and target.is_file():
+                return FileResponse(str(target))
+        except ValueError:
+            pass
+        return FileResponse(str(_STATIC_DIR / "index.html"))

@@ -1,0 +1,7 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/dist
+.local_github_db.sqlite3
+.env
+*.log
