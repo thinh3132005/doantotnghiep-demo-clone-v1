@@ -4,8 +4,10 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
+from app.bootstrap_pg import bootstrap_postgres_from_sqlite
 from app.config import settings
 from app.database import Base, SessionLocal, engine
 from app.routers import ai, auth, dashboard, inventory, invoices, partners, products, reports, staff
@@ -46,7 +48,7 @@ def _ensure_extra_columns() -> None:
             if "event_id" not in icols:
                 conn.execute(text("ALTER TABLE invoices ADD COLUMN event_id VARCHAR(128)"))
             if "transfer_verified" not in icols:
-                conn.execute(text("ALTER TABLE invoices ADD COLUMN transfer_verified BOOLEAN NOT NULL DEFAULT 0"))
+                conn.execute(text("ALTER TABLE invoices ADD COLUMN transfer_verified BOOLEAN NOT NULL DEFAULT FALSE"))
     if insp.has_table("return_orders"):
         rcols = {c["name"] for c in insp.get_columns("return_orders")}
         with engine.begin() as conn:
@@ -67,6 +69,7 @@ def _ensure_extra_columns() -> None:
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
     _ensure_extra_columns()
+    bootstrap_postgres_from_sqlite(engine)
     db = SessionLocal()
     try:
         seed_database(db)
@@ -85,7 +88,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?|capacitor://localhost|ionic://localhost)$",
+    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?|https://[a-z0-9\-]+\.onrender\.com|capacitor://localhost|ionic://localhost)$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -111,9 +114,17 @@ def health():
     }
 
 
+def _find_project_file(filename: str) -> Path | None:
+    here = Path(__file__).resolve()
+    for candidate in (here.parents[1] / filename, here.parents[2] / filename):
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def _read_app_version() -> dict:
-    vpath = Path(__file__).resolve().parents[2] / "version.json"
-    if vpath.exists():
+    vpath = _find_project_file("version.json")
+    if vpath:
         try:
             return json.loads(vpath.read_text(encoding="utf-8"))
         except Exception:
@@ -133,8 +144,8 @@ def get_app_version():
 
 @app.get("/api/download-apk")
 def download_apk():
-    apk_path = Path(__file__).resolve().parents[2] / "RetailPro-POS.apk"
-    if not apk_path.exists():
+    apk_path = _find_project_file("RetailPro-POS.apk")
+    if not apk_path:
         raise HTTPException(status_code=404, detail="Chưa có file RetailPro-POS.apk")
     vname = _read_app_version().get("versionName", "1.0.001")
     return FileResponse(
@@ -156,3 +167,24 @@ async def translate_ui(request: Request):
     target = str(body.get("target") or "en") if isinstance(body, dict) else "en"
     translations = translate_batch([str(x) for x in texts[:150]], source=source, target=target)
     return {"translations": translations}
+
+
+# Unified single-service Web SPA hosting (used on Render / Docker cloud deploys)
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+if _STATIC_DIR.exists() and (_STATIC_DIR / "index.html").exists():
+    _ASSETS_DIR = _STATIC_DIR / "assets"
+    if _ASSETS_DIR.exists():
+        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="spa-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        target_file = (_STATIC_DIR / full_path).resolve()
+        try:
+            target_file.relative_to(_STATIC_DIR.resolve())
+            if full_path and target_file.is_file():
+                return FileResponse(str(target_file))
+        except ValueError:
+            pass
+        return FileResponse(str(_STATIC_DIR / "index.html"))

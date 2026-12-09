@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: retailpro-pos-web
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./retail-pos-web/Dockerfile.render
+    dockerContext: ./retail-pos-web
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: STORE_NAME
+        value: RetailPro Mart - Chi nhánh Trung tâm

@@ -1,0 +1,14 @@
+**/node_modules
+**/.venv
+**/venv
+**/__pycache__
+**/.pytest_cache
+**/dist
+frontend/android
+releases
+tools
+*.apk
+*.exe
+*.log
+.env
+backend/.env
