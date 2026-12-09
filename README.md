@@ -23,7 +23,7 @@ Monorepo tổng hợp 3 hệ thống web đồng bộ dữ liệu thời gian th
 
 ## Hướng dẫn cài đặt & chạy nhanh
 
-> **Lưu ý bảo mật:** Toàn bộ file `.env`, cơ sở dữ liệu cục bộ (`.db`/`.sqlite3`) và file build (`.apk`, `node_modules/`, `.venv/`) đã được loại trừ khỏi repository. Hãy sao chép các file `.env.example` thành `.env` và điền thông tin cấu hình của bạn trước khi chạy.
+> **Lưu ý dữ liệu:** Repository đã đính kèm sẵn 3 cơ sở dữ liệu SQLite đồng bộ (`retail-pos-web/backend/retail_pos.db`, `sialite-bi-web/backend/sialite.db`, `warehouse-web/.local_github_db.sqlite3`) để có thể chạy và đăng nhập trực tiếp bằng tài khoản demo/chủ cửa hàng ngay sau khi `git clone` hoặc `git pull`. Toàn bộ file `.env`, `node_modules/`, `.venv/` và file build đã được loại trừ — bạn có thể sao chép `.env.example` thành `.env` nếu muốn cấu hình thêm SMTP hoặc Gemini API Key.
 
 ### 1. RetailPro POS (`retail-pos-web`)
 ```bash

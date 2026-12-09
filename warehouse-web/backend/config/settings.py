@@ -61,7 +61,7 @@ TEMPLATES = [
 ]
 WSGI_APPLICATION = "config.wsgi.application"
 
-if os.getenv("DJANGO_DB_ENGINE", "postgresql").strip().lower() == "sqlite":
+if os.getenv("DJANGO_DB_ENGINE", "sqlite").strip().lower() == "sqlite":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
