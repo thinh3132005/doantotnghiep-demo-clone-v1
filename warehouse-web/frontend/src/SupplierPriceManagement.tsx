@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import CatalogLookup from './catalog/CatalogLookup'
+import { productUnitLabel } from './catalog/lookup'
+import { lookupPriceProducts, type Product } from './catalog/productDirectory'
 
 type Supplier = { code: string; name: string; is_active: boolean }
 type PriceStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED'
@@ -25,7 +28,6 @@ type PriceVersion = {
 type PriceData = { can_create: boolean; can_approve: boolean; results: PriceVersion[] }
 type PriceForm = {
   supplier_code: string
-  sku: string
   version: string
   unit_price: string
   valid_from: string
@@ -35,7 +37,7 @@ type PriceForm = {
 }
 
 const emptyForm: PriceForm = {
-  supplier_code: '', sku: '', version: '', unit_price: '', valid_from: '', valid_to: '', reason: '', sourceRejectedId: null,
+  supplier_code: '', version: '', unit_price: '', valid_from: '', valid_to: '', reason: '', sourceRejectedId: null,
 }
 
 const statusLabels: Record<PriceStatus, string> = {
@@ -145,6 +147,8 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
   const [data, setData] = useState<PriceData | null>(null)
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [form, setForm] = useState<PriceForm | null>(null)
+  const [product, setProduct] = useState<Product | null>(null)
+  const [initialSku, setInitialSku] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [supplierFilter, setSupplierFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -156,6 +160,20 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
   async function refresh() {
     setData(await loadPriceData())
   }
+
+  useEffect(() => {
+    if (!initialSku) return
+    const controller = new AbortController()
+    lookupPriceProducts(initialSku, 1, controller.signal)
+      .then(page => {
+        if (controller.signal.aborted) return
+        setProduct(page.exact)
+        if (!page.exact) setError('SKU của phiên bản không còn tra cứu được.')
+      })
+      .catch(cause => { if (!controller.signal.aborted) setError(String(cause.message)) })
+      .finally(() => { if (!controller.signal.aborted) setInitialSku('') })
+    return () => controller.abort()
+  }, [initialSku])
 
   useEffect(() => {
     let active = true
@@ -173,6 +191,8 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
 
   function newDraft() {
     setEditingId(null)
+    setInitialSku('')
+    setProduct(null)
     setForm({ ...emptyForm, supplier_code: suppliers.find(item => item.is_active)?.code || '' })
     setError('')
     setNotice('')
@@ -180,9 +200,10 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
 
   function editDraft(price: PriceVersion) {
     setEditingId(price.id)
+    setProduct(null)
+    setInitialSku(price.sku)
     setForm({
       supplier_code: price.supplier_code,
-      sku: price.sku,
       version: price.version,
       unit_price: price.unit_price,
       valid_from: price.valid_from,
@@ -196,9 +217,10 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
 
   function copyRejected(price: PriceVersion) {
     setEditingId(null)
+    setProduct(null)
+    setInitialSku(price.sku)
     setForm({
       supplier_code: price.supplier_code,
-      sku: price.sku,
       version: '',
       unit_price: price.unit_price,
       valid_from: price.valid_from,
@@ -216,7 +238,7 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
 
   async function saveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!form) return
+    if (!form || !product) return
     if (form.valid_from && form.valid_to && form.valid_from > form.valid_to) {
       setError('Ngày hiệu lực từ không được lớn hơn ngày hiệu lực đến.')
       return
@@ -236,7 +258,7 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
           method: editingId === null ? 'POST' : 'PUT',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ ...payload, sku: product.sku }),
         },
       )
       if (!response.ok) throw new Error(await readError(response))
@@ -301,16 +323,18 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
     </section>
 
     {form && <section className="surface-panel access-panel" aria-label={editingId === null ? 'Tạo bản nháp bảng giá' : 'Chỉnh sửa bản nháp bảng giá'}>
-      <div className="panel-title"><div><p className="section-kicker">BẢN NHÁP CÓ AUDIT</p><h2>{form.sourceRejectedId !== null ? 'Tạo bản nháp từ phiên bản bị từ chối' : editingId === null ? 'Tạo phiên bản bảng giá' : 'Chỉnh sửa bản nháp'}</h2></div><button className="secondary-button" type="button" onClick={() => setForm(null)}>Đóng</button></div>
+      <div className="panel-title"><div><p className="section-kicker">BẢN NHÁP CÓ AUDIT</p><h2>{form.sourceRejectedId !== null ? 'Tạo bản nháp từ phiên bản bị từ chối' : editingId === null ? 'Tạo phiên bản bảng giá' : 'Chỉnh sửa bản nháp'}</h2></div><button className="secondary-button" type="button" disabled={saving} onClick={() => { setInitialSku(''); setForm(null) }}>Đóng</button></div>
       <form className="po-form supplier-form" onSubmit={saveDraft}>
         <label>Nhà cung cấp<select required value={form.supplier_code} onChange={event => setField('supplier_code', event.target.value)}><option value="">Chọn nhà cung cấp</option>{suppliers.filter(item => item.is_active).map(supplier => <option key={supplier.code} value={supplier.code}>{supplier.code} · {supplier.name}</option>)}</select></label>
-        <label>SKU từ danh mục dùng chung<input required maxLength={128} value={form.sku} onChange={event => setField('sku', event.target.value)} /></label>
+        <CatalogLookup label="SKU từ danh mục dùng chung" load={lookupPriceProducts} value={product}
+          disabled={saving || Boolean(initialSku)} onChange={setProduct} details={productUnitLabel} />
+        {initialSku && <p role="status">Đang tra SKU {initialSku}…</p>}
         <label>Mã phiên bản<input required maxLength={128} value={form.version} onChange={event => setField('version', event.target.value)} placeholder="Ví dụ: V2026-12" /></label>
         <label>Đơn giá<input required type="number" min="0.000001" step="0.000001" value={form.unit_price} onChange={event => setField('unit_price', event.target.value)} /></label>
         <label>Hiệu lực từ<input required type="date" max={form.valid_to || undefined} value={form.valid_from} onChange={event => setField('valid_from', event.target.value)} /></label>
         <label>Hiệu lực đến<input type="date" min={form.valid_from || undefined} value={form.valid_to} onChange={event => setField('valid_to', event.target.value)} /><small>Để trống nếu chưa xác định ngày kết thúc.</small></label>
         <label className="po-reason">Lý do tạo hoặc chỉnh sửa<textarea required rows={2} maxLength={2000} value={form.reason} onChange={event => setField('reason', event.target.value)} /></label>
-        <div className="supplier-actions"><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</button><button className="secondary-button" type="button" disabled={saving} onClick={() => setForm(null)}>Hủy</button></div>
+        <div className="supplier-actions"><button className="primary-button" type="submit" disabled={saving || !product}>{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</button><button className="secondary-button" type="button" disabled={saving} onClick={() => { setInitialSku(''); setForm(null) }}>Hủy</button></div>
       </form>
     </section>}
   </>

@@ -15,6 +15,7 @@ from sales.quantities import validate_sku_quantity
 
 from .models import PurchaseOrder, PurchaseOrderLine, ReplenishmentProposal, StockLocation, Supplier, SupplierPriceVersion
 from .permissions import APPROVE_PO_ACTION, CREATE_PO_ACTION, has_chain_purchase_action
+from .purchase_price_options import effective_approved_prices
 from .business_time import business_date
 from .purchase_replenishment import purchase_basis_expired
 from .replenishment_proposals import can_read
@@ -151,7 +152,7 @@ def create_purchase_order(*, actor, code, supplier_code, lines, reason, requeste
     if destination is None:
         raise ValidationError("Chưa cấu hình kho trung tâm.")
     proposals = _lock_purchase_proposals(actor, destination, lines)
-    today = timezone.now().date()
+    prices = effective_approved_prices().filter(supplier=supplier)
     validated = []
     seen = set()
     for raw in lines:
@@ -171,12 +172,8 @@ def create_purchase_order(*, actor, code, supplier_code, lines, reason, requeste
         version_id = raw.get("price_version_id")
         if type(version_id) is not int or version_id < 1:
             raise ValidationError("Cần phiên bản giá đã duyệt.")
-        price = SupplierPriceVersion.objects.filter(
-            pk=version_id, supplier=supplier, product=product,
-            valid_from__lte=today, approved_at__lte=timezone.now(),
-            status=SupplierPriceVersion.Status.APPROVED,
-        ).first()
-        if price is None or (price.valid_to and price.valid_to < today):
+        price = prices.filter(pk=version_id, product=product).first()
+        if price is None:
             raise ValidationError("Phiên bản giá không có hiệu lực hoặc chưa được duyệt.")
         proposal = proposals.get(raw.get("purchase_proposal_id"))
         allocated = _validate_purchase_allocation(proposal, product, quantity) if proposal else None

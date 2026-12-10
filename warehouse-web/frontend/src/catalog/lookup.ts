@@ -10,6 +10,26 @@ export function acceptLookup(request: AbortSignal, current: AbortSignal | undefi
   return !request.aborted && request === current
 }
 
-export function pricesForSupplier<T extends { supplier_code: string }>(prices: T[], code?: string) {
-  return prices.filter(price => price.supplier_code === code)
+export function lookupEnterAction(key: string, isComposing: boolean, hasSuggestion: boolean) {
+  if (key !== 'Enter' || isComposing) return null
+  return hasSuggestion ? 'select' : 'prevent-submit'
+}
+
+export function updatePurchaseLine<T extends { id: number }>(lines: T[], id: number, update: (line: T) => Partial<T>) {
+  return lines.map(line => line.id === id ? { ...line, ...update(line) } : line)
+}
+
+export function productUnitLabel(product: { base_unit: CatalogItem }) {
+  return `Đơn vị cơ sở ${product.base_unit.code} · ${product.base_unit.name}`
+}
+
+export function selectPurchaseProduct<T extends { id: number; prices?: { id: number }[] }>(
+  product: T | null, previousProduct: T | null, previousProposal: string,
+) {
+  const prices = product?.prices ?? []
+  return {
+    product,
+    priceId: prices.length === 1 ? String(prices[0].id) : '',
+    proposalId: product && product.id === previousProduct?.id ? previousProposal : '',
+  }
 }

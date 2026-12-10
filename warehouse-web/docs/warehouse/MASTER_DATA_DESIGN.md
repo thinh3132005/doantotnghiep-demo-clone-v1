@@ -1,5 +1,41 @@
 # Danh mục Web Kho
 
+## Giai đoạn 3 — Sản phẩm và Đơn vị tính
+
+FR-01 và hợp đồng SKU dùng `sales.Product` (`sales_product`) và `sales.UnitOfMeasure` (`sales_unitofmeasure`) là nguồn chuẩn do Bán hàng sở hữu. PO, bảng giá, lô, dự báo và dòng điều chuyển tham chiếu khóa sản phẩm hiện có. Số dư và sổ biến động tham chiếu sản phẩm qua lô. API Kho trả khóa nội bộ để mở hồ sơ, SKU chuẩn để tham chiếu nghiệp vụ, tên, mã/tên đơn vị cơ sở và bước số lượng. Bước chưa cấu hình được hiển thị riêng. Mã nhóm, thương hiệu, mã vạch và trạng thái SKU chưa có trong nguồn hiện tại. Hệ số quy đổi cần hợp đồng và dữ liệu chuẩn từ Bán hàng.
+
+### Tra cứu và phân quyền
+
+- **Kho → Xem trước thiếu hụt → Danh mục Kho → Sản phẩm / Đơn vị tính**, đường dẫn hiện tại `/warehouse/replenishment#danh-muc`. Nhập mã chính xác để chọn ngay hoặc tìm theo một phần mã/tên và chọn kết quả. F4 và nút **Tra cứu** mở danh sách có phân trang. Danh mục Sản phẩm lọc theo đơn vị cơ sở. Chi tiết Đơn vị tính dẫn tới danh sách sản phẩm dùng đơn vị đó.
+- `GET /api/inventory/product-catalog/{products|units}/` hỗ trợ `q`, `page` với tối đa 20 mục mỗi trang, và `unit` theo mã chuẩn cho Sản phẩm. `exact` chỉ có khi mã khớp chính xác không phân biệt hoa thường. `GET /api/inventory/product-catalog/{products|units}/{id}/` trả chi tiết trong cùng phạm vi. Danh mục chung cần `inventory.view_stock` và ít nhất một điểm tồn được giao. API chỉ đọc.
+- Bảng giá nhà cung cấp dùng `context=supplier-price` với quyền lập bảng giá cấp chuỗi. Người lập chọn SKU chuẩn, thấy tên và đơn vị. Các thao tác bản nháp, gửi duyệt, xử lý phiên bản và audit tiếp tục dùng API Bảng giá hiện có.
+- Lập PO dùng `context=purchase&supplier_code=…` với quyền lập PO. Kết quả chỉ gồm SKU có bước số lượng và phiên bản giá đã duyệt, đang hiệu lực của nhà cung cấp đang hoạt động. API ghi tái kiểm tra nguồn giá, bước số lượng và tham chiếu đề xuất. Đổi nhà cung cấp loại bỏ lựa chọn phụ thuộc khi chọn nhà cung cấp khác. Trình duyệt dùng API phân trang. API PO giữ chế độ trả danh sách giá cũ cho các bên gọi hiện hữu.
+- Lập điều chuyển dùng `context=transfer` với quyền lập tại kho trung tâm hiện tại. Tra cứu yêu cầu còn ít nhất một bước số lượng sau bảo vệ nhu cầu và tồn an toàn, tính từ các lô đã giải phóng đáp ứng QC/hạn dùng và lượng khả dụng. Luồng lập từ CatalogLookup gửi thêm `catalog_product_id` để máy chủ kiểm tra cặp SKU/ID, lượng, điểm nguồn/đích và tồn đủ điều kiện lúc lưu. Phiếu nháp không giữ hàng. Lệnh lập nháp hiện hữu vẫn tương thích, và mọi luồng đều tái kiểm tra điều kiện giữ/xuất và FEFO tại bước duyệt/xuất.
+- Lịch sử giao dịch dùng `context=history&location=…`, gồm SKU đã có dòng sổ tại điểm được giao, kể cả điểm đã ngừng hoặc SKU chưa có bước số lượng. `context=stock&location=…` tra SKU theo vị thế tồn tại điểm được giao, sẵn cho bộ lọc Xem tồn kho. Giao diện Xem tồn kho hiện nằm trong `StockPage` tại `frontend/src/InternalApp.tsx` nên việc nối component cần nhóm phụ trách khung chung.
+
+### Bàn giao giao diện
+
+Nhóm khung chung đăng ký năm route trong `frontend/src/InternalApp.tsx`, cập nhật nhận diện đường dẫn, `canOpenPage`, `Sidebar` và vùng render. Các mục chỉ hiện khi quyền tương ứng có hiệu lực. Backend vẫn kiểm tra hồ sơ quyền và phạm vi.
+
+| Route đề xuất | Component và quyền |
+| --- | --- |
+| `/warehouse/catalog/suppliers` | `SupplierManagement`. Đọc với quyền lập/duyệt PO hoặc lập/duyệt bảng giá cấp chuỗi. Quyền lập PO thuộc hồ sơ Mua hàng cho phép quản lý nhà cung cấp. |
+| `/warehouse/catalog/locations` | `LocationCatalog`, mở mục Kho và điểm tồn. Đọc theo `inventory.location_catalog.view` hoặc `inventory.view_stock` trong phạm vi được giao. Quyền `create`, `edit`, `status` điều khiển từng thao tác quản lý. |
+| `/warehouse/catalog/stores` | `LocationCatalog`, mở mục Cửa hàng. Quyền đọc như điểm tồn. Quyền `map` cho tạo/đổi ánh xạ trong phạm vi được giao, quyền `edit` cho sửa mã chưa bị khóa. |
+| `/warehouse/catalog/products` | `ProductCatalog` với `kind="products"`. Chỉ đọc theo `stock_access` và phạm vi điểm. |
+| `/warehouse/catalog/units` | `ProductCatalog` với `kind="units"`. Chỉ đọc với cùng điều kiện như Sản phẩm. |
+
+- Khi chuyển giao, thay tab nhúng và liên kết tạm bằng điều hướng tới route chính thức. Giữ `/warehouse/purchase-orders#danh-muc` và `/warehouse/replenishment#danh-muc` làm đường dẫn chuyển hướng theo cùng quyền, để các liên kết cũ vẫn dùng được. Kết nối nút từ chi tiết Đơn vị tính sang route Sản phẩm và giữ bộ lọc mã đơn vị.
+- Tại `StockPage` trong `InternalApp.tsx`, nối CatalogLookup theo mã điểm đã nhập vào `context=stock&location=…`. Đổi mã điểm phải bỏ lựa chọn SKU cũ. Khi chạy bộ lọc, tiếp tục gọi `GET /api/inventory/stock/` bằng SKU chuẩn và mã điểm theo cơ chế quyền hiện có.
+- Bổ sung thông tin quyền Danh mục trong phiên ở `backend/access_audit/auth_views.py`. Trong `backend/access_audit/views.py` và `frontend/src/AccessPage.tsx`, cho phép Quản trị cấp năm quyền danh mục điểm tồn cho hồ sơ Quản trị/Quản lý, giữ quy trình cấp phạm vi điểm hiện có. Hai danh mục Bán hàng dùng quyền xem tồn hiện có.
+
+| Màn hình cần chuẩn hóa tiếp | Phạm vi tra cứu phù hợp |
+| --- | --- |
+| Kiểm kê | Lọc trong các lô đã có tại điểm kiểm kê. Mã quan sát của hàng chưa nhận diện vẫn nhập được để đối soát. |
+| Nhận hàng và hàng trả | Giữ các dòng PO còn được nhận hoặc dòng giao dịch trả gốc làm nguồn chọn. SKU ngoài chứng từ đi qua hồ sơ sai lệch hiện có. |
+| QC và cảnh báo hạn dùng | Tra trong các lô người dùng được xem khi lọc hồ sơ. Tra SKU chuẩn khi cấu hình chính sách. Chờ mã nhóm từ Bán hàng trước khi bổ sung tra cứu nhóm. |
+| Dự báo và đề xuất bổ sung | Tra SKU theo phạm vi điểm và nguồn dự báo của từng nghiệp vụ. Giữ hiển thị các trường hợp thiếu cấu hình hoặc thiếu dữ liệu để người dùng biết nguyên nhân. |
+
 ## Giai đoạn 2 — Kho, Cửa hàng và điểm tồn
 
 FR-02 dùng lại `inventory.StockLocation`, `inventory.Store`, hai bảng `inventory_stocklocation` và `inventory_store` cùng các khóa nội bộ. Tên và địa chỉ hiển thị theo hồ sơ điểm tồn. Trạng thái trên danh mục Cửa hàng là trạng thái vận hành của điểm tồn liên kết. Trạng thái kinh doanh thuộc hệ thống quản lý cửa hàng khi nhóm có thiết kế riêng.

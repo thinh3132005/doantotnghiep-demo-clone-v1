@@ -1,14 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import CatalogLookup, { CatalogPagination } from './CatalogLookup'
+import type { DirectoryKind, Unit } from './productDirectory'
 import { base, directoryLookup, mappingLookup, request, type Detail, type Item, type Kind, type Listing, type Point } from './locationDirectory'
 
 type Editing = { code: string; name: string; address: string; is_central: boolean; is_active: boolean; reason: string }
 const initial: Editing = { code: '', name: '', address: '', is_central: false, is_active: true, reason: '' }
+const ProductCatalog = lazy(() => import('./ProductCatalog'))
 
 export default function LocationCatalog({ csrfToken, initialKind = 'locations' }: { csrfToken: string; initialKind?: Kind }) {
   const [kind, setKind] = useState<Kind>(initialKind)
+  const [directory, setDirectory] = useState<DirectoryKind | null>(null)
+  const [productUnitFilter, setProductUnitFilter] = useState<Unit | null>(null)
 
   useEffect(() => {
+    setDirectory(null)
     setKind(initialKind)
   }, [initialKind])
   const [filters, setFilters] = useState({ q: '', status: '', type: '', page: 1 })
@@ -110,10 +115,17 @@ export default function LocationCatalog({ csrfToken, initialKind = 'locations' }
 
   return <div className="qc-workspace">
     <div className="purchase-tabs" role="navigation" aria-label="Danh mục Web Kho">
-      <button type="button" className={kind === 'locations' ? 'is-active' : ''} aria-pressed={kind === 'locations'} onClick={() => { tab('locations'); window.history.replaceState({}, '', '/warehouse/catalog/locations') }}>Kho và điểm tồn</button>
-      <button type="button" className={kind === 'stores' ? 'is-active' : ''} aria-pressed={kind === 'stores'} onClick={() => { tab('stores'); window.history.replaceState({}, '', '/warehouse/catalog/stores') }}>Cửa hàng</button>
+      <button type="button" disabled={saving} className={!directory && kind === 'locations' ? 'is-active' : ''} aria-pressed={!directory && kind === 'locations'} onClick={() => { setDirectory(null); tab('locations'); window.history.replaceState({}, '', '/warehouse/catalog/locations') }}>Kho và điểm tồn</button>
+      <button type="button" disabled={saving} className={!directory && kind === 'stores' ? 'is-active' : ''} aria-pressed={!directory && kind === 'stores'} onClick={() => { setDirectory(null); tab('stores'); window.history.replaceState({}, '', '/warehouse/catalog/stores') }}>Cửa hàng</button>
       <a className="secondary-button" href="/warehouse/catalog/suppliers">Nhà cung cấp</a>
+      <a className="secondary-button" href="/warehouse/catalog/products">Sản phẩm</a>
+      <a className="secondary-button" href="/warehouse/catalog/units">Đơn vị tính</a>
     </div>
+    {directory && <Suspense fallback={<p role="status">Đang mở danh mục…</p>}>
+      <ProductCatalog key={directory} kind={directory} initialUnit={directory === 'products' ? productUnitFilter : null}
+        onProducts={unit => { setProductUnitFilter(unit); setDirectory('products') }} />
+    </Suspense>}
+    <div className={directory ? '' : 'qc-workspace'} hidden={Boolean(directory)}>
     <section className="surface-panel access-panel">
       <div className="panel-title"><h2>{kind === 'locations' ? 'Kho và điểm tồn' : 'Cửa hàng'}</h2>
         {may(kind === 'locations' ? 'create' : 'map') && <button className="primary-button" disabled={saving} onClick={() => edit()}>
@@ -188,5 +200,6 @@ export default function LocationCatalog({ csrfToken, initialKind = 'locations' }
         <CatalogPagination page={detail.history_page} pages={detail.history_pages} onPage={setHistoryPage} />
       </>}
     </section>}
+    </div>
   </div>
 }

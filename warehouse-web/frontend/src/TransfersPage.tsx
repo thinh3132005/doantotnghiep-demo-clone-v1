@@ -5,6 +5,8 @@ import './qc/qc.css'
 import './transfers.css'
 import CatalogLookup from './catalog/CatalogLookup'
 import { lookupTransferDestination, type Point } from './catalog/locationDirectory'
+import { productUnitLabel } from './catalog/lookup'
+import { lookupTransferProducts, type Product } from './catalog/productDirectory'
 
 type Location = { id: number; is_active: boolean; code: string; name: string; is_central: boolean; is_store: boolean; actions: string[] }
 type Row = { id: number; code: string; source: string; destination: string; status: string; created_by: string }
@@ -14,6 +16,7 @@ type Issue = { id: number; kind: string; quantity: string; observed_sku: string;
 type Detail = Row & { reason: string; lines: Line[]; issues: Issue[]; approved_by: string | null; receipts: { id: number; code: string; received_by: string; received_at: string; lines: { allocation_id: number; good: string; damaged: string }[] }[] }
 type Summary = { locations: Location[]; statuses: Record<string,string>; results: Row[]; count: number; page: number; pages: number; plans: { id: number; sku: string; source: string; planned_demand: string; safety_stock: string; effective_from: string; effective_until: string | null; reason: string }[] }
 type Decision = { action: string; data: Record<string,unknown>; title: string }
+type CreateLine = { id: number; product: Product | null; quantity: string }
 const kinds: Record<string,string> = { SHORTAGE: 'Thiếu chưa nhận', DAMAGE: 'Hỏng / quá hạn cách ly', EXCESS: 'Thừa giữ ngoài sổ', WRONG_SKU: 'Sai SKU giữ ngoài sổ' }
 
 async function body(response: Response) {
@@ -29,6 +32,8 @@ export default function TransfersPage({ csrfToken, username }: { csrfToken: stri
   const [busy,setBusy] = useState(false), [ready,setReady] = useState(false), [error,setError] = useState(''), [notice,setNotice] = useState('')
   const [query,setQuery] = useState(''), [state,setState] = useState(''), [page,setPage] = useState(1), [filterLocation,setFilterLocation] = useState('')
   const [destination, setDestination] = useState<Point | null>(null)
+  const [createLines, setCreateLines] = useState<CreateLine[]>([{ id: 0, product: null, quantity: '' }])
+  const nextLine = useRef(1)
   const [decision,setDecision] = useState<Decision | null>(null)
   const lock = useRef(false), requests = useRef(new Map<string,string>())
   const draftKey = (key: string) => ['action-reason','receipt-code','receipt-reason','kind','allocation_id','quantity','observed_sku','quantity_unit','holding_location','issue-reason'].includes(key) ? `transfer-${detail?.id}-${key}` : key
@@ -87,6 +92,20 @@ export default function TransfersPage({ csrfToken, username }: { csrfToken: stri
     finally { lock.current = false; setBusy(false) }
   }
   function form(event: FormEvent<HTMLFormElement>) { event.preventDefault(); return Object.fromEntries(new FormData(event.currentTarget).entries()) }
+  function updateCreateLine(id: number, changes: Partial<CreateLine>) {
+    setCreateLines(rows => rows.map(row => row.id === id ? { ...row, ...changes } : row))
+  }
+
+  function createTransfer(event: FormEvent<HTMLFormElement>) {
+    const data = form(event)
+    if (!destination || createLines.some(line => !line.product)) return
+    void run('create', {
+      code: data.code, destination: destination.code, reason: data['create-reason'],
+      lines: createLines.map(line => ({
+        sku: line.product?.sku, catalog_product_id: line.product?.id, quantity: line.quantity,
+      })),
+    })
+  }
   async function refresh(id?: number, requestedPage = page, showDetail = false) {
     if (lock.current) return
     lock.current = true; setError(''); setBusy(true)
@@ -105,10 +124,21 @@ export default function TransfersPage({ csrfToken, username }: { csrfToken: stri
         {summary.results.length ? <div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>Phiếu</th><th>Nguồn → Đích</th><th>Người lập</th><th>Trạng thái</th><th /></tr></thead><tbody>{summary.results.map(row=><tr key={row.id}><td><strong>{row.code}</strong></td><td>{row.source} → {row.destination}</td><td>{row.created_by}</td><td><Badge>{summary.statuses[row.status]}</Badge></td><td><button className="qcw-button" disabled={busy} onClick={()=>void open(row.id)}>Mở hồ sơ</button></td></tr>)}</tbody></table></div> : <Empty title="Chưa có phiếu phù hợp">Tạo phiếu mới hoặc thay bộ lọc trong phạm vi được giao.</Empty>}
         <div className="qcw-pagination"><span>{summary.count} phiếu · trang {summary.page}/{summary.pages}</span>{[summary.page-1,summary.page+1].map((p,i)=><button key={i} className="qcw-button" disabled={busy || p < 1 || p > summary.pages} onClick={()=>void refresh(undefined,p)}>{i?'Sau →':'← Trước'}</button>)}</div>
       </section>}
-      {view === 'create' && <section className="qcw-panel"><h2>Lập phiếu từ trung tâm</h2><form className="qcw-form qcw-form--columns" onSubmit={e=>{const data=form(e);const lines=[];for(let i=0;i<Number(value('line-count')||'1');i++) if(value(`sku-${i}`)) lines.push({sku:value(`sku-${i}`),quantity:value(`qty-${i}`)});void run('create',{code:data.code,destination:destination?.code,reason:data['create-reason'],lines})}}>
+      {view === 'create' && <section className="qcw-panel"><h2>Lập phiếu từ trung tâm</h2><form className="qcw-form qcw-form--columns" onSubmit={createTransfer}>
         {input('Mã phiếu','code')}<CatalogLookup label="Điểm nhận đã được phân công" load={lookupTransferDestination} disabled={disabled}
           value={destination} onChange={setDestination} />
-        {Array.from({length:Number(value('line-count')||'1')},(_,i)=><div key={i} className="qcw-span qcw-form qcw-form--columns">{input(`SKU dòng ${i+1}`,`sku-${i}`)}{input(`Lượng cơ sở dòng ${i+1}`,`qty-${i}`)}{Number(value('line-count')||'1') > 1 && <button type="button" className="qcw-button qcw-button--danger-outline" disabled={disabled} onClick={()=>setDraft(old=>{const next={...old};const count=Number(old['line-count']||'1');for(let j=i;j<count-1;j++){next[`sku-${j}`]=old[`sku-${j+1}`]||'';next[`qty-${j}`]=old[`qty-${j+1}`]||''}delete next[`sku-${count-1}`];delete next[`qty-${count-1}`];next['line-count']=String(count-1);return next})}>Xóa dòng {i+1}</button>}</div>)}<button type="button" className="qcw-button" disabled={disabled} onClick={()=>put('line-count',String(Number(value('line-count')||'1')+1))}>+ Thêm SKU</button>{input('Lý do cấp hàng','create-reason')}<div><button className="qcw-button qcw-button--primary" disabled={disabled || !destination}>Lưu phiếu chờ duyệt</button></div></form></section>}
+        {createLines.map((line, index) => <div key={line.id} className="qcw-span qcw-form qcw-form--columns">
+          <CatalogLookup label={`SKU dòng ${index + 1}`} load={lookupTransferProducts} value={line.product} details={productUnitLabel}
+            disabled={disabled} onChange={product => updateCreateLine(line.id, { product })} />
+          <Field label={`Lượng cơ sở dòng ${index + 1}`} required disabled={disabled} value={line.quantity}
+            onChange={event => updateCreateLine(line.id, { quantity: event.target.value })} />
+          {createLines.length > 1 && <button type="button" className="qcw-button qcw-button--danger-outline" disabled={disabled}
+            onClick={() => setCreateLines(rows => rows.filter(row => row.id !== line.id))}>Xóa dòng {index + 1}</button>}
+        </div>)}
+        <button type="button" className="qcw-button" disabled={disabled}
+          onClick={() => { const id = nextLine.current++; setCreateLines(rows => [...rows, { id, product: null, quantity: '' }]) }}>+ Thêm SKU</button>
+        {input('Lý do cấp hàng','create-reason')}<div><button className="qcw-button qcw-button--primary"
+          disabled={disabled || !destination || createLines.some(line => !line.product)}>Lưu phiếu chờ duyệt</button></div></form></section>}
       {view === 'plan' && <><section className="qcw-panel"><h2>Kế hoạch phân phối và tồn an toàn</h2><p className="qcw-muted">Đây là kế hoạch do quản lý xác nhận, chưa phải dự báo AI. Thiếu cấu hình hiệu lực thì chặn duyệt/xuất. Phiên bản có ngày bắt đầu mới hơn được ưu tiên; cùng ngày dùng bản ghi mới nhất, giữ lịch sử.</p><form className="qcw-form qcw-form--columns" onSubmit={e=>{const data=form(e);void run('configure',{...data,reason:data['plan-reason']})}}>{input('SKU','sku')}{input('Nhu cầu kế hoạch (đơn vị cơ sở)','planned_demand')}{input('Tồn an toàn (đơn vị cơ sở)','safety_stock')}{input('Hiệu lực từ','effective_from',{type:'date'})}{input('Hiệu lực đến','effective_until',{type:'date',required:false})}{input('Lý do cấu hình','plan-reason')}<div><button className="qcw-button qcw-button--primary" disabled={disabled}>Lưu phiên bản kế hoạch</button></div></form></section><section className="qcw-panel"><h3>50 phiên bản gần đây</h3><div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>SKU / phiên bản</th><th>Nhu cầu</th><th>An toàn</th><th>Hiệu lực</th></tr></thead><tbody>{summary.plans.map(p=><tr key={p.id}><td>{p.sku} · #{p.id}</td><td>{quantity(p.planned_demand)}</td><td>{quantity(p.safety_stock)}</td><td>{dateLabel(p.effective_from)} → {p.effective_until?dateLabel(p.effective_until):'Chưa kết thúc'}</td></tr>)}</tbody></table></div></section></>}
       {view === 'detail' && detail && <><section className="qcw-panel"><div className="qcw-section-heading"><div><h2>{detail.code}</h2><p>{detail.source} → {detail.destination} · {detail.created_by}</p></div><Badge>{summary.statuses[detail.status]}</Badge></div><p>{detail.reason}</p><div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>SKU / lô</th><th>Lượng yêu cầu</th><th>Đã nhận</th><th>Đã kết thúc thiếu</th><th>Chưa nhận</th></tr></thead><tbody>{detail.lines.map(line=><tr key={line.id}><td>{line.sku}<small>{line.name} · {line.unit}</small>{line.allocations.map(a=><p key={a.id}>#{a.id} · Lô {a.lot_code} · {dateLabel(a.expires_on)} · giữ/xuất {quantity(a.quantity)} {line.unit}</p>)}</td><td>{quantity(line.quantity)}</td><td>{line.allocations.map(a=><p key={a.id}>{quantity(a.received)}</p>)}</td><td>{line.allocations.map(a=><p key={a.id}>{quantity(a.closed_shortage)}</p>)}</td><td>{line.allocations.map(a=><p key={a.id}>{quantity(a.remaining)}</p>)}</td></tr>)}</tbody></table></div>
         {actions.length > 0 && <form className="qcw-form" onSubmit={e=>e.preventDefault()}>{input('Lý do thao tác trên phiếu','action-reason')}<div className="qcw-actions">{actions.map(item=><button key={item.action} className={`qcw-button ${['cancel','reject'].includes(item.action)?'qcw-button--danger-outline':'qcw-button--primary'}`} disabled={disabled || !value('action-reason').trim()} onClick={()=>confirm({action:item.action,title:item.label+'?',data:{transfer_id:detail.id,reason:value('action-reason')}})}>{item.label}</button>)}</div></form>}</section>

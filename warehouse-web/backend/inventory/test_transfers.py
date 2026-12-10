@@ -77,6 +77,50 @@ class TransferTests(TestCase):
         self.call('resolve',dict(transfer_id=transfer.pk,issue_id=transfer.issues.get().pk,reason='Giữ cách ly, không giải phóng'))
         p.refresh_from_db(); transfer.refresh_from_db(); self.assertEqual((transfer.status,p.quarantined),('COMPLETED',2))
 
+    def test_catalog_selection_requires_released_surplus_and_rechecks_at_draft_save(self):
+        self.client.force_login(self.receiver)
+        url = '/api/inventory/product-catalog/products/'
+        params = {'context': 'transfer', 'q': self.product.sku}
+        self.assertEqual(self.client.get(url, params).json()['exact']['id'], self.product.pk)
+        data = dict(code='TR-CATALOG', destination=self.other.code, reason='Lập từ danh mục',
+                    lines=[dict(sku=self.product.sku, catalog_product_id=self.product.pk, quantity='0.3')])
+        with self.assertRaises(ValidationError):
+            self.call('create', data)
+        data['lines'][0]['quantity'] = '1'
+        self.plan(safety='6')
+        self.assertIsNone(self.client.get(url, params).json()['exact'])
+        with self.assertRaisesMessage(ValidationError, 'không đủ lượng khả dụng'):
+            self.call('create', data)
+        self.assertFalse(StockTransfer.objects.filter(code=data['code']).exists())
+        self.plan(safety='1')
+        StockLocation.objects.filter(pk=self.other.pk).update(is_active=False)
+        with self.assertRaisesMessage(ValidationError, 'đã ngừng hoạt động'):
+            self.call('create', data)
+        StockLocation.objects.filter(pk=self.other.pk).update(is_active=True)
+        data['lines'][0]['catalog_product_id'] = self.product.pk + 1
+        with self.assertRaisesMessage(ValidationError, 'SKU đã thay đổi'):
+            self.call('create', data)
+        data['lines'][0]['catalog_product_id'] = self.product.pk
+        self.call('create', data)
+        self.assertEqual(StockTransfer.objects.get(code=data['code']).status, StockTransfer.Status.DRAFT)
+
+    def test_catalog_excludes_expired_unreleased_and_quarantined_stock(self):
+        self.client.force_login(self.receiver)
+        url = '/api/inventory/product-catalog/products/'
+        params = {'context': 'transfer', 'q': self.product.sku}
+        expired = business_date() - timedelta(days=1)
+        StockLot.objects.filter(pk=self.lot_a).update(expires_on=expired)
+        unverified = StockLot.objects.create(
+            product=self.product, supplier_lot_code='UNVERIFIED-CATALOG',
+            receipt_line_ref='UNVERIFIED-CATALOG', expires_on=business_date() + timedelta(days=90),
+        )
+        apply_stock_change(location=self.central, lot=unverified, physical_delta=Decimal(10),
+                           system_actor='test', reason='Fixture', reference='NO-SOURCE-QC')
+        self.assertEqual(self.client.get(url, params).json()['exact']['id'], self.product.pk)
+        apply_stock_change(location=self.central, lot=StockLot.objects.get(pk=self.lot_b), quarantined_delta=Decimal(1),
+                           system_actor='test', reason='Fixture', reference='SOURCE-RETURN-QC')
+        self.assertIsNone(self.client.get(url, params).json()['exact'])
+
     def test_replenishment_source_preview_protects_stock_and_respects_scope(self):
         today = business_date()
         store = Store.objects.get(code='TR-STORE')

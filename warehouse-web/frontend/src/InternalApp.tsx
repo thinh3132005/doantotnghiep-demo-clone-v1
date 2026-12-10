@@ -12,7 +12,11 @@ import DemandForecastsPage from './DemandForecastsPage'
 import ReplenishmentPreviewPage from './ReplenishmentPreviewPage'
 import DeliveryReturnsPage from './DeliveryReturnsPage'
 import LocationCatalog from './catalog/LocationCatalog'
+import ProductCatalog from './catalog/ProductCatalog'
 import SupplierManagement from './SupplierManagement'
+import CatalogLookup from './catalog/CatalogLookup'
+import { productUnitLabel } from './catalog/lookup'
+import { lookupStockProducts, type Product, type Unit } from './catalog/productDirectory'
 
 type Area = 'admin' | 'warehouse' | 'sales'
 type Session = { authenticated: boolean; username: string | null; csrf_token: string; profiles: string[]; areas: Area[]; purchase_actions: string[]; qc_actions: string[]; location_catalog_actions?: string[]; stock_access: boolean; receiving_access: boolean; receipt_access: boolean; transfer_access: boolean; stocktake_access: boolean; delivery_return_access: boolean }
@@ -36,7 +40,7 @@ type StockSnapshot = {
   transfer_incoming: string
   lots: StockRow[]
 }
-type Page = 'overview' | 'access' | 'history' | 'stock' | 'ledger' | 'purchase' | 'receiving' | 'qc' | 'expiry' | 'transfers' | 'stocktakes' | 'deliveryReturns' | 'forecasts' | 'replenishment' | 'catalogLocations' | 'catalogStores' | 'catalogSuppliers' | 'sales'
+type Page = 'overview' | 'access' | 'history' | 'stock' | 'ledger' | 'purchase' | 'receiving' | 'qc' | 'expiry' | 'transfers' | 'stocktakes' | 'deliveryReturns' | 'forecasts' | 'replenishment' | 'catalogLocations' | 'catalogStores' | 'catalogSuppliers' | 'catalogProducts' | 'catalogUnits' | 'sales'
 type IconName = 'grid' | 'warehouse' | 'sales' | 'users' | 'history' | 'search' | 'logout' | 'arrow' | 'shield' | 'box' | 'chevron'
 
 const iconPaths: Record<IconName, ReactNode> = {
@@ -60,6 +64,8 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 function currentPage(pathname: string): Page {
   if (pathname.startsWith('/warehouse/catalog/suppliers')) return 'catalogSuppliers'
   if (pathname.startsWith('/warehouse/catalog/stores')) return 'catalogStores'
+  if (pathname.startsWith('/warehouse/catalog/products')) return 'catalogProducts'
+  if (pathname.startsWith('/warehouse/catalog/units')) return 'catalogUnits'
   if (pathname.startsWith('/warehouse/catalog')) return 'catalogLocations'
   if (pathname.startsWith('/warehouse/replenishment')) return 'replenishment'
   if (pathname.startsWith('/warehouse/demand-forecasts')) return 'forecasts'
@@ -79,7 +85,7 @@ function currentPage(pathname: string): Page {
 }
 
 function isCatalogPage(page: Page): boolean {
-  return page === 'catalogLocations' || page === 'catalogStores' || page === 'catalogSuppliers'
+  return page === 'catalogLocations' || page === 'catalogStores' || page === 'catalogSuppliers' || page === 'catalogProducts' || page === 'catalogUnits'
 }
 
 function areaForPage(page: Page): Area {
@@ -105,6 +111,7 @@ function canOpenPage(session: Session, page: Page): boolean {
   if (page === 'qc' && !session.qc_actions?.length) return false
   if ((page === 'catalogLocations' || page === 'catalogStores') && !canOpenLocationCatalog(session)) return false
   if (page === 'catalogSuppliers' && !canOpenSupplierCatalog(session)) return false
+  if ((page === 'catalogProducts' || page === 'catalogUnits') && !session.stock_access) return false
   if ((page === 'stock' || page === 'ledger' || page === 'forecasts' || page === 'replenishment') && !session.stock_access) return false
   if (page === 'access' && !session.profiles.includes('ADMINISTRATION')) return false
   return session.areas.includes(areaForPage(page))
@@ -228,6 +235,12 @@ function Sidebar({ page, session }: { page: Page; session: Session }) {
               {showSupplierCatalog && (
                 <NavLink href="/warehouse/catalog/suppliers" icon="users" active={page === 'catalogSuppliers'}>Nhà cung cấp</NavLink>
               )}
+              {session.stock_access && (
+                <>
+                  <NavLink href="/warehouse/catalog/products" icon="box" active={page === 'catalogProducts'}>Sản phẩm (SKU)</NavLink>
+                  <NavLink href="/warehouse/catalog/units" icon="grid" active={page === 'catalogUnits'}>Đơn vị tính</NavLink>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -318,6 +331,8 @@ const pageLabels: Record<Page, { area: string; name: string }> = {
   catalogLocations: { area: 'Danh mục Kho', name: 'Kho & điểm tồn' },
   catalogStores: { area: 'Danh mục Kho', name: 'Cửa hàng' },
   catalogSuppliers: { area: 'Danh mục Kho', name: 'Nhà cung cấp' },
+  catalogProducts: { area: 'Danh mục Kho', name: 'Sản phẩm (SKU)' },
+  catalogUnits: { area: 'Danh mục Kho', name: 'Đơn vị tính' },
   sales: { area: 'Bán hàng', name: 'Không gian Bán hàng' },
 }
 
@@ -358,6 +373,8 @@ function WorkspaceLayout({ page, session, onSignOut, signingOut }: { page: Page;
           <PageHeading eyebrow="DANH MỤC WEB KHO · FR-02" title="Danh mục Nhà cung cấp" description="Quản lý hồ sơ nhà cung cấp dùng chung cho bảng giá và đơn mua hàng cấp chuỗi (PO)." />
           <SupplierManagement csrfToken={session.csrf_token} />
         </>}
+        {page === 'catalogProducts' && <ProductDirectoryPage kind="products" />}
+        {page === 'catalogUnits' && <ProductDirectoryPage kind="units" />}
         {page === 'sales' && <ComingPage area="Bán hàng" title="Không gian Bán hàng" description="Các màn xử lý đơn, voucher và phê duyệt sẽ được bổ sung cùng từng nghiệp vụ BE/API của phân hệ Bán hàng." icon="sales" />}
       </main>
     </div>
@@ -395,9 +412,41 @@ function ComingPage({ area, title, description, icon }: { area: string; title: s
   return <><PageHeading eyebrow={area.toUpperCase()} title={title} description={description} /><section className="coming-panel"><span className="coming-icon"><Icon name={icon} size={36} /></span><span className="welcome-tag coming-tag">KHUNG GIAO DIỆN</span><h2>Khu vực đã có vị trí riêng</h2><p>Chức năng sẽ được nối với BE/API theo từng đầu việc nhỏ để nhóm kiểm tra và review ngay khi hoàn thành.</p></section></>
 }
 
+function ProductDirectoryPage({ kind }: { kind: 'products' | 'units' }) {
+  const initialUnit: Unit | null = (() => {
+    if (kind !== 'products') return null
+    const params = new URLSearchParams(window.location.search)
+    const code = params.get('unit')
+    if (!code) return null
+    return {
+      id: Number(params.get('unit_id') || 0),
+      code,
+      name: params.get('unit_name') || code,
+    }
+  })()
+
+  return <>
+    <PageHeading
+      eyebrow="DANH MỤC WEB KHO · FR-01"
+      title={kind === 'products' ? 'Danh mục Sản phẩm (SKU)' : 'Danh mục Đơn vị tính'}
+      description="Nguồn dữ liệu chuẩn từ Bán hàng (chỉ đọc tại Web Kho). Hỗ trợ tra cứu nhanh theo mã, tên và phím F4."
+    />
+    <ProductCatalog
+      key={`${kind}:${initialUnit?.code || ''}`}
+      kind={kind}
+      initialUnit={initialUnit}
+      onProducts={unit => {
+        const params = new URLSearchParams({ unit: unit.code, unit_id: String(unit.id), unit_name: unit.name })
+        window.location.assign(`/warehouse/catalog/products?${params}`)
+      }}
+    />
+  </>
+}
+
 function StockPage() {
   const [location, setLocation] = useState('')
-  const [sku, setSku] = useState('')
+  const [product, setProduct] = useState<Product | null>(null)
+  const [unresolvedSku, setUnresolvedSku] = useState(false)
   const [activeQuery, setActiveQuery] = useState<{ location: string; sku: string } | null>(null)
   const [stock, setStock] = useState<StockSnapshot | null>(null)
   const [busy, setBusy] = useState(false)
@@ -426,7 +475,8 @@ function StockPage() {
   async function loadStock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const loc = location.trim()
-    const skuCode = sku.trim()
+    const skuCode = product?.sku?.trim() || ''
+    if (!loc || !skuCode || unresolvedSku) return
     setActiveQuery({ location: loc, sku: skuCode })
     await fetchSnapshot(loc, skuCode, false)
   }
@@ -450,7 +500,7 @@ function StockPage() {
 
   return <>
     <PageHeading eyebrow="VẬN HÀNH KHO" title="Xem tồn kho" description="Tra cứu số dư và lượng đang về theo SKU, điểm tồn được phân công. Số lượng hiển thị theo đơn vị cơ sở của SKU." aside={<span className="soft-badge"><Icon name="warehouse" size={16} />Theo điểm tồn</span>} />
-    <section className="surface-panel filter-panel" aria-label="Tra cứu tồn kho"><div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tra cứu tồn theo điểm</h2></div><span className="filter-icon"><Icon name="search" /></span></div><form className="stock-form" onSubmit={loadStock}><label>Mã điểm tồn<input value={location} onChange={event => setLocation(event.target.value)} placeholder="Ví dụ: POINT-A" required /></label><label>SKU<input value={sku} onChange={event => setSku(event.target.value)} placeholder="Nhập mã SKU" required /></label><button className="primary-button" type="submit" disabled={busy}><Icon name="search" size={17} />{busy ? 'Đang tra cứu…' : 'Xem tồn kho'}</button></form></section>
+    <section className="surface-panel filter-panel" aria-label="Tra cứu tồn kho"><div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tra cứu tồn theo điểm</h2></div><span className="filter-icon"><Icon name="search" /></span></div><form className="stock-form" onSubmit={loadStock}><label>Mã điểm tồn<input value={location} onChange={event => { setLocation(event.target.value); setProduct(null); setUnresolvedSku(false) }} placeholder="Ví dụ: WH-CENTRAL, CH01-LOC" required /></label><CatalogLookup key={location} label="SKU" load={lookupStockProducts(location.trim())} value={product} onChange={setProduct} onPendingChange={setUnresolvedSku} disabled={!location.trim()} details={productUnitLabel} /><button className="primary-button" type="submit" disabled={busy || !location.trim() || !product || unresolvedSku}><Icon name="search" size={17} />{busy ? 'Đang tra cứu…' : 'Xem tồn kho'}</button></form></section>
     {message && <p className="alert-message" role="alert">{message}</p>}
     {stock ? <section className="stock-result" aria-label="Kết quả tồn kho"><div className="result-heading"><div><p className="section-kicker">KẾT QUẢ TRA CỨU</p><h2>{stock.sku} <span>tại {stock.location_code}</span></h2></div><span className="result-tag">Dữ liệu hiện tại</span></div><div className="stock-summary"><div><span>Thực tế</span><strong>{stock.physical}</strong></div><div><span>Đã giữ</span><strong>{stock.reserved}</strong></div><div><span>Cách ly</span><strong>{stock.quarantined}</strong></div><div className="available"><span>Khả dụng</span><strong>{stock.available}</strong></div><div className="incoming"><span>PO đang về</span><strong>{stock.incoming}</strong></div><div className="incoming"><span>Điều chuyển đang vận chuyển đến</span><strong>{stock.transfer_incoming || '0'}</strong></div></div><p className="stock-incoming-note">Đang về là phần PO đã duyệt chưa thực nhận tại kho trung tâm; chưa nằm trong tồn thực tế hoặc khả dụng.</p><div className="surface-panel lot-panel"><div className="panel-title"><div><p className="section-kicker">CHI TIẾT</p><h2>Tồn theo lô</h2></div><span className="lot-count">{stock.lots.length} lô</span></div>{stock.lots.length === 0 ? <p className="lot-empty">Chưa có số dư tại điểm này.</p> : <div className="table-wrap"><table><thead><tr><th>Lô nội bộ</th><th>Mã lô nhà cung cấp</th><th>Hạn sử dụng</th><th>Thực tế</th><th>Đã giữ</th><th>Cách ly</th><th>Khả dụng</th></tr></thead><tbody>{stock.lots.map(row => <tr key={row.lot_id}><td><strong>#{row.lot_id}</strong></td><td>{row.supplier_lot_code || 'Chưa ghi nhận'}</td><td>{formatExpiry(row.expires_on)}</td><td>{row.physical}</td><td>{row.reserved}</td><td>{row.quarantined}</td><td className="available-cell">{row.available}</td></tr>)}</tbody></table></div>}</div></section> : <section className="stock-empty"><span className="stock-empty-icon"><Icon name="box" size={32} /></span><h2>Tra cứu tồn kho</h2><p>Nhập mã điểm tồn và SKU ở phía trên để xem số dư và các lô liên quan.</p></section>}
   </>

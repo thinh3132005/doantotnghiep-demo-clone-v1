@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { acceptLookup, exactMatch, type CatalogItem, type CatalogLoader, type CatalogPage } from './lookup'
+import { acceptLookup, exactMatch, lookupEnterAction, type CatalogItem, type CatalogLoader, type CatalogPage } from './lookup'
 import './catalog.css'
 
 type Props<T> = {
@@ -7,6 +7,7 @@ type Props<T> = {
   load: CatalogLoader<T>
   value: T | null
   onChange: (item: T | null) => void
+  onPendingChange?: (pending: boolean) => void
   details?: (item: T) => ReactNode
   disabled?: boolean
 }
@@ -61,7 +62,7 @@ export function CatalogPagination({ page, pages, onPage }: { page: number; pages
   </div>
 }
 
-export default function CatalogLookup<T extends CatalogItem>({ label, load, value, onChange, details, disabled }: Props<T>) {
+export default function CatalogLookup<T extends CatalogItem>({ label, load, value, onChange, onPendingChange, details, disabled }: Props<T>) {
   const id = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState('')
@@ -76,6 +77,7 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
 
   function select(item: T) {
     onChange(item)
+    onPendingChange?.(false)
     setDraft('')
     suggestions.cancel()
     setShow(false)
@@ -84,6 +86,7 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
 
   function type(query: string) {
     if (value) onChange(null)
+    onPendingChange?.(Boolean(query.trim()))
     setDraft(query)
     setHighlight(-1)
     setShow(Boolean(query.trim()))
@@ -101,7 +104,12 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
   }
 
   function keyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'F4') {
+    if (event.nativeEvent.isComposing) return
+    const enter = lookupEnterAction(event.key, event.nativeEvent.isComposing, show && Boolean(options[highlight]))
+    if (enter) {
+      event.preventDefault()
+      if (enter === 'select') select(options[highlight])
+    } else if (event.key === 'F4') {
       event.preventDefault()
       browse()
     } else if (event.key === 'Escape') {
@@ -114,9 +122,6 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
       setHighlight(current => event.key === 'ArrowDown'
         ? (current + 1) % options.length
         : (current <= 0 ? options.length - 1 : current - 1))
-    } else if (event.key === 'Enter' && !value) {
-      event.preventDefault()
-      if (show && options[highlight]) select(options[highlight])
     }
   }
 

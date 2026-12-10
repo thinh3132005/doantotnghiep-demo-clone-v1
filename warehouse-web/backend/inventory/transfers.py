@@ -1,6 +1,7 @@
 """Transactional central-to-store transfers; all stock writes use the shared ledger."""
 import hashlib
 import json
+from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -52,10 +53,13 @@ def pending(allocation):
     return allocation.quantity - allocation.received - allocation.closed_shortage
 
 
+def effective_source_plans(source, today):
+    return TransferSourcePlan.objects.filter(source=source, effective_from__lte=today).filter(
+        Q(effective_until__isnull=True) | Q(effective_until__gte=today)).order_by('-effective_from', '-pk')
+
+
 def effective_source_plan(product, source, *, as_of=None):
-    today = as_of or business_date()
-    return TransferSourcePlan.objects.filter(source=source, product=product, effective_from__lte=today).filter(
-        Q(effective_until__isnull=True) | Q(effective_until__gte=today)).order_by('-effective_from', '-pk').first()
+    return effective_source_plans(source, as_of or business_date()).filter(product=product).first()
 
 
 def source_plan(product, source):
@@ -78,10 +82,14 @@ def valid_lot(lot, *, as_of=None):
     return True
 
 
-def source_stock(source, product):
+def lock_source_positions(source, **filters):
     # Same stable position lock order as the Sales ledger contract.
-    positions = list(StockPosition.objects.select_for_update(of=('self',)).filter(location=source, lot__product=product).select_related('lot__product').order_by('pk'))
-    return [position for position in positions if valid_lot(position.lot)]
+    return list(StockPosition.objects.select_for_update(of=('self',)).filter(
+        location=source, **filters).select_related('lot__product').order_by('pk'))
+
+
+def source_stock(source, product):
+    return [position for position in lock_source_positions(source, lot__product=product) if valid_lot(position.lot)]
 
 
 def protection(source, product, positions, quantity, own_hold=ZERO):
@@ -140,7 +148,7 @@ def _create(actor, data, source):
     if StockTransfer.objects.filter(code__iexact=code).exists():
         raise ValidationError('Mã phiếu đã tồn tại, kiểm tra kết quả trước khi gửi lại.')
     transfer = StockTransfer.objects.create(code=code, source=source, destination=destination, created_by=actor, reason=text(data.get('reason'), 'Lý do'))
-    seen = set()
+    seen, lines, catalog_quantities = set(), [], {}
     for row in rows:
         if not isinstance(row, dict):
             raise ValidationError('Dòng SKU không hợp lệ.')
@@ -148,7 +156,22 @@ def _create(actor, data, source):
         if product is None or product.pk in seen:
             raise ValidationError('SKU chưa có hoặc bị lặp trên phiếu.')
         seen.add(product.pk)
-        TransferLine.objects.create(transfer=transfer, product=product, quantity=amount(row.get('quantity'), product))
+        quantity = amount(row.get('quantity'), product)
+        if 'catalog_product_id' in row:
+            identity = row['catalog_product_id']
+            if type(identity) is not int or identity != product.pk:
+                raise ValidationError('SKU đã thay đổi. Hãy tra cứu lại sản phẩm.')
+            catalog_quantities[product] = quantity
+        lines.append((product, quantity))
+    if catalog_quantities:
+        eligible = defaultdict(list)
+        for position in lock_source_positions(source, lot__product__in=catalog_quantities):
+            if valid_lot(position.lot):
+                eligible[position.lot.product_id].append(position)
+        for product, quantity in catalog_quantities.items():
+            protection(source, product, eligible[product.pk], quantity)
+    for product, quantity in lines:
+        TransferLine.objects.create(transfer=transfer, product=product, quantity=quantity)
     audit(actor, 'created', transfer, {}, {'status': transfer.status, 'destination': destination.code}, transfer.reason, source)
     return transfer
 

@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import CatalogLookup from './catalog/CatalogLookup'
+import { productUnitLabel } from './catalog/lookup'
+import { lookupHistoryProducts, type Product } from './catalog/productDirectory'
 
 type LedgerRow = {
   id: number
@@ -26,6 +29,8 @@ function delta(value: string) {
 
 export default function WarehouseHistoryPage() {
   const [filters, setFilters] = useState<Filters>(initialFilters)
+  const [product, setProduct] = useState<Product | null>(null)
+  const [unresolvedSku, setUnresolvedSku] = useState(false)
   const [query, setQuery] = useState<{ filters: Filters; page: number } | null>(null)
   const [result, setResult] = useState<LedgerPage | null>(null)
   const [busy, setBusy] = useState(false)
@@ -73,6 +78,7 @@ export default function WarehouseHistoryPage() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (unresolvedSku) return
     if (filters.from && filters.to && filters.from > filters.to) {
       setError('Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).')
       return
@@ -80,7 +86,7 @@ export default function WarehouseHistoryPage() {
     setBusy(true)
     setError('')
     setResult(null)
-    setQuery({ filters: { ...filters, location: filters.location.trim(), sku: filters.sku.trim(), lot_id: filters.lot_id.trim() }, page: 1 })
+    setQuery({ filters: { ...filters, location: filters.location.trim(), sku: product?.sku ?? '', lot_id: filters.lot_id.trim() }, page: 1 })
   }
 
   function goToPage(page: number) {
@@ -96,8 +102,11 @@ export default function WarehouseHistoryPage() {
     <section className="surface-panel filter-panel" aria-label="Bộ lọc lịch sử giao dịch">
       <div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tìm giao dịch</h2></div></div>
       <form className="ledger-form" onSubmit={submit}>
-        <label>Mã điểm tồn <input required value={filters.location} placeholder="Ví dụ: POINT-A" onChange={event => setFilters({ ...filters, location: event.target.value })} /></label>
-        <label>SKU <input value={filters.sku} placeholder="Tất cả SKU" onChange={event => setFilters({ ...filters, sku: event.target.value })} /></label>
+        <label>Mã điểm tồn <input required value={filters.location} placeholder="Ví dụ: POINT-A" onChange={event => {
+          setFilters({ ...filters, location: event.target.value }); setProduct(null); setUnresolvedSku(false)
+        }} /></label>
+        <CatalogLookup key={filters.location} label="SKU" load={lookupHistoryProducts(filters.location.trim())} value={product}
+          onChange={setProduct} onPendingChange={setUnresolvedSku} disabled={!filters.location.trim()} details={productUnitLabel} />
         <label>Lô nội bộ <input type="number" min="1" step="1" value={filters.lot_id} placeholder="Tất cả lô" onChange={event => setFilters({ ...filters, lot_id: event.target.value })} /></label>
         <label>Loại biến động <select value={filters.movement} onChange={event => setFilters({ ...filters, movement: event.target.value })}>
           <option value="">Tất cả</option><option value="physical_in">Tồn thực tế tăng</option><option value="physical_out">Tồn thực tế giảm</option><option value="reserved_in">Giữ chỗ tăng</option><option value="reserved_out">Giữ chỗ giảm</option><option value="quarantined_in">Cách ly tăng</option><option value="quarantined_out">Cách ly giảm</option>
@@ -105,7 +114,7 @@ export default function WarehouseHistoryPage() {
         <label>Từ ngày (UTC) <input type="date" max={filters.to || undefined} value={filters.from} onChange={event => { const val = event.target.value; setFilters({ ...filters, from: val }); if (val && filters.to && val > filters.to) setError('Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).'); else setError('') }} /></label>
         <label>Đến ngày (UTC) <input type="date" min={filters.from || undefined} value={filters.to} onChange={event => { const val = event.target.value; setFilters({ ...filters, to: val }); if (filters.from && val && filters.from > val) setError('Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).'); else setError('') }} /></label>
         <label>Thứ tự <select value={filters.ordering} onChange={event => setFilters({ ...filters, ordering: event.target.value })}><option value="desc">Mới nhất trước</option><option value="asc">Cũ nhất trước</option></select></label>
-        <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Đang tra cứu…' : 'Tra cứu'}</button>
+        <button className="primary-button" type="submit" disabled={busy || unresolvedSku}>{busy ? 'Đang tra cứu…' : 'Tra cứu'}</button>
       </form>
       <p className="ledger-note">Loại biến động dựa trên lượng tăng/giảm đã ghi; một giao dịch có thể đổi nhiều loại số dư.</p>
     </section>

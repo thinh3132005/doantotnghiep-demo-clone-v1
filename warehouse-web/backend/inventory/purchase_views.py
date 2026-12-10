@@ -1,8 +1,6 @@
 from django.http import HttpResponse
 from django.utils.text import slugify
 from django.core.exceptions import ValidationError
-from django.db.models import Q
-from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -10,7 +8,7 @@ from rest_framework.views import APIView
 
 from access_audit.models import StaffProfile
 
-from .models import PurchaseOrder, Supplier, SupplierPriceVersion
+from .models import PurchaseOrder, Supplier
 from .permissions import (
     APPROVE_PO_ACTION,
     APPROVE_SUPPLIER_PRICE_ACTION,
@@ -26,6 +24,7 @@ from .purchase_delivery import (
     send_purchase_order,
 )
 from .purchase_documents import render_purchase_order_pdf
+from .purchase_price_options import effective_approved_prices
 
 
 def _error(error):
@@ -66,12 +65,8 @@ class PurchaseOrderView(APIView):
         )
         if not (can_create or can_approve or can_send or can_create_price or can_approve_price):
             return Response({"detail": "Không có quyền xem PO cấp chuỗi."}, status=403)
-        today = timezone.now().date()
-        prices = SupplierPriceVersion.objects.filter(
-            Q(valid_to__isnull=True) | Q(valid_to__gte=today),
-            valid_from__lte=today, approved_at__lte=timezone.now(), supplier__is_active=True,
-            status=SupplierPriceVersion.Status.APPROVED,
-        ).select_related("supplier", "product")
+        prices = effective_approved_prices().select_related("supplier", "product")
+        include_options = can_create and request.query_params.get("include_options") != "0"
         if "supplier_code" in request.query_params:
             if not can_create:
                 return Response({"detail": "Không có quyền lập đơn mua hàng."}, status=403)
@@ -97,8 +92,8 @@ class PurchaseOrderView(APIView):
             "can_send": can_send,
             "can_create_price": can_create_price,
             "can_approve_price": can_approve_price,
-            "suppliers": list(Supplier.objects.filter(is_active=True).order_by("code").values("code", "name")) if can_create else [],
-            "prices": _price_options(prices) if can_create else [],
+            "suppliers": list(Supplier.objects.filter(is_active=True).order_by("code").values("code", "name")) if include_options else [],
+            "prices": _price_options(prices) if include_options else [],
             "results": [_order_payload(order) for order in orders],
         })
         response["Cache-Control"] = "no-store"

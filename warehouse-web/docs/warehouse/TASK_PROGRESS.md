@@ -1,5 +1,21 @@
 # Tiến độ phân hệ Quản lý kho
 
+## Review Danh mục Web Kho giai đoạn 3 (2026-12-10)
+
+- Đối chiếu GitHub `main` tại `73d5fb4`. API chỉ đọc dữ liệu chuẩn, giới hạn 20 dòng/trang. Tra mã chính xác dùng biểu thức `LOWER` tương thích chỉ mục hiện có. Lịch sử dùng kiểm tra tồn tại bản ghi tại đúng điểm, giữ cả SKU từng có giao dịch tại điểm đã ngừng.
+- Chặn Enter gửi nhầm biểu mẫu từ CatalogLookup. Phản hồi chọn SKU cập nhật theo ID dòng PO khi người dùng xóa dòng khác. Luồng điều chuyển từ CatalogLookup khóa số dư nguồn theo thứ tự ID ổn định và kiểm tra lượng trước khi ghi dòng phiếu. Luồng lập nháp cũ vẫn tương thích, mọi luồng kiểm tra FEFO và lượng khi duyệt/xuất.
+- Trên PostgreSQL 17 cô lập với 10.001 SKU, trung vị 5 lượt nóng cho sáu loại tra cứu là 28–55 ms, 6–8 câu SQL tính cả truy vấn phiên. Tra điều chuyển còn khoảng 48 ms sau khi lọc ứng viên theo kế hoạch nguồn trước khi tính tồn. Fixture chỉ có một SKU đủ điều kiện điều chuyển. Yêu cầu lập phiếu đồng thời với ghi giảm số dư bị chặn sau khi kiểm tra lại, không ghi phiếu hoặc biến động bổ sung.
+- Trên trình duyệt localhost, xác minh tải Danh mục khi mở, tra chính xác và F4, Enter không tạo PO, nút lưu tạo PO nháp, lưu điều chuyển nháp và tra sổ bằng bàn phím. Gói JS chính `main` 499,92 kB, bản triển khai trước review 502,42 kB có cảnh báo, bản review 493,65 kB sau tách tải Danh mục và hết cảnh báo kích thước.
+- Ghi phương án bàn giao năm route danh mục, giữ đường dẫn cũ qua chuyển hướng cùng quyền, và phần nối bộ lọc Xem tồn kho, sidebar, quản trị quyền tại [thiết kế Danh mục](MASTER_DATA_DESIGN.md#giai-đoạn-3--sản-phẩm-và-đơn-vị-tính).
+- Hồi quy cuối **289/289 backend**, **16/16 frontend**, **9/9 công cụ dự báo**. Lần chạy tập trung Danh mục, Điều chuyển, Đề xuất mua đạt **45/45**. Django check, migration check, lint, TypeScript, build và Git diff check đạt. SQL xác nhận hai phiếu nháp từ trình duyệt và chỉ ba dòng sổ từ thiết lập/kiểm thử tranh chấp số dư. Database demo nằm ngoài phép thử.
+
+## Danh mục Web Kho giai đoạn 3 — Sản phẩm và Đơn vị tính (2026-12-09)
+
+- Nhánh `feat/inventory-product-catalog` từ `main` tại `73d5fb4`, gồm PR #44, #45 và #46. Dùng trực tiếp `sales.Product` và `sales.UnitOfMeasure`. API chỉ đọc có phân trang, kiểm tra quyền và lọc theo ngữ cảnh. Không tạo migration hoặc dữ liệu danh mục chuẩn mới.
+- Thêm hai mục dưới **Kho → Xem trước thiếu hụt → Danh mục Kho**. CatalogLookup được dùng trong Bảng giá, PO, Điều chuyển và Lịch sử giao dịch. Bộ lọc SKU của Xem tồn kho có API theo điểm, còn bước nối giao diện phụ thuộc `StockPage` trong khung chung. Sidebar riêng, trường nguồn chuẩn chưa có và các màn cần chuẩn hóa được ghi tại [thiết kế Danh mục](MASTER_DATA_DESIGN.md#giai-đoạn-3--sản-phẩm-và-đơn-vị-tính).
+- Kiểm chứng trình duyệt trên localhost và PostgreSQL 17 cô lập. Đã tra SKU chính xác, xóa lựa chọn khi nhập sai, phân trang, F4 chọn đơn vị và lọc danh sách sản phẩm. PO chỉ hiện SKU có giá hợp lệ. Đã tạo PO, phiên bản bảng giá và điều chuyển ở trạng thái nháp. Điều chuyển vượt lượng sau bảo vệ bị chặn. Tìm SKU theo tên, chọn bằng phím mũi tên/Enter và đọc được dòng sổ có sẵn. Kiểm tra SQL xác nhận ba bản ghi nháp và một dòng sổ thuộc dữ liệu thiết lập ban đầu. Database demo không nằm trong lần kiểm thử.
+- Hồi quy đạt **288/288 backend**. Chạy lại **28/28** ca Danh mục, PO và đề xuất mua sau khi cố định thời điểm kiểm tra hiệu lực cho cả PO. Frontend **14/14**, công cụ dự báo **9/9**. Django check, migration check, lint, TypeScript, build và kiểm tra whitespace đạt. Vite báo cảnh báo kích thước gói chính, build hoàn tất.
+
 ## Review Danh mục Web Kho giai đoạn 2 — FR-02 (2026-12-09)
 
 - Nền `main` trên GitHub tại `fb0e699`. Migration `0033` nối trực tiếp `0032_purchase_order_line_proposal`. PO, nhận hàng và QC dùng kho trung tâm luôn hoạt động trong phạm vi hiện tại.

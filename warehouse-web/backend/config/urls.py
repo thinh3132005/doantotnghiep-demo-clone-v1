@@ -8,6 +8,7 @@ from access_audit.auth_views import admin_login, admin_logout, admin_session
 from access_audit.views import AdminAccessView
 from inventory.transfer_views import TransferView
 from inventory.location_catalog_views import LocationCatalogView
+from inventory.product_catalog import ProductCatalogView
 from inventory.stocktake_views import StocktakeView
 from inventory.delivery_return_views import DeliveryReturnView
 from inventory.ai_views import (
@@ -61,6 +62,8 @@ urlpatterns = [
     path("api/inventory/transfers/", TransferView.as_view(), name="inventory-transfers"),
     path("api/inventory/location-catalog/<str:kind>/", LocationCatalogView.as_view(), name="inventory-location-catalog"),
     path("api/inventory/location-catalog/<str:kind>/<int:item_id>/", LocationCatalogView.as_view(), name="inventory-location-catalog-detail"),
+    path("api/inventory/product-catalog/<str:kind>/", ProductCatalogView.as_view(), name="inventory-product-catalog"),
+    path("api/inventory/product-catalog/<str:kind>/<int:item_id>/", ProductCatalogView.as_view(), name="inventory-product-catalog-detail"),
     path("api/inventory/expiry-alerts/", ExpiryAlertView.as_view(), name="inventory-expiry-alerts"),
     path("api/health/", health, name="health"),
     path("api/admin/session/", admin_session, name="admin-session"),
