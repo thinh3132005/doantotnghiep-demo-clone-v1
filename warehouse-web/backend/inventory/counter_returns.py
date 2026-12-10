@@ -17,6 +17,7 @@ from .counter_sales import SALE_SOURCE, _command, _line_payload, lock_stock_lots
 from .delivery_return_permissions import RECEIVE_ACTION, RECONCILE_ACTION, granted_actions
 from .delivery_return_receiving import REQUIRED_CHECKS, _expiry_check, _prepare_portion, _quantity
 from .ledger import apply_stock_change
+from .location_activity import require_active_locations
 from .models import DeliveryReturnDiscrepancy, InventoryCommandResult, StockLocation, StockLot, StockPosition
 from .reservations import _code, _lines
 
@@ -157,6 +158,7 @@ def record_counter_discrepancy(*, actor, event_id, return_ref, stock_location_co
     })
     if not created:
         return command.result
+    require_active_locations([point.pk])
     return _finish_reconciliation(actor, item, point, command, {**data, 'status': 'PENDING_REVIEW'}, reason, {})
 
 
@@ -238,6 +240,7 @@ def open_counter_return(*, actor, event_id, return_ref, sale_ref, stock_location
         return event.result
     item, new_item = _command(RETURN_SOURCE, return_ref, 'open', payload)
     if new_item:
+        require_active_locations([point.pk])
         expected = defaultdict(Decimal)
         for prior in InventoryCommandResult.objects.filter(source=RETURN_SOURCE, operation='open',
                                                            result__sale_ref=sale['sale_ref']):

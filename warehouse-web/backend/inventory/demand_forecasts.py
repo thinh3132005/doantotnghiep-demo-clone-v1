@@ -10,6 +10,7 @@ from django.db import transaction
 
 from sales.models import Product
 
+from .location_activity import require_active_locations
 from .models import DemandForecastRun, DemandForecastSeries, Store
 
 
@@ -79,8 +80,9 @@ def _save_forecast(payload, *, source_kind):
         seen.add((sku, store))
         normalized.append((sku, store, row.get('quality'), _quantities(row, forecast_dates)))
     products = {product.sku: product.pk for product in Product.objects.filter(sku__in={row[0] for row in normalized})}
-    stores = {store.code: store for store in Store.objects.filter(code__in={row[1] for row in normalized},
-                                                                   stock_location__is_central=False)}
+    stores = {store.code: store for store in Store.objects.select_for_update(of=('self',)).filter(
+                  code__in={row[1] for row in normalized}, stock_location__is_central=False,
+              ).order_by('pk')}
     if any(sku not in products or store not in stores for sku, store in seen):
         raise ValidationError('SKU hoặc cửa hàng bán lẻ không tồn tại trong danh mục chuẩn.')
     snapshots = sorted((products[sku], stores[store].pk, stores[store].stock_location_id, quality, amounts)
@@ -88,6 +90,7 @@ def _save_forecast(payload, *, source_kind):
     raw = json.dumps([meta, snapshots], sort_keys=True, default=str).encode('utf-8')
     run, created = DemandForecastRun.objects.get_or_create(fingerprint=hashlib.sha256(raw).hexdigest(), defaults=meta)
     if created:
+        require_active_locations([store.stock_location_id for store in stores.values()])
         DemandForecastSeries.objects.bulk_create([
             DemandForecastSeries(run=run, product_id=product, store_id=store, location_id=location,
                                  quality=quality, quantities=amounts)

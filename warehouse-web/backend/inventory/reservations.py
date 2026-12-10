@@ -17,6 +17,7 @@ from sales.models import Product
 from sales.quantities import validate_positive_base_quantity, validate_sku_quantity
 from access_audit.models import AuditEntry
 
+from .location_activity import require_active_locations
 from .ledger import apply_stock_change
 from .business_time import business_date
 from .models import (
@@ -96,8 +97,8 @@ def check_availability(*, store_code: str, lines: Sequence[AvailabilityLine]) ->
     if not isinstance(lines, Sequence) or isinstance(lines, (str, bytes)) or not lines:
         raise ValidationError("Cart must contain at least one line.")
     store = Store.objects.select_related("stock_location").filter(code__iexact=store_code).first()
-    if store is None:
-        raise ValidationError("Unknown store.")
+    if store is None or not store.stock_location.is_active:
+        raise ValidationError("Unknown store or inactive stock location.")
 
     products = {}
     requested = {}
@@ -186,10 +187,11 @@ def reserve_cart(
             raise ValidationError("Event key conflicts with a different request.")
         return command.result
 
-    store = Store.objects.select_related("stock_location").filter(code__iexact=store_code).first()
+    store = Store.objects.select_for_update(of=("self",)).select_related("stock_location").filter(code__iexact=store_code).first()
     if store is None or store.stock_location.code.casefold() != stock_location_code.casefold():
         raise ValidationError("Store and stock location do not match.")
     location = store.stock_location
+    require_active_locations([location.pk])
 
     products = {}
     for line in lines:

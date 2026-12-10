@@ -1,5 +1,39 @@
 # Gợi ý bổ sung hàng
 
+## Đề xuất mua vào kho trung tâm theo FR-09/FR-10 v0.74
+
+Mỗi hồ sơ tính một SKU tại kho trung tâm và các cửa hàng trong phạm vi người lập. Hệ thống dùng dự báo giả lập theo đúng ánh xạ điểm. Kỳ cửa hàng gồm kỳ giao mua và kỳ giao nội bộ, tính từ ngày sau ngày đánh giá. Thiếu độ phủ 30 ngày, chính sách hoặc nguồn dự báo thì chặn. Mô hình dự báo trung bình 28 ngày giữ nguyên.
+
+1. Nhu cầu cửa hàng là dự báo trong kỳ cộng tồn an toàn. Trừ tồn khả dụng đủ hạn đến cuối kỳ và lượng điều chuyển đã xuất còn chưa nhận/chưa đóng thiếu. **Ngày đến ước tính** bằng ngày xuất Việt Nam cộng kỳ giao nội bộ. Chỉ tính lô đủ hạn có ngày đến trong kỳ. Phần đã nhận thuộc tồn đích, không cộng lại vào đang về. Nếu vẫn thiếu và có lượng đã duyệt giữ cho điều chuyển nhưng chưa xuất, chặn lập do chưa tính được ngày đến.
+2. Phân bổ lượng dư trung tâm theo thứ tự ưu tiên và bước lượng hiện có. Loại tồn giữ, cách ly, chưa qua QC và lô không đủ hạn đến kỳ dài nhất đang tính. Lượng dư vẫn bảo vệ tồn an toàn và **Nhu cầu kế hoạch**. `TransferSourcePlan.planned_demand` có SKU, nguồn và khoảng hiệu lực. Schema và dịch vụ điều chuyển không liên kết giá trị này với cửa hàng, dự báo hay phiếu. Thiếu bằng chứng về phạm vi để kết luận trùng hay độc lập. Nếu > 0, vẫn hiển thị căn cứ/phép tính tham khảo và chặn lập cho SKU đó. Chỉ xem xét đổi công thức khi nhóm đối chiếu được phạm vi và kỳ của khoản kế hoạch.
+3. **Thiếu cần mua = max(0, thiếu cửa hàng sau phân bổ + thiếu tồn an toàn trung tâm - PO đến trong kỳ)**. PO phải đã duyệt, đúng kho/SKU và có ngày giao trong phản hồi mới nhất từ nhà cung cấp. Chỉ dùng phần chưa thực nhận đến từ hôm nay đến hết kỳ giao mua. Loại PO nháp, không xác nhận, quá hạn và ngoài kỳ. PO đang về vẫn là nguồn dự kiến, phải qua nhận hàng và QC.
+4. Nếu thiếu dương, lấy giá trị lớn hơn giữa thiếu hụt và MOQ (khi có), làm tròn lên theo bội đóng gói hoặc bước lượng SKU. Lượng thiếu bằng 0 không tạo hồ sơ. Ví dụ hai cửa hàng cần 22 EA. Trừ 1 EA đã nhận và 3 EA điều chuyển đang đi còn thiếu 18. Trung tâm có 8 EA đủ điều kiện, giữ mức an toàn 2 EA nên phân bổ được 6. PO đúng kỳ còn 4 EA, kết quả mua 8 EA khi MOQ 4 và bội 2.
+
+### Cấu hình, API và giao diện
+
+- Migration `0031_purchase_replenishment` thêm chính sách theo phiên bản kho trung tâm–SKU và loại hồ sơ `TRANSFER` hoặc `PURCHASE`. Hồ sơ trước migration có loại `TRANSFER`. Dùng lệnh Kho `configure_purchase_replenishment --sku … --effective-from YYYY-MM-DD --lead-time-days … --reason …`. Có thể thêm `--minimum-order` và `--pack-multiple` theo đơn vị cơ sở. Lệnh ghi audit và giữ nguyên phiên bản cũ.
+- Mở **Kho → Xem trước thiếu hụt → Mua bổ sung** để xem trước theo SKU, lập, xem chi tiết, chấp nhận hoặc giảm lượng, từ chối và tính lại. Xem nguồn giả lập, lượng theo cửa hàng, PO, điều chuyển, lý do chặn và lịch sử người lập/quyết định. Yêu cầu lập bị chặn do thiếu căn cứ ghi snapshot và nguyên nhân vào audit, không tạo hồ sơ.
+- `GET /api/inventory/replenishment/proposals/?kind=PURCHASE&preview=1&sku=…` xem trước. Bỏ `preview` để xem danh sách có lọc `sku`, `page` hoặc chi tiết theo `id`. `POST` cùng tuyến với `kind=PURCHASE` dùng `{action,event_id,data}`. `create` gửi `sku`; `refresh` gửi `id`; `accept` gửi `id`, `reason` và `quantity` tùy chọn; `reject` gửi `id` và `reason`.
+- Dùng quyền xem tồn và quyền `inventory.replenishment.create/review` tại nguồn và các điểm trong hồ sơ. Người lập không tự duyệt. Cùng mã và nội dung phát lại kết quả. Khóa phạm vi gốc và kiểm tra lại căn cứ trước quyết định. Căn cứ đổi trả 409. Tính lại có kết quả hợp lệ lưu phiên bản mới.
+- Quyết định giữ nguyên sổ, không lập PO hoặc gửi thư. Nhân viên Mua hàng lập PO theo luồng riêng. Nguồn bán thực tế và hợp đồng đọc đề xuất cho Phân tích còn chờ nhóm tích hợp.
+
+### Tham chiếu quyết định mua khi lập PO
+
+- Trên màn lập PO, dùng tra cứu Nhà cung cấp hiện có, chọn giá đã duyệt rồi nhập mã hồ sơ mua đã chấp nhận ở dòng có liên quan. Người lập cần quyền lập PO cấp chuỗi và quyền xem tồn tại kho trung tâm lẫn các điểm thuộc phạm vi hồ sơ. PO thủ công hiện có vẫn dùng được.
+- `lines[].purchase_proposal_id` là mã hồ sơ tùy chọn. Mỗi dòng PO liên kết tối đa một hồ sơ. Kiểm tra hồ sơ loại mua, trạng thái đã chấp nhận, cùng SKU, đơn vị cơ sở và đúng kho trung tâm nhận hàng. Khóa các hồ sơ theo ID trong giao dịch, cộng lượng đã gắn vào PO và từ chối vượt lượng chấp nhận. PO và audit phân bổ cùng thành công hoặc cùng rollback.
+- Dòng PO nháp đã dùng hạn mức của hồ sơ để chặn phân bổ lặp. Báo cáo hồ sơ tách lượng đã duyệt, đã phân bổ, phần đang nằm trong PO chờ duyệt và phần còn lại. Tên mã PO liên kết chỉ hiển thị với người đã có quyền xem PO. Đề xuất và lượng nháp chưa được tính là hàng về. Hàng về vẫn tính một lần, từ dòng PO đã duyệt có ngày xác nhận trong kỳ và trừ phần đã nhận. Nhà cung cấp ngừng hoạt động chỉ bị loại khỏi PO mới, các PO cũ đủ điều kiện tiếp tục được tính.
+- Migration `0032_purchase_order_line_proposal` thêm FK tùy chọn. Dòng PO cũ giữ liên kết trống. Các quy tắc dưới đây tiếp tục dùng schema 0031/0032.
+
+### Hạn mức, nhu cầu giao nhau và kích cỡ đặt mua
+
+**Hạn mức PO.** Theo FR-13, luồng hiện có lập PO ở `DRAFT`, duyệt thành `APPROVED`, sau đó có thể gửi và nhận. Phiên bản đã phát hành, đang giao, giao thiếu và trạng thái gửi là dữ liệu nghiệp vụ riêng. Các trường hợp này giữ nguyên lượng đã phân bổ. Hồ sơ hiển thị số đã chấp nhận, giữ trong PO chờ duyệt, trong PO đã duyệt, đã nhận và còn lại. Lượng đã nhận là một phần của lượng PO đã duyệt. Khi hết kỳ nhu cầu cuối cùng mà còn lượng, trạng thái hiển thị cần xác minh lại và backend chặn PO mới gắn hồ sơ đó.
+
+v0.74 không cung cấp hành động kết thúc nghĩa vụ mua qua hủy, từ chối dứt điểm hoặc sửa lượng PO. Vì vậy hiện không có đường ghi hoàn hay giảm hạn mức. Lỗi gửi, kết quả chưa xác định, ngày đến quá hạn, nhận một phần hoặc nhà cung cấp ngừng hoạt động đều giữ hạn mức đang sử dụng. Khi có luồng kết thúc hợp lệ, cần khóa hồ sơ và cập nhật trong cùng giao dịch, giữ lượng thực hiện, chỉ hoàn phần đã đối soát hết nghĩa vụ, ghi audit và yêu cầu quản lý xác minh nhu cầu trước khi cấp lại.
+
+**Nhu cầu giao nhau.** Hai hồ sơ cùng kho nhận và SKU giao nhau khi cùng điểm còn thiếu sau phân bổ và khoảng ngày nhu cầu giao nhau, hoặc cùng thiếu tồn an toàn trung tâm trong kỳ mua giao nhau. Hồ sơ chờ quyết định hoặc đã chấp nhận còn hạn mức hay còn lượng chưa nhận chặn lập, duyệt hoặc làm mới hồ sơ giao nhau. Hồ sơ từ chối, đã thay phiên bản hoặc đã dùng đủ hạn mức và nhận đủ thì không chặn. Kỳ đã qua không giao với kỳ mới. Nghĩa vụ trên PO đã lập vẫn được theo dõi. Kiểm tra thực hiện dưới khóa kho trung tâm trong cùng giao dịch khi lập hoặc duyệt. Xem trước vẫn hiển thị phép tính và lý do, gồm mã hồ sơ nếu người dùng có quyền đọc hồ sơ đó.
+
+**MOQ và bội.** Chính sách `PurchaseReplenishmentPolicy` có phạm vi kho trung tâm–SKU, dùng để tính tổng lượng và kiểm tra lượng quản lý chấp nhận. Model bảng giá nhà cung cấp hiện có SKU, phiên bản giá, giá và thời hạn hiệu lực, chưa có MOQ/bội theo điều kiện đặt hàng. Khi chia PO, mỗi dòng dùng đơn vị cơ sở, bước lượng SKU và giới hạn còn lại. Nếu phần còn lại thấp hơn MOQ hoặc lệch bội lập kế hoạch, hồ sơ cảnh báo xem lại phương án mua và đối chiếu điều kiện nhà cung cấp. Hệ thống giữ lượng được duyệt và lượng nhập trên PO theo giá trị hợp lệ đã nhập.
+
 **Trạng thái:** Đã triển khai cấu hình, xem trước thiếu hụt, phân bổ nguồn, hồ sơ đề xuất điều chuyển và quyết định của quản lý trên dự báo giả lập.
 
 ## Quy tắc đã chốt trong v0.73

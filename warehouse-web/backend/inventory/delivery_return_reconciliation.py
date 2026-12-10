@@ -13,6 +13,7 @@ from sales.quantities import validate_sku_quantity
 
 from .delivery_return_permissions import RECEIVE_ACTION, RECONCILE_ACTION
 from .delivery_return_receiving import _quantity
+from .location_activity import require_active_locations
 from .models import DeliveryReturn, DeliveryReturnDiscrepancy, InventoryCommandResult, StockReservation
 from .reservations import _code
 
@@ -65,6 +66,7 @@ def record_discrepancy(*, actor, event_id, return_ref, kind, observed_sku, obser
     item, command, created = _start(actor, event_id, return_ref, 'record_return_discrepancy', {**data, 'reason': reason})
     if not created:
         return command.result
+    require_active_locations([item.reservation.location_id])
     record = DeliveryReturnDiscrepancy.objects.create(delivery_return=item, command=command, quantity=amount, **observation)
     return _finish(actor, item, command, 'inventory.delivery_return.discrepancy_recorded', reason,
                    {'discrepancy_id': record.pk, 'status': 'PENDING_REVIEW', **data}, {})

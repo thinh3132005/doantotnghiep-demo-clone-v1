@@ -1,5 +1,21 @@
 # Tiến độ phân hệ Quản lý kho
 
+## Review Danh mục Web Kho giai đoạn 2 — FR-02 (2026-12-09)
+
+- Nền `main` trên GitHub tại `fb0e699`. Migration `0033` nối trực tiếp `0032_purchase_order_line_proposal`. PO, nhận hàng và QC dùng kho trung tâm luôn hoạt động trong phạm vi hiện tại.
+- Thống nhất thứ tự khóa giữa cửa hàng và điểm tồn. Thu hẹp khóa khi đọc chứng từ điều chuyển/kiểm kê, kiểm tra lại bản ánh xạ sau khóa và giới hạn lịch sử theo phạm vi người đọc. Lệnh cấp quyền danh mục chạy lặp an toàn và chặn tự cấp quyền.
+- Hồi quy PostgreSQL 17 cô lập đạt **282/282 backend** gồm **12 ca FR-02**. Bổ sung ca điều chuyển đồng thời với ngừng điểm, tồn giữ/cách ly, hàng trả và đề xuất còn mở, phạm vi audit và lệnh cấp quyền. Migration, Django check và migration check đạt. Frontend **13/13**, lint, TypeScript và build đạt. Công cụ dự báo **9/9**.
+- Kiểm chứng lại trên trình duyệt localhost với PostgreSQL cô lập. Điểm đã ngừng và kho nguồn không xuất hiện trong tra cứu F4. Phiếu chọn điểm hợp lệ được lưu ở trạng thái `DRAFT`. PostgreSQL xác nhận cả hai lần đổi trạng thái có audit, ánh xạ từ trước migration giữ nguyên và sổ tồn vẫn có 0 dòng. Tài khoản thử có quyền lập nhưng không có quyền xem phiếu điều chuyển, nên giao diện báo phiếu đã ghi và không mở chi tiết.
+- Sidebar Danh mục và cấp quyền trên giao diện quản trị chung là hai phần bàn giao riêng. Chi tiết route và file tại [thiết kế Danh mục](MASTER_DATA_DESIGN.md#giai-đoạn-2--kho-cửa-hàng-và-điểm-tồn).
+
+## Danh mục Web Kho giai đoạn 2 — FR-02 (2026-12-09)
+
+- Nhánh `feat/inventory-location-master-data` tách từ `main` tại `fb0e699`, đã gồm PR #44 và #45. Triển khai danh sách, lọc, phân trang, hồ sơ, tạo/sửa, ngừng/kích hoạt điểm tồn, quản lý ánh xạ cửa hàng, quyền và audit dựa trên hai model hiện có.
+- Migration `0033_stocklocation_is_active` giữ ánh xạ cũ và thêm trạng thái điểm tồn. Kho trung tâm luôn hoạt động, mã được khóa khi phát sinh tham chiếu nghiệp vụ. Thao tác ngừng kiểm tra số dư và nghĩa vụ chưa xử lý. Cổng ghi nghiệp vụ kiểm tra trạng thái trong giao dịch.
+- Kiểm chứng localhost với PostgreSQL 17 cô lập đã tạo điểm tồn, tìm tên và dùng F4 ánh xạ cửa hàng, kiểm tra audit, ngừng điểm đủ điều kiện, loại điểm đó khỏi tra cứu đích, lập phiếu điều chuyển đến điểm hoạt động và xác nhận điểm còn phiếu bị chặn ngừng. Database demo nằm ngoài môi trường kiểm thử.
+- PostgreSQL xác nhận ánh xạ tạo trước 0033 giữ nguyên khóa điểm tồn, có ba audit danh mục và tổng số dư/sổ tồn vẫn bằng 0. Hồi quy đạt 278/278 backend, gồm 8/8 ca tập trung FR-02, 13/13 frontend và 9/9 công cụ dự báo. Django check, migration check, lint, TypeScript, build và `git diff --check` đạt.
+- Mở **Kho → Xem trước thiếu hụt → Danh mục Kho**. Đăng ký sidebar và action trong giao diện Quản lý truy cập là phần phối hợp với nhóm khung chung. [Thiết kế và cấu hình quyền](MASTER_DATA_DESIGN.md#giai-đoạn-2--kho-cửa-hàng-và-điểm-tồn)
+
 ## Rà soát Danh mục giai đoạn 1 (2026-12-08)
 
 - Bảo toàn trạng thái nhà cung cấp khi PUT cũ thiếu `is_active`; chặn cập nhật hồ sơ từ phiên bản cũ đối với màn Danh mục. Đã kiểm tra tạo mã đồng thời, quyền và ghi audit.
@@ -492,3 +508,40 @@
 
 - Đồng bộ [PR #42](https://github.com/DoCuong2611/datn-retail-management-system/pull/42) với `main` tại `2d30670`. Xung đột chỉ ở tệp tiến độ do hai nhánh thêm vào cùng vị trí. Giữ đầy đủ lịch sử đề xuất điều chuyển và tích hợp tại quầy. Danh sách 20 tệp của PR #42 giữ nguyên khi so với `main` mới.
 - PostgreSQL 17 cô lập chạy đủ migration đến 0030. **13/13 ca tích hợp, 246/246 test backend, 9/9 test frontend và 9/9 test Phân tích đạt**. Django check, migration check, frontend lint/type-check/build và `git diff --check` đạt. Đã dọn PostgreSQL thử.
+
+## Đề xuất mua bổ sung vào kho trung tâm theo FR-09/FR-10
+
+- Worktree `purchase-replenishment/ĐATN`, nhánh `feat/inventory-purchase-replenishment`, từ `main` sạch tại `c10676a`. Migration Inventory 0031 bổ sung chính sách mua theo SKU và loại hồ sơ. Dùng lại quyền, phạm vi, phiên bản, phê duyệt, audit, dự báo giả lập và phép phân bổ điều chuyển hiện có.
+- **Kho → Xem trước thiếu hụt → Mua bổ sung** xem căn cứ, lập hồ sơ, xem lịch sử, chấp nhận/giảm lượng, từ chối và tính lại. Dùng `kind=PURCHASE` trên tuyến đề xuất đã đăng ký. Chỉ PO đã duyệt có ngày xác nhận trong kỳ được tính phần còn đang về. Điều chuyển đã xuất dùng ngày đến ước tính. **Nhu cầu kế hoạch** vẫn bảo vệ tồn trung tâm. SKU có nhu cầu kế hoạch dương và chưa rõ phạm vi vẫn xem được phép tính nhưng bị chặn lập. Xem [thiết kế, công thức và API](REPLENISHMENT_DESIGN.md).
+- Chrome với PostgreSQL 17 cô lập xác minh đủ hàng không có nút lập, thiếu cấu hình có lý do, SKU có nhu cầu kế hoạch dương vẫn có kết quả xem trước. Ca thiếu tính được 3 EA điều chuyển đang đi, 6 EA phân bổ từ trung tâm và 4 EA PO đúng kỳ, loại PO ngoài kỳ. Nhân viên lập đề xuất 8 EA, người đọc không có thao tác duyệt và quản lý khác người lập chấp nhận 6 EA. SQL xác nhận hồ sơ cùng audit lập/duyệt, 6 vị thế và 6 dòng sổ giữ nguyên, chỉ có 2 PO fixture, không phát sinh lần gửi. Đã dọn dữ liệu thử.
+- Đề xuất mua sử dụng dữ liệu giả lập. Việc định danh phạm vi nhu cầu kế hoạch, nối dự báo vận hành, liên kết quyết định với dòng PO và cung cấp mặt đọc thống nhất cho Phân tích vẫn cần phối hợp. Chưa sửa thành phần Bán hàng, Phân tích hoặc cấu hình dùng chung. Chưa áp dụng 0031 trên database demo.
+- Kiểm tra cuối trên PostgreSQL 17 cô lập đạt **32/32 test đề xuất mua, xem trước và điều chuyển**, **254/254 test backend**, **9/9 test frontend** và **9/9 test công cụ dự báo**. Django check, migration check, frontend lint/type-check/build và `git diff --check` đều đạt. Đủ bằng chứng review lát đề xuất mua dùng dự báo giả lập. Chưa commit, push, merge hoặc tạo PR.
+
+### Đồng bộ sau PR #44 và liên kết PO (2026-12-08)
+
+- Nhánh `feat/inventory-purchase-replenishment` đã fast-forward tới `983e666`, commit merge [PR #44](https://github.com/DoCuong2611/datn-retail-management-system/pull/44). Sao lưu 14 file đang làm và kiểm tra hash trước khi đổi nền, giữ cả hai mục tiến độ trong file chung. Danh mục Nhà cung cấp và CatalogLookup giữ nguyên từ PR #44, được dùng để chọn nhà cung cấp trên PO liên kết.
+- Migration `0031_purchase_replenishment` giữ chính sách mua và loại hồ sơ; `0032_purchase_order_line_proposal` thêm FK tùy chọn từ dòng PO tới đề xuất. Màn lập PO cho nhập mã đề xuất đã chấp nhận. Kiểm tra quyền, phạm vi, SKU, đơn vị, kho nhận và hạn mức trong giao dịch; ghi audit phân bổ. Hồ sơ hiển thị lượng chấp nhận, lượng trong PO, phần nháp và phần còn lại.
+- PostgreSQL 17 cô lập đã áp dụng 0031 và 0032. Trên localhost, dự báo giả lập cho đề xuất 12 EA sau khi tính đúng 4 EA còn về từ PO đã duyệt của nhà cung cấp ngừng hoạt động; PO nháp và PO ngoài kỳ bị loại. Quản lý chấp nhận 8 EA, giao diện chặn PO 9 EA, sau đó lập và duyệt PO 4 EA, hồ sơ còn 4 EA. SQL xác nhận một audit phân bổ, hai vị thế và hai dòng sổ từ fixture, không phát sinh lần gửi. Đã kiểm tra gõ mã, tìm tên, F4 và loại nhà cung cấp ngừng hoạt động. Không áp dụng migration vào database demo.
+- Kiểm thử lại sau đồng bộ đạt **264/264 backend**, gồm ca hai PO đồng thời tranh cùng hạn mức, **26/26 ca tập trung** về đề xuất mua/nhà cung cấp/luồng mua, **13/13 frontend** và **9/9 công cụ dự báo**. Django check, migration check, lint, TypeScript, build và `git diff --check` đều đạt. Sẵn sàng review phạm vi hiện tại.
+- Cần chốt hoàn hạn mức khi có luồng hủy/từ chối/sửa lượng PO, đối soát các hồ sơ được duyệt có nhu cầu giao nhau và cách áp MOQ/bội khi chia nhiều PO. Phiên bản hiện tại kiểm soát hạn mức từng đề xuất; PO nháp và quyết định mua chưa được tính là hàng đang về. Xem [thiết kế](REPLENISHMENT_DESIGN.md).
+
+### Kiểm soát hạn mức và nhu cầu giao nhau (2026-12-08)
+
+- Đối chiếu v0.74 FR-09/10/13 và mục 11. Kiểm tra giao nhau theo SKU, kho nhận và cửa sổ nhu cầu của từng điểm còn thiếu sau phân bổ, kể cả phần thiếu tồn an toàn tại trung tâm. Hồ sơ chờ quyết định và hồ sơ đã chấp nhận còn hạn mức hoặc chưa nhận đủ chặn tạo/duyệt hồ sơ giao nhau. Xem trước vẫn hiển thị kết quả và nguyên nhân. Trạng thái được kiểm tra lại trong giao dịch và tôn trọng quyền đọc mã hồ sơ. Dữ liệu PO đã xác nhận vẫn chỉ được tính theo từng dòng còn về, kể cả nhà cung cấp đã ngừng.
+- Hồ sơ mua hiển thị lượng chấp nhận, giữ trong PO chờ duyệt, PO đã duyệt, đã nhận và còn lại. Hạn mức hết kỳ nhu cầu được đánh dấu cần xác minh lại, backend chặn phân bổ mới. PO hiện chưa có thao tác xác nhận kết thúc nghĩa vụ khi hủy/từ chối hoặc sửa lượng. Lượng đã phân bổ được giữ nguyên. Hoàn hạn mức và xác minh lại sau hoàn cần sự kiện PO hợp lệ trước khi triển khai.
+- MOQ và bội hiện áp dụng ở cấp chính sách lập kế hoạch kho–SKU và kiểm tra khi quản lý quyết định tổng lượng. Khi phần còn lại vi phạm một trong hai điều kiện lập kế hoạch, hiện cảnh báo đối chiếu. Mỗi lần đặt theo bước lượng SKU và hạn mức. Chưa có dữ liệu MOQ/bội theo điều kiện nhà cung cấp.
+- Localhost trên PostgreSQL 17 cô lập xác minh hồ sơ `#1` chặn đề xuất giao nhau, quản lý chấp nhận 8 EA, PO thử 5 EA làm xuất hiện cảnh báo phần dư 3 EA dưới MOQ kế hoạch, PO thứ hai 4 EA bị chặn và 3 EA được ghi nhận. Sau duyệt PO thứ nhất, hồ sơ hiển thị 3 EA chờ duyệt và 5 EA đã duyệt, hạn mức còn 0. SQL xác nhận hai audit phân bổ, hai vị thế và hai dòng sổ từ fixture, không phát sinh lượt gửi PO.
+- Giai đoạn này giữ schema 0031/0032. Đã cập nhật [thiết kế mua bổ sung](REPLENISHMENT_DESIGN.md), giới hạn nghiệp vụ và cách kiểm tra. Không áp migration hoặc dữ liệu thử vào database demo.
+- Hồi quy phiên này đạt **270/270 backend**, gồm **17/17** ca tập trung về đề xuất mua và phân bổ PO, **13/13 frontend** và **9/9 công cụ dự báo**. Django check, migration check, lint, TypeScript, build và `git diff --check` đạt.
+
+### Phạm vi đóng gói FR-09/FR-10 (2026-12-09)
+
+- Khi PO nháp, đã duyệt, giao chậm, gửi lỗi hoặc chưa rõ kết quả gửi, lượng đã phân bổ tiếp tục sử dụng hạn mức. Hoàn hạn mức khi hủy, từ chối hoặc đổi lượng chờ quy trình kết thúc PO hợp lệ. MOQ và bội hiện thuộc chính sách lập kế hoạch kho–SKU. Điều kiện theo nhà cung cấp là đầu việc riêng.
+- Nhu cầu kế hoạch dương chưa rõ phạm vi tiếp tục chặn lập đề xuất cho SKU liên quan. Nguồn bán hàng thực tế và mặt đọc đề xuất cho Web Phân tích vẫn chờ tích hợp.
+
+### Backlog Web Kho sau khi merge FR-09/FR-10
+
+- Tiếp theo là **Danh mục Web Kho giai đoạn 2**, gồm Kho, Cửa hàng và điểm tồn theo FR-02.
+- Quản lý vòng đời PO và hoàn hạn mức đề xuất. Bảo toàn snapshot và tệp PDF PO đã phát hành. Bổ sung ngoại lệ giá mua theo FR-13.
+- Đăng ký Danh mục trên sidebar. Bổ sung danh mục Sản phẩm và Đơn vị tính chỉ đọc. Chuẩn hóa tra cứu danh mục theo mã, tên và F4.
+- Điều chuyển cửa hàng đến cửa hàng theo FR-06. Dashboard tổng quan Kho theo FR-12. Tích hợp Web Bán hàng và Web Phân tích.

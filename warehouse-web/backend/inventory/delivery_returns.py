@@ -11,6 +11,7 @@ from django.db.models import Sum
 from access_audit.models import AuditEntry
 from sales.quantities import validate_sku_quantity
 
+from .location_activity import require_active_locations
 from .models import DeliveryReturn, DeliveryReturnLine, InventoryCommandResult, StockReservation
 from .reservations import _code, _lines
 
@@ -56,6 +57,7 @@ def open_expected_return(*, source, event_id, return_ref, order_ref, handover_ev
     )
     if reservation.status != StockReservation.Status.HANDED_OVER or reservation.location.code.casefold() != location_code:
         raise ValidationError('Hàng trả phải về đúng điểm tồn đã xuất giao.')
+    require_active_locations([reservation.location_id])
     shipped = {line.order_line_ref: line for line in reservation.lines.select_related('product')}
     prior = dict(DeliveryReturnLine.objects.filter(shipped_line__reservation=reservation)
                  .values_list('shipped_line_id').annotate(total=Sum('expected')))

@@ -12,6 +12,7 @@ from sales.models import Product
 from sales.quantities import validate_sku_quantity
 from .business_time import business_date
 from .ledger import apply_stock_change
+from .location_activity import require_active_locations
 from .models import (StockLocation, Store, StockPosition, QCDecision, InventoryCommandResult,
     StockTransfer, TransferLine, TransferAllocation, TransferSourcePlan, TransferReceipt, TransferReceiptLine, TransferIssue)
 from .qc import effective_policy
@@ -129,6 +130,9 @@ def _create(actor, data, source):
     from access_audit.models import StaffLocationGrant
     if not StaffLocationGrant.objects.filter(user=actor, location=destination).exists():
         raise PermissionError('Chưa được phân công phạm vi điểm nhận để lập tuyến này.')
+    require_active_locations([source.pk, destination.pk])
+    if not StockLocation.objects.filter(pk=destination.pk, code__iexact=data['destination'].strip(), store__isnull=False).exists():
+        raise ValidationError('Điểm nhận đã thay đổi. Hãy tra cứu lại.')
     rows = data.get('lines')
     if not isinstance(rows, list) or not rows:
         raise ValidationError('Cần ít nhất một dòng SKU.')
@@ -296,14 +300,14 @@ def _resolve(actor, data, transfer):
 
 @transaction.atomic
 def execute(*, actor, action, event_id, data):
-    source = StockLocation.objects.select_for_update().filter(is_central=True).first()
+    source = StockLocation.objects.select_for_update(no_key=True).filter(is_central=True).first()
     if source is None:
         raise ValidationError('Chưa cấu hình trung tâm.')
     transfer = None
     if action in ['configure','create']:
         require(actor, action, source)
     else:
-        transfer = StockTransfer.objects.select_for_update().select_related('source','destination').filter(pk=data.get('transfer_id'), source=source).first()
+        transfer = StockTransfer.objects.select_for_update(of=('self',)).select_related('source','destination').filter(pk=data.get('transfer_id'), source=source).first()
         if transfer is None:
             raise PermissionError('Không có phiếu trong phạm vi yêu cầu.')
         if action in ['approve','reject']:

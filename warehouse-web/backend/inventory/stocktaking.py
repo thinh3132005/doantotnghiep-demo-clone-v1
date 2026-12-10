@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 from access_audit.models import AuditEntry
+from .location_activity import require_active_locations
 from .models import StockLocation, StockPosition, StockLedgerEntry, InventoryCommandResult, Stocktake, StocktakeLine, StocktakeObservation
 from .ledger import apply_stock_change
 from .transfers import amount, text
@@ -162,7 +163,7 @@ def execute(*,actor,action,event_id,data):
         require(actor,'create',location)
     else:
         if type(data.get('stocktake_id')) is not int or data['stocktake_id']<=0:raise ValidationError('Mã hồ sơ kiểm kê không hợp lệ.')
-        item=Stocktake.objects.select_for_update().select_related('location').filter(pk=data.get('stocktake_id')).first()
+        item=Stocktake.objects.select_for_update(of=('self',)).select_related('location').filter(pk=data.get('stocktake_id')).first()
         if item is None:raise PermissionError('Không có phiếu trong phạm vi.')
         location=item.location
         key='approve' if action in ['approve','reject'] else 'count' if action in ['count','submit','reopen','observe'] else 'create' if action=='cancel' else None
@@ -174,6 +175,8 @@ def execute(*,actor,action,event_id,data):
     if not created:
         if command.operation!=action or command.payload_hash!=digest:raise ValidationError('Mã yêu cầu đã dùng với nội dung khác.')
         return command.result
+    if action == 'create':
+        require_active_locations([location.pk])
     handlers={'create':_create,'count':_count,'submit':_submit,'reopen':_reopen,'approve':_decide,'reject':_decide,'cancel':_cancel,'observe':_observe}
     result=handlers[action](actor,dict(data,action=action),item if item else location)
     command.result={'id':result.pk,'stocktake_id':result.pk,'action':action};command.save(update_fields=['result'])

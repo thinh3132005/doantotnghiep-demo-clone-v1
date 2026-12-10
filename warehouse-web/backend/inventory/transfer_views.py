@@ -13,7 +13,7 @@ from .transfers import execute, pending
 
 
 def location_actions(user, location):
-    return [key for key in ACTIONS if allowed(user, key, location)]
+    return [key for key in ACTIONS if allowed(user, key, location) and (location.is_active or key == 'view')]
 
 
 def access(user):
@@ -44,11 +44,11 @@ class TransferView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        locations = [{'code': p.code, 'name': p.name, 'is_central': p.is_central, 'is_store': hasattr(p, 'store'), 'actions': location_actions(request.user, p)}
+        locations = [{'id': p.pk, 'code': p.code, 'name': p.name, 'is_central': p.is_central, 'is_active': p.is_active, 'is_store': hasattr(p, 'store'), 'actions': location_actions(request.user, p)}
             for p in StockLocation.objects.select_related('store').order_by('pk')]
         creator = any(p['is_central'] and 'create' in p['actions'] for p in locations)
         assigned = set(StaffLocationGrant.objects.filter(user=request.user).values_list('location__code', flat=True))
-        locations = [p for p in locations if p['actions'] or creator and p['code'] in assigned and p['is_store']]
+        locations = [p for p in locations if p['actions'] or creator and p['code'] in assigned and p['is_store'] and p['is_active']]
         if not locations:
             return Response({'detail': 'Chưa có quyền điều chuyển tại điểm nào.'}, status=403)
         codes = [p['code'] for p in locations if 'view' in p['actions']]

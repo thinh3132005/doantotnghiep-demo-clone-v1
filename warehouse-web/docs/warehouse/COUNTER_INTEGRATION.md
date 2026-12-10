@@ -106,7 +106,7 @@ Dùng `completed_at` quy đổi sang `Asia/Ho_Chi_Minh`. Lặp cùng dòng và c
 
 Bộ tuyến `inventory.analytics_read_urls` dự kiến gắn dưới `/api/inventory/analytics-read/`. Các đường dẫn GET gồm `stock/`, `ledger/`, `forecasts/`, `expiry-alerts/` và `transfers/`. Dùng mã chuẩn, đơn vị cơ sở, lượng chuỗi và thời điểm có múi giờ. Với dự báo, phân biệt ngày nghiệp vụ, ngày chốt, mô hình, nguồn và tình trạng chất lượng. API tồn và lịch sử dùng quyền xem tại từng điểm. Xuất dữ liệu phiếu điều chuyển cần quyền đọc tại cả hai đầu. Sổ xuất sang Phân tích bỏ tên tài khoản tác nhân và lý do tự do. Phiếu điều chuyển chỉ trả các trường tham chiếu, lượng, thời điểm và trạng thái cần dùng. Phân tích đọc qua hợp đồng, không ghi sổ.
 
-Hồ sơ đề xuất FR-09 đã vào `main` qua PR #41. Mặt đọc Phân tích của PR #42 chưa xuất hồ sơ này. Kho và Phân tích cần thống nhất trường dữ liệu, phạm vi điểm và cách phiên bản hóa trước khi mở mặt đọc. Đề xuất mua là đầu việc riêng. URL, xác thực giữa các web và lịch đồng bộ cần được nhóm cùng chốt.
+Hồ sơ đề xuất điều chuyển FR-09 đã vào `main` qua PR #41. Mặt đọc Phân tích của PR #42 chưa xuất hồ sơ đề xuất. Đề xuất mua được triển khai riêng với nguồn giả lập theo [thiết kế bổ sung](REPLENISHMENT_DESIGN.md). Kho và Phân tích cần thống nhất trường dữ liệu, phạm vi điểm, cách phiên bản hóa, URL, xác thực và lịch đồng bộ trước khi mở mặt đọc cho hai loại hồ sơ.
 
 **Trạng thái tuyến:** Cả năm route Phân tích mới chỉ được gắn trong URLConf kiểm thử. Host dùng chung, xác thực liên web và consumer thực tế chưa kết nối. Các endpoint vận hành Kho hiện có vẫn dùng phiên Django.
 

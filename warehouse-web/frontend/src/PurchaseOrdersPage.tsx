@@ -6,12 +6,13 @@ import { pricesForSupplier } from './catalog/lookup'
 import { lookupSuppliers, supplierRequest, SupplierRequestError, type Supplier } from './catalog/suppliers'
 
 type Price = { id: number; supplier_code: string; sku: string; version: string; unit_price: string }
-type OrderLine = { sku: string; product_name: string; unit: string; quantity: string; unit_price: string; line_total: string; price_version_id: number }
+type OrderLine = { sku: string; product_name: string; unit: string; quantity: string; unit_price: string; line_total: string; price_version_id: number; purchase_proposal_id: number | null }
 type SendAttempt = { attempt_number: number; status: 'SENDING' | 'SENT' | 'FAILED' | 'UNKNOWN'; recipient_email: string; sent_by: string; started_at: string; completed_at: string | null; failure_detail: string; message_id: string }
 type SupplierResponse = { response_text: string; expected_delivery_date: string | null; recorded_by: string; recorded_at: string }
 type Order = { code: string; supplier_code: string; supplier_name: string; supplier_email: string; supplier_phone: string; supplier_address: string; destination_code: string; destination_name: string; destination_address: string; status: 'DRAFT' | 'APPROVED'; created_by: string; created_at: string; approved_by: string | null; approved_at: string | null; requested_delivery_date: string | null; notes: string; total_value: string; send_status: 'NOT_SENT' | SendAttempt['status']; send_attempts: SendAttempt[]; supplier_responses: SupplierResponse[]; lines: OrderLine[] }
 type Data = { can_create: boolean; can_approve: boolean; can_send: boolean; can_create_price: boolean; can_approve_price: boolean; prices: Price[]; results: Order[] }
-type DraftLine = { priceId: string; quantity: string }
+type DraftLine = { priceId: string; quantity: string; proposalId: string }
+const emptyLine: DraftLine = { priceId: '', quantity: '', proposalId: '' }
 
 async function readError(response: Response) {
   const payload = await response.json().catch(() => ({})) as { detail?: string }
@@ -43,7 +44,7 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
   const [responseCode, setResponseCode] = useState('')
   const [responseText, setResponseText] = useState('')
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('')
-  const [lines, setLines] = useState<DraftLine[]>([{ priceId: '', quantity: '' }])
+  const [lines, setLines] = useState<DraftLine[]>([emptyLine])
   const lineSupplier = useRef<string | undefined>(undefined)
   const [activeTab, setActiveTab] = useState<'orders' | 'suppliers' | 'prices'>(() => window.location.hash === '#danh-muc' ? 'suppliers' : 'orders')
   const [openedDirectory, setOpenedDirectory] = useState(activeTab === 'suppliers')
@@ -88,9 +89,13 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
     setPriceBusy(Boolean(item))
     if (item) setPriceRetry(value => value + 1)
     if (item && item.code !== lineSupplier.current) {
-      setLines([{ priceId: '', quantity: '' }])
+      setLines([emptyLine])
       lineSupplier.current = item.code
     }
+  }
+
+  function updateLine(index: number, values: Partial<DraftLine>) {
+    setLines(current => current.map((line, offset) => offset === index ? { ...line, ...values } : line))
   }
 
   function openOrders() {
@@ -109,7 +114,14 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
       const orderLines = lines.map(line => {
         const price = availablePrices.find(candidate => candidate.id === Number(line.priceId))
         if (!price) throw new Error('Chọn phiên bản giá cho mỗi dòng.')
-        return { sku: price.sku, quantity: line.quantity, price_version_id: price.id }
+        const proposalId = line.proposalId.trim()
+        if (proposalId && (!/^[1-9][0-9]*$/.test(proposalId) || !Number.isSafeInteger(Number(proposalId)))) {
+          throw new Error('Nhập mã đề xuất mua hợp lệ, chỉ gồm chữ số.')
+        }
+        return {
+          sku: price.sku, quantity: line.quantity, price_version_id: price.id,
+          purchase_proposal_id: proposalId ? Number(proposalId) : null,
+        }
       })
       const response = await fetch('/api/inventory/purchase-orders/', {
         method: 'POST', credentials: 'same-origin',
@@ -119,7 +131,7 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
       if (!response.ok) throw new Error(await readError(response))
       const created = await response.json() as Order
       setData(current => current ? { ...current, results: [created, ...current.results.filter(order => order.code !== created.code)].slice(0, 50) } : current)
-      setCode(''); setReason(''); setNotes(''); setRequestedDeliveryDate(''); setLines([{ priceId: '', quantity: '' }])
+      setCode(''); setReason(''); setNotes(''); setRequestedDeliveryDate(''); setLines([emptyLine])
       setNotice('Đã lập PO chờ duyệt và ghi nhật ký.')
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không lập được PO.') }
     finally { setBusy(false) }
@@ -218,9 +230,26 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
         {supplierCode && !priceBusy && !priceError && availablePrices.length === 0 && <p className="po-reason">Nhà cung cấp chưa có phiên bản giá đang hiệu lực.</p>}
         <label>Ngày giao yêu cầu<input disabled={busy} type="date" value={requestedDeliveryDate} onChange={event => setRequestedDeliveryDate(event.target.value)} /></label>
         <label className="po-reason">Ghi chú gửi nhà cung cấp<textarea disabled={busy} rows={2} value={notes} onChange={event => setNotes(event.target.value)} maxLength={4000} /></label>
-        {!supplierCode && lines.some(line => line.priceId || line.quantity) && <p className="po-reason">Chọn lại nhà cung cấp trước để tiếp tục các dòng đang nhập. Chọn nhà cung cấp khác sẽ bỏ các dòng đó.</p>}
-        {supplierCode && lines.map((line, index) => <div className="po-line" key={index}><label>SKU và phiên bản giá<select required disabled={busy || priceBusy || Boolean(priceError)} value={line.priceId} onChange={event => setLines(lines.map((item, offset) => offset === index ? { ...item, priceId: event.target.value } : item))}><option value="">Chọn giá nguồn</option>{availablePrices.map(price => <option key={price.id} value={price.id}>{price.sku} · {price.version} · {price.unit_price}</option>)}</select></label><label>Số lượng cơ sở<input required disabled={busy} value={line.quantity} onChange={event => setLines(lines.map((item, offset) => offset === index ? { ...item, quantity: event.target.value } : item))} placeholder="Ví dụ: 10" /></label>{lines.length > 1 && <button type="button" disabled={busy} className="po-remove" onClick={() => setLines(lines.filter((_, offset) => offset !== index))}>Bỏ dòng</button>}</div>)}
-        <button className="po-add" type="button" disabled={busy || !supplierCode || priceBusy || Boolean(priceError)} onClick={() => setLines([...lines, { priceId: '', quantity: '' }])}>+ Thêm dòng</button>
+        {!supplierCode && lines.some(line => line.priceId || line.quantity || line.proposalId) && <p className="po-reason">Chọn lại nhà cung cấp trước để tiếp tục các dòng đang nhập. Chọn nhà cung cấp khác sẽ bỏ các dòng đó.</p>}
+        {supplierCode && lines.map((line, index) => <div className="po-line" key={index}>
+          <label>SKU và phiên bản giá<select required disabled={busy || priceBusy || Boolean(priceError)}
+            value={line.priceId} onChange={event => {
+              const priceId = event.target.value
+              const sku = availablePrices.find(price => price.id === Number(priceId))?.sku
+              const previousSku = availablePrices.find(price => price.id === Number(line.priceId))?.sku
+              updateLine(index, { priceId, proposalId: sku === previousSku ? line.proposalId : '' })
+            }}>
+            <option value="">Chọn giá nguồn</option>
+            {availablePrices.map(price => <option key={price.id} value={price.id}>{price.sku} · {price.version} · {price.unit_price}</option>)}
+          </select></label>
+          <label>Số lượng cơ sở<input required disabled={busy} value={line.quantity}
+            onChange={event => updateLine(index, { quantity: event.target.value })} placeholder="Ví dụ: 10" /></label>
+          {lines.length > 1 && <button type="button" disabled={busy} className="po-remove"
+            onClick={() => setLines(lines.filter((_, offset) => offset !== index))}>Bỏ dòng</button>}
+          <label className="po-reason">Mã đề xuất mua đã chấp nhận (nếu có)<input inputMode="numeric" pattern="[1-9][0-9]*"
+            disabled={busy || !line.priceId} value={line.proposalId} onChange={event => updateLine(index, { proposalId: event.target.value })} /></label>
+        </div>)}
+        <button className="po-add" type="button" disabled={busy || !supplierCode || priceBusy || Boolean(priceError)} onClick={() => setLines([...lines, emptyLine])}>+ Thêm dòng</button>
         <label className="po-reason">Lý do lập PO<textarea required disabled={busy} rows={2} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <button className="primary-button" type="submit" disabled={busy || priceBusy || Boolean(priceError) || !supplierCode || availablePrices.length === 0}>Lập PO</button>
       </form>
@@ -232,7 +261,7 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
         <p><b>{order.supplier_name}</b> · {order.supplier_code} → {order.destination_code} · Người lập: {order.created_by}{order.approved_by ? ` · Người duyệt: ${order.approved_by}` : ''}</p>
         <p>Email nhà cung cấp: {order.supplier_email || 'Chưa cấu hình'} · Địa chỉ nhận: {order.destination_address || 'Chưa cấu hình'}</p>
         {order.requested_delivery_date && <p>Ngày giao yêu cầu: {order.requested_delivery_date}</p>}{order.notes && <p>Ghi chú: {order.notes}</p>}
-        <div className="po-table-wrap"><table className="po-detail-table"><thead><tr><th>SKU / sản phẩm</th><th>Số lượng</th><th>Đơn giá snapshot</th><th>Thành tiền</th></tr></thead><tbody>{order.lines.map(line => <tr key={line.sku}><td><b>{line.sku}</b> · {line.product_name} ({line.unit})</td><td>{line.quantity}</td><td>{formatMoney(line.unit_price)}</td><td>{formatMoney(line.line_total)}</td></tr>)}</tbody><tfoot><tr><th colSpan={3}>Tổng giá trị PO</th><th>{formatMoney(order.total_value)}</th></tr></tfoot></table></div>
+        <div className="po-table-wrap"><table className="po-detail-table"><thead><tr><th>SKU / sản phẩm</th><th>Số lượng</th><th>Đơn giá snapshot</th><th>Thành tiền</th></tr></thead><tbody>{order.lines.map(line => <tr key={line.sku}><td><b>{line.sku}</b> · {line.product_name} ({line.unit}){line.purchase_proposal_id && <small> · Đề xuất mua #{line.purchase_proposal_id}</small>}</td><td>{line.quantity}</td><td>{formatMoney(line.unit_price)}</td><td>{formatMoney(line.line_total)}</td></tr>)}</tbody><tfoot><tr><th colSpan={3}>Tổng giá trị PO</th><th>{formatMoney(order.total_value)}</th></tr></tfoot></table></div>
         <div className="po-card-actions">
           {order.status === 'APPROVED' && <a className="po-secondary-button" href={`/api/inventory/purchase-orders/${encodeURIComponent(order.code)}/pdf/`} target="_blank" rel="noreferrer">Xem / tải PDF</a>}
           {order.status === 'APPROVED' && data.can_send && <><span className={`po-send-status po-send-${order.send_status.toLowerCase()}`}>Email: {statusLabel(order.send_status)}</span><button type="button" className="primary-button" disabled={busy || ['SENDING', 'SENT', 'UNKNOWN'].includes(order.send_status)} onClick={() => send(order.code)}>{order.send_status === 'FAILED' ? 'Gửi lại' : 'Gửi nhà cung cấp'}</button></>}

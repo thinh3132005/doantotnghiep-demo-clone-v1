@@ -17,6 +17,7 @@ class StockLocation(models.Model):
     name = models.CharField(max_length=255)
     address = models.TextField(blank=True, default="")
     is_central = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         constraints = [
@@ -29,6 +30,10 @@ class StockLocation(models.Model):
                 name="inventory_location_name_nonempty",
             ),
             models.UniqueConstraint(Lower("code"), name="inventory_location_code_ci_unique"),
+            models.CheckConstraint(
+                condition=Q(is_central=False) | Q(is_active=True),
+                name="inventory_central_location_active",
+            ),
             models.UniqueConstraint(
                 fields=["is_central"],
                 condition=Q(is_central=True),
@@ -53,7 +58,7 @@ class StockLocation(models.Model):
 
 
 class Store(models.Model):
-    """Inventory-owned store code mapped to one stock location for online sales."""
+    """Inventory-owned store code mapped to one stock location."""
 
     code = models.CharField(max_length=128)
     stock_location = models.OneToOneField(
@@ -76,6 +81,10 @@ class Store(models.Model):
                 location = StockLocation.objects.select_for_update().get(pk=self.stock_location_id)
                 if location.is_central:
                     raise ValidationError("The central warehouse cannot be mapped to a store.")
+                if not location.is_active and (
+                    not self.pk or not Store.objects.filter(pk=self.pk, stock_location_id=location.pk).exists()
+                ):
+                    raise ValidationError("Không ánh xạ cửa hàng vào điểm tồn ngừng hoạt động.")
                 return super().save(*args, **kwargs)
         super().save(*args, **kwargs)
 
@@ -440,6 +449,10 @@ class PurchaseOrder(models.Model):
 class PurchaseOrderLine(models.Model):
     order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, related_name="lines")
     product = models.ForeignKey("sales.Product", on_delete=models.PROTECT)
+    purchase_proposal = models.ForeignKey(
+        "inventory.ReplenishmentProposal", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="purchase_order_lines",
+    )
     quantity = SignedBaseQuantityField(max_digits=18, decimal_places=6)
     price_version = models.ForeignKey(SupplierPriceVersion, on_delete=models.PROTECT)
     unit_price = models.DecimalField(max_digits=18, decimal_places=6)
@@ -808,5 +821,6 @@ from .delivery_return_models import (DeliveryReturn, DeliveryReturnLine, Deliver
                                      DeliveryReturnDiscrepancy)  # noqa: E402,F401
 from .demand_forecast_models import DemandForecastRun, DemandForecastSeries  # noqa: E402,F401
 from .replenishment_models import (  # noqa: E402,F401
-    ReplenishmentProposal, ReplenishmentProposalDestination, ReplenishmentTransferDraft, StoreReplenishmentPolicy,
+    PurchaseReplenishmentPolicy, ReplenishmentProposal, ReplenishmentProposalDestination,
+    ReplenishmentTransferDraft, StoreReplenishmentPolicy,
 )

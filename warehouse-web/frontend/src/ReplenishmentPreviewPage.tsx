@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Badge, Empty, Field } from './qc/Controls'
 import { quantity } from './qc/workflow'
 import ReplenishmentProposals from './ReplenishmentProposals'
+import PurchaseReplenishment from './PurchaseReplenishment'
+import LocationCatalog from './catalog/LocationCatalog'
 import './qc/qc.css'
 
 const checks = {
@@ -125,6 +127,14 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
   const [error, setError] = useState('')
   const [showProposals, setShowProposals] = useState(false)
   const [proposalSku, setProposalSku] = useState('')
+  const [purchase, setPurchase] = useState(false)
+  const [showCatalog, setShowCatalog] = useState(() => window.location.hash === '#danh-muc')
+
+  useEffect(() => {
+    const onHashChange = () => setShowCatalog(window.location.hash === '#danh-muc')
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
 
   // AI replenishment recommendations state
   const [aiData, setAiData] = useState<AiRecPayload | null>(null)
@@ -178,16 +188,31 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
     setAllocation(null)
   }
 
+  if (showCatalog) return <>
+    <div className="content-heading"><div><h1>Danh mục Web Kho</h1></div>
+      <a className="secondary-button" href="/warehouse/replenishment">Về xem trước thiếu hụt</a></div>
+    <LocationCatalog csrfToken={csrfToken} />
+  </>
+
   return <div className="qc-workspace">
     <header className="qcw-header"><div>
       <h1>Gợi ý nhập hàng &amp; Bổ sung kho</h1>
-      <p>Tính tồn an toàn động, điểm đặt hàng lại (ROP), chọn kênh điều chuyển kho trung tâm hoặc NCC giá tốt nhất.</p></div>
-      <button type="button" className="qcw-button"
-        onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>
-        {showProposals ? 'Quay lại gợi ý nhập hàng' : 'Hồ sơ đề xuất'}
-      </button>
+      <p>Tính tồn an toàn động, điểm đặt hàng lại (ROP), đề xuất điều chuyển kho trung tâm hoặc mua bổ sung (PO) theo đặc tả v0.74.</p></div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <a className="qcw-button" href="/warehouse/replenishment#danh-muc">Danh mục Kho</a>
+        {!purchase && (
+          <button type="button" className="qcw-button"
+            onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>
+            {showProposals ? 'Quay lại gợi ý nhập hàng' : 'Hồ sơ đề xuất'}
+          </button>
+        )}
+      </div>
     </header>
-
+    <div className="qcw-toolbar" role="group" aria-label="Loại đề xuất">
+      <button type="button" className={`qcw-button ${!purchase ? 'qcw-button--primary' : ''}`} aria-pressed={!purchase} onClick={() => setPurchase(false)}>Điều chuyển &amp; Gợi ý AI</button>
+      <button type="button" className={`qcw-button ${purchase ? 'qcw-button--primary' : ''}`} aria-pressed={purchase} onClick={() => setPurchase(true)}>Mua bổ sung (PO)</button>
+    </div>
+    {purchase ? <PurchaseReplenishment csrfToken={csrfToken} /> : <>
     {showProposals ? <ReplenishmentProposals csrfToken={csrfToken} createSku={proposalSku} /> : <>
     <section className="qcw-panel">
       <div className="qcw-toolbar" role="group" aria-label="Chế độ xem gợi ý nhập hàng">
@@ -368,7 +393,7 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
       </>}
     </section>
     {mode === 'store' && query && preview?.central_source && <SourcePreview source={preview.central_source} unit={preview.unit} />}
-    </>}
+    </>}</>}
   </div>
 }
 

@@ -13,7 +13,9 @@ from sales.quantities import validate_sku_quantity
 from .business_time import business_date
 from .demand_forecasts import HORIZON
 from .ledger import read_stock_snapshot
-from .models import DemandForecastSeries, StockPosition, StoreReplenishmentPolicy
+from .location_activity import require_active_locations
+from .models import DemandForecastSeries, StockPosition, Store, StoreReplenishmentPolicy
+from .qc import effective_policy
 from .receiving import transfer_incoming_quantity
 from .replenishment_math import calculate_store_shortfall
 from .transfers import effective_source_plan, valid_lot
@@ -22,19 +24,26 @@ from .transfers import effective_source_plan, valid_lot
 ZERO = Decimal(0)
 
 
-def read_central_capacity(*, source, product, as_of):
+def read_central_capacity(*, source, product, as_of, usable_through=None):
     plan = effective_source_plan(product, source, as_of=as_of)
     if plan is None:
         return {'status': 'MISSING_PLAN', 'location': source.code}
 
-    positions = StockPosition.objects.filter(location=source, lot__product=product).select_related('lot__product')
+    positions = list(StockPosition.objects.filter(location=source, lot__product=product).select_related('lot__product'))
     eligible = sum((position.available for position in positions
-                    if position.available > ZERO and valid_lot(position.lot, as_of=as_of)), ZERO)
+                    if position.available > ZERO and valid_lot(position.lot, as_of=as_of)
+                    and (usable_through is None or position.lot.expires_on is None
+                         or position.lot.expires_on >= usable_through)), ZERO)
     protected = plan.planned_demand + plan.safety_stock
     surplus = max(ZERO, eligible - protected)
     return {
         'status': 'READY', 'location': source.code, 'plan_id': plan.pk,
         'effective_from': plan.effective_from.isoformat(),
+        **({'stock': {
+            **{key: format(sum((getattr(row, key) for row in positions), ZERO), 'f')
+               for key in ('physical', 'reserved', 'quarantined')},
+            'ineligible_available': format(sum((row.available for row in positions), ZERO) - eligible, 'f'),
+        }} if usable_through is not None else {}),
         'calculation': {key: format(amount, 'f') for key, amount in {
             'eligible_available': eligible, 'planned_demand': plan.planned_demand,
             'safety_stock': plan.safety_stock, 'protected': protected, 'surplus': surplus,
@@ -79,25 +88,34 @@ def preview_central_allocation(*, source, product, stores, as_of=None, include_b
         if shortfall > ZERO:
             candidates.append(({**row, 'projected_stockout': preview['projected_stockout']}, shortfall))
 
-    candidates.sort(key=lambda item: (
+    surplus = Decimal(capacity['calculation']['surplus'])
+    allocations, remaining = allocate_surplus(candidates, surplus, step)
+    return {**result, 'status': 'READY', 'source': capacity, 'quantity_step': format(step, 'f'),
+            'allocations': allocations,
+            'total_allocated': format(surplus - remaining, 'f'), 'remaining_surplus': format(remaining, 'f')}
+
+
+def allocate_surplus(candidates, surplus, step):
+    candidates = sorted(candidates, key=lambda item: (
         item[0]['projected_stockout'] is None, item[0]['projected_stockout'], item[0]['store'].casefold(),
     ))
-    surplus = Decimal(capacity['calculation']['surplus'])
     remaining = surplus
+    allocations = []
     for priority, (row, shortfall) in enumerate(candidates, 1):
         limit = min(shortfall, remaining)
         allocation = limit - limit % step
         remaining -= allocation
-        result['allocations'].append({
+        allocations.append({
             **row, 'priority': priority, 'shortfall': format(shortfall, 'f'),
             'allocated': format(allocation, 'f'), 'remaining_shortfall': format(shortfall - allocation, 'f'),
         })
-    return {**result, 'status': 'READY', 'source': capacity, 'quantity_step': format(step, 'f'),
-            'total_allocated': format(surplus - remaining, 'f'), 'remaining_surplus': format(remaining, 'f')}
+    return allocations, remaining
 
 
 @transaction.atomic
 def configure_store_replenishment(*, store, product, effective_from, lead_time_days, safety_stock, reason):
+    store = Store.objects.select_for_update(of=("self",)).select_related("stock_location").get(pk=store.pk)
+    require_active_locations([store.stock_location_id])
     if store.stock_location.is_central:
         raise ValidationError('Cần chọn một cửa hàng bán lẻ.')
     if type(lead_time_days) is not int or not 1 <= lead_time_days <= HORIZON:
@@ -130,7 +148,7 @@ def configure_store_replenishment(*, store, product, effective_from, lead_time_d
     return policy
 
 
-def preview_store_replenishment(*, store, product, as_of=None):
+def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=None, timed_incoming=None):
     today = as_of or business_date()
     location = store.stock_location
     result = {'as_of': today.isoformat(), 'store': store.code, 'location': location.code,
@@ -160,20 +178,29 @@ def preview_store_replenishment(*, store, product, as_of=None):
         return {**result, 'status': 'INSUFFICIENT_HISTORY'}
     offset = (today - report.cutoff).days
     forecast = [Decimal(amount) for amount in series.quantities[offset:]]
-    if len(forecast) < policy.lead_time_days:
+    lead_days = policy.lead_time_days + (purchase_lead or 0)
+    if len(forecast) < lead_days:
         return {**result, 'status': 'INSUFFICIENT_FORECAST_COVERAGE'}
 
+    window_end = today + timedelta(days=lead_days)
     position = read_stock_snapshot(location=location, sku=product.sku)
+    expiry_policy = effective_policy(product, on_date=today) if purchase_lead is not None else None
+    accepts_no_expiry = purchase_lead is None or (
+        expiry_policy is not None and expiry_policy.expiry_mode == 'NOT_APPLICABLE'
+    )
     available = sum((row['available'] for row in position['lots']
-                     if row['expires_on'] is None or row['expires_on'] >= today), ZERO)
-    incoming = transfer_incoming_quantity(location=location, sku=product.sku)
+                     if (row['expires_on'] is None and accepts_no_expiry)
+                     or (row['expires_on'] is not None and row['expires_on'] >=
+                         (window_end if purchase_lead is not None else today))), ZERO)
+    incoming = (timed_incoming(policy, window_end) if purchase_lead is not None
+                else transfer_incoming_quantity(location=location, sku=product.sku))
     calculation = calculate_store_shortfall(daily_forecast=forecast,
-                                            lead_time_days=policy.lead_time_days, safety_stock=policy.safety_stock,
+                                            lead_time_days=lead_days, safety_stock=policy.safety_stock,
                                             available=available, confirmed_incoming=incoming)
     result['stock'] = {key: format(position[key], 'f') for key in ('physical', 'reserved', 'quarantined')}
     result['stock']['expired_available'] = format(position['available'] - available, 'f')
     result['forecast']['window_start'] = (today + timedelta(days=1)).isoformat()
-    result['forecast']['window_end'] = (today + timedelta(days=policy.lead_time_days)).isoformat()
+    result['forecast']['window_end'] = window_end.isoformat()
     result['calculation'] = {key: format(value, 'f') for key, value in asdict(calculation).items()}
     # Incoming is confirmed but has no arrival date for forecasting depletion.
     remaining = available

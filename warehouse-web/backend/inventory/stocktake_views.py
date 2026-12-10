@@ -29,7 +29,7 @@ class StocktakeView(APIView):
     permission_classes=[IsAuthenticated]
 
     def get(self,request):
-        locations=[{'code':loc.code,'name':loc.name,'actions':[a for a in ACTIONS if allowed(request.user,a,loc)]} for loc in StockLocation.objects.order_by('pk')]
+        locations=[{'code':loc.code,'name':loc.name,'actions':[a for a in ACTIONS if allowed(request.user,a,loc) and (loc.is_active or a == 'view')]} for loc in StockLocation.objects.order_by('pk')]
         locations=[p for p in locations if p['actions']]
         codes=[p['code'] for p in locations if 'view' in p['actions']]
         if not locations:return Response({'detail':'Chưa có quyền kiểm kê tại điểm nào.'},status=403)

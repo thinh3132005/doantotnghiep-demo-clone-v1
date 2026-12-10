@@ -17,6 +17,7 @@ from sales.quantities import validate_positive_base_quantity, validate_sku_quant
 
 from .business_time import business_date
 from .ledger import apply_stock_change
+from .location_activity import require_active_locations
 from .models import InventoryCommandResult, StockLot, StockPosition, Store
 from .reservations import AvailabilityLine, _code, _lines, check_availability
 
@@ -90,6 +91,7 @@ def issue_counter_sale(*, actor, event_id, sale_ref, store_code, stock_location_
         event.save(update_fields=['result'])
         return sale.result
 
+    require_active_locations([store.stock_location_id])
     products = {}
     for line in lines:
         key = line.sku.casefold()

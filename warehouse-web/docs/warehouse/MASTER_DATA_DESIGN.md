@@ -1,4 +1,28 @@
-# Danh mục Web Kho — Giai đoạn 1
+# Danh mục Web Kho
+
+## Giai đoạn 2 — Kho, Cửa hàng và điểm tồn
+
+FR-02 dùng lại `inventory.StockLocation`, `inventory.Store`, hai bảng `inventory_stocklocation` và `inventory_store` cùng các khóa nội bộ. Tên và địa chỉ hiển thị theo hồ sơ điểm tồn. Trạng thái trên danh mục Cửa hàng là trạng thái vận hành của điểm tồn liên kết. Trạng thái kinh doanh thuộc hệ thống quản lý cửa hàng khi nhóm có thiết kế riêng.
+
+### Quy trình và API
+
+- Mở **Kho → Xem trước thiếu hụt → Danh mục Kho** hoặc `/warehouse/replenishment#danh-muc` bằng tài khoản có quyền xem tồn. Có hai mục **Kho và điểm tồn**, **Cửa hàng** và liên kết đến màn **Nhà cung cấp** hiện có. Điểm nhận trong màn **Điều chuyển → Lập phiếu** sử dụng CatalogLookup với ngữ cảnh điều chuyển.
+- `GET /api/inventory/location-catalog/{locations|stores}/` có tìm kiếm `q`, phân trang `page`, lọc trạng thái `active/inactive` và loại `central/other`. Khi mã khớp chính xác, phản hồi cung cấp `exact` cho CatalogLookup. Ngữ cảnh `transfer` trả điểm cửa hàng đang hoạt động thuộc phạm vi người lập tuyến từ trung tâm. Ngữ cảnh `mapping` trả điểm đang hoạt động, khác trung tâm, chưa gắn cửa hàng và thuộc phạm vi người ánh xạ.
+- `GET /api/inventory/location-catalog/{locations|stores}/{id}/?history_page=1` đọc chi tiết và nhật ký. `POST` ở đường dẫn danh sách tạo hồ sơ, `PUT` ở đường dẫn chi tiết cập nhật theo `If-Match`. Mỗi thay đổi lưu lý do, tác nhân, thời điểm và dữ liệu trước/sau. Cập nhật từ hồ sơ đã thay đổi trả 412.
+- Quyền Kho `inventory.location_catalog.view/create/edit/status/map` là các grant riêng dưới hồ sơ Quản trị hoặc Quản lý. Quyền xem tồn cho phép đọc trong phạm vi đã giao. Tạo điểm dùng quyền tạo cấp danh mục. Sửa và đổi trạng thái cần quyền thao tác và phạm vi điểm. Tạo hoặc đổi ánh xạ cần quyền ánh xạ tại điểm mới và điểm cũ nếu có. Tạo điểm xong, Quản trị cấp phạm vi qua công cụ Quản lý truy cập hiện có.
+- Trong giai đoạn bàn giao, Quản trị cấp hoặc thu hồi các action của danh mục bằng lệnh Kho `configure_location_catalog_access grant|revoke --actor … --user … --profile ADMINISTRATION|MANAGEMENT --action … --reason …`. Lệnh chỉ áp dụng cho action danh mục, yêu cầu hồ sơ tương ứng, cấm tự cấp/thu hồi và không tự thêm phạm vi điểm. Chạy lại cùng trạng thái không tạo audit trùng.
+- Menu riêng cần nhóm khung chung đăng ký `/warehouse/catalog/suppliers`, `/warehouse/catalog/locations` và `/warehouse/catalog/stores` tại `frontend/src/InternalApp.tsx` (kiểu trang, nhận diện đường dẫn, `canOpenPage`, `Sidebar`, vùng render). Dùng `SupplierManagement` cho Nhà cung cấp và `LocationCatalog` cho Kho/Cửa hàng. Phối hợp trường phiên tại `backend/access_audit/auth_views.py` để nhận diện quyền danh mục và mở khu Kho. Khi chuyển route cần gỡ điểm nhúng tương ứng trong màn mua hàng và màn xem trước thiếu hụt.
+- Giao diện cấp quyền tiếp tục dùng `frontend/src/AccessPage.tsx` và `GET/POST /api/admin/access/`. Nhóm khung chung bổ sung năm action vào danh sách tùy chọn và bảng quyền ghi của `backend/access_audit/views.py` cho hai hồ sơ Quản trị/Quản lý. Phạm vi theo điểm giữ cơ chế cấp hiện có.
+- Các đường ghi nghiệp vụ lấy khóa chia sẻ trên điểm có thể ngừng hoạt động. Khi cần khóa bản ghi cửa hàng, lấy khóa cửa hàng trước khóa điểm. Khi ánh xạ chạm hai điểm, khóa theo ID tăng dần và đọc lại hồ sơ trước khi so phiên bản. Nhật ký ánh xạ chỉ hiển thị khi người đọc có phạm vi ở cả điểm cũ và điểm mới.
+
+### Bảo toàn ánh xạ và giao dịch
+
+- Migration `0033_stocklocation_is_active` bổ sung trạng thái mặc định hoạt động cho dữ liệu cũ và ràng buộc kho trung tâm phải hoạt động. Giữ nguyên mã, khóa nội bộ và quan hệ một-một. Dùng lại các ràng buộc duy nhất không phân biệt hoa thường và kiểm tra khoảng trắng hiện có. API khóa mã có tham chiếu nghiệp vụ và mã điểm đã dùng trong ánh xạ. Kho trung tâm giữ vai trò mặc định và chỉ có tối đa một bản ghi, việc thay thế cần quy trình riêng.
+- Cửa hàng bắt buộc gắn một điểm tồn hoạt động ngoài trung tâm. Khi tạo/đổi ánh xạ, backend khóa các điểm liên quan, kiểm tra điểm mới chưa có cửa hàng và rà tham chiếu nghiệp vụ của cửa hàng lẫn hai điểm. Bán, giữ hàng, điều chuyển, tồn, dự báo và các chứng từ đã phát sinh giữ ánh xạ lịch sử. Chuyển địa điểm với giao dịch cũ cần thiết kế ánh xạ theo thời gian hiệu lực và phối hợp các hệ thống đã dùng mã.
+- Khi ngừng hoạt động, backend giữ nguyên ánh xạ và lịch sử. Kiểm tra số dư, giữ hàng, điều chuyển đang mở, kiểm kê, hồ sơ hàng trả và cam kết bổ sung. Kho trung tâm luôn được bảo vệ vì là điểm bắt buộc cho PO, nhận hàng và QC. Số dư cách ly chặn ngừng ở các điểm khác.
+- Giao dịch phát sinh lấy khóa đọc chia sẻ trên điểm trước khi ghi. Thao tác ngừng lấy khóa ghi loại trừ, kiểm tra nghĩa vụ rồi cập nhật trạng thái trong cùng giao dịch. Cổng backend áp dụng khi lập điều chuyển hoặc kiểm kê, xuất bán/giữ hàng, mở hồ sơ trả, nhập dự báo, lập đề xuất và ghi sổ tồn. Đọc lịch sử theo quyền tiếp tục dùng được.
+
+## Giai đoạn 1 — Nhà cung cấp
 
 Đối chiếu [đặc tả v0.74](../specs/00-unified-specification.md), [phân công liên phân hệ](../design/06-repository-and-integration-workflow.md) và [nền mua hàng](PO_FOUNDATION.md). Giai đoạn này đưa Danh mục Nhà cung cấp vào Web Kho và tái sử dụng danh mục đó khi lập PO.
 

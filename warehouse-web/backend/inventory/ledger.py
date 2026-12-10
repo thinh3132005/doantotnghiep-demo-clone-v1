@@ -10,6 +10,7 @@ from access_audit.models import AuditEntry
 from sales.models import Product
 from sales.quantities import validate_positive_base_quantity, validate_sku_quantity
 
+from .location_activity import require_active_locations
 from .models import StockLedgerEntry, StockLocation, StockLot, StockPosition
 
 
@@ -68,6 +69,7 @@ def apply_stock_change(
             validate_sku_quantity(lot.product, abs(delta))
 
     with transaction.atomic():
+        require_active_locations([location.pk])
         position, _ = StockPosition.objects.select_for_update().get_or_create(
             location=location, lot=lot
         )
