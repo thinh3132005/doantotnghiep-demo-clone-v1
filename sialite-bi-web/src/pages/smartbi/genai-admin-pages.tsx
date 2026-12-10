@@ -354,7 +354,7 @@ export function SmartReportsPage() {
   return (
     <>
       <PageMeta
-        title="Báo cáo Điều hành & Xuất PDF/Excel | SmartBI AI"
+        title="Báo cáo Tổng hợp & Xuất PDF/Excel | SIA-Lite"
         description="Báo cáo phân tích tổng hợp tiếng Việt, đề xuất chiến lược và xuất PDF/Excel"
       />
       <SIAPageHeader

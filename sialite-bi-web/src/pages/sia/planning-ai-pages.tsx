@@ -719,7 +719,7 @@ export function SIAReplenishmentPage() {
           ? `Đã gửi ${cnt} dòng đề xuất sang trạng thái Chờ Quản lý phê duyệt.`
           : action === "approve"
             ? `Đã phê duyệt thành công ${cnt} dòng đề xuất đặt hàng.`
-            : `Đã từ chối ${cnt} dòng đề xuất kèm lý do phản hồi cho Planner.`,
+            : `Đã từ chối ${cnt} dòng đề xuất kèm lý do phản hồi cho Nhân viên kế hoạch.`,
       );
       setShowRejectBox(false);
       setRejectReason("");
@@ -817,7 +817,7 @@ export function SIAReplenishmentPage() {
             type="text"
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="Nhập lý do từ chối để Planner rà soát lại..."
+            placeholder="Nhập lý do từ chối để Nhân viên kế hoạch rà soát lại..."
             className="h-9 min-w-64 flex-1 rounded-lg border border-rose-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
           <Button
@@ -992,9 +992,9 @@ export function SIAReplenishmentPage() {
                         <td className="font-mono font-semibold whitespace-nowrap">
                           {rp.location_code} · {rp.supplier_code}
                         </td>
-                        <td className="min-w-40">
+                        <td className="max-w-[220px]">
                           <strong className="font-mono">{rp.sku}</strong> —{" "}
-                          <span className="me-1.5">{rp.product_name}</span>
+                          <span className="me-1">{rp.product_name}</span>
                           <Badge color="light" size="sm">
                             {rp.abc_xyz}
                           </Badge>
@@ -1357,7 +1357,7 @@ export function SIAABCXYZPage() {
                           <td className="font-mono font-semibold whitespace-nowrap">
                             {item.sku}
                           </td>
-                          <td className="min-w-44 font-medium">
+                          <td className="max-w-[180px] font-medium">
                             {item.product_name}
                           </td>
                           <td className="whitespace-nowrap">{item.category}</td>
@@ -1375,7 +1375,7 @@ export function SIAABCXYZPage() {
                           <td className="text-end whitespace-nowrap tabular-nums">
                             {formatPct(item.cumulative_share_pct)}
                           </td>
-                          <td className="min-w-56">{item.policy_recommendation}</td>
+                          <td className="max-w-[260px] text-[11.5px] leading-snug">{item.policy_recommendation}</td>
                         </tr>
                       ))}
                     </tbody>

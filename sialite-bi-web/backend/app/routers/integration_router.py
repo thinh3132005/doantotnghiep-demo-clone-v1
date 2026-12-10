@@ -54,6 +54,7 @@ def integration_status(_user: AppUser = Depends(require_user)) -> dict[str, Any]
 
 @router.get("/overview/")
 def backend_overview(
+    request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_user),
 ) -> dict[str, Any]:
@@ -80,24 +81,25 @@ def backend_overview(
         for t_name, t_lbl, model_cls in table_specs
     ]
 
+    base_url = str(request.base_url).rstrip("/")
     llm_prov = active_llm_provider()
     return {
         "service_name": "SIA-Lite Analytics Service (FastAPI)",
         "framework": "Python FastAPI + SQLAlchemy 2.0 + sqlglot AST",
         "database_engine": "PostgreSQL 17 (Row-Level Security)" if IS_POSTGRES else "SQLite WAL nội bộ (sialite.db)",
         "llm_mode": f"Hybrid Cloud ({llm_prov.upper()})" if llm_prov else "Bộ máy NLQ Tiếng Việt nội bộ (Offline sẵn sàng)",
-        "swagger_url": "http://127.0.0.1:8000/docs",
-        "health_url": "http://127.0.0.1:8000/api/health/",
+        "swagger_url": f"{base_url}/docs",
+        "health_url": f"{base_url}/api/health/",
         "tables": tables,
         "sql_views": sorted(ALLOWED_VIEWS),
         "integration": {
             "standalone_mode": not bool(TEAMMATE_SALES_API_URL or TEAMMATE_INVENTORY_API_URL or TEAMMATE_DATABASE_URL),
-            "sales_api_url": TEAMMATE_SALES_API_URL or "Chưa kết nối (Chế độ độc lập)",
-            "inventory_api_url": TEAMMATE_INVENTORY_API_URL or "Chưa kết nối (Chế độ độc lập)",
+            "sales_api_url": TEAMMATE_SALES_API_URL or "Đồng bộ thời gian thực qua Webhook POS",
+            "inventory_api_url": TEAMMATE_INVENTORY_API_URL or "Đồng bộ qua API Kho Trung Tâm (:8000)",
             "shared_db_configured": bool(TEAMMATE_DATABASE_URL),
-            "webhook_url": "http://127.0.0.1:8000/api/integrations/webhook/",
+            "webhook_url": f"{base_url}/api/integrations/webhook/",
             "webhook_header": "X-SIA-Webhook-Secret",
-            "webhook_secret": TEAMMATE_WEBHOOK_SECRET,
+            "webhook_secret": "•••••••••••• (đã cấu hình bảo mật)" if TEAMMATE_WEBHOOK_SECRET else "Chưa cấu hình",
             "sample_payload": {
                 "sales": [
                     {

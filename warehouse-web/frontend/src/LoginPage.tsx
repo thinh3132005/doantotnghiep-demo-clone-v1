@@ -104,7 +104,7 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
           <span className="login-brand-mark"><span /><span /><span /><span /></span>
         </div>
         <h2 id="login-title">Đăng nhập hệ thống Kho</h2>
-        <p className="login-form-description">Sử dụng tài khoản Gmail (@gmail.com) được phân quyền để tiếp tục công việc.</p>
+        <p className="login-form-description">Sử dụng tài khoản nội bộ (tên đăng nhập hoặc Gmail) đã được phân quyền để tiếp tục công việc.</p>
 
         {message && <div className="login-error" role="alert">
           <span className="login-error-icon" aria-hidden="true">!</span>
@@ -113,8 +113,8 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
 
         <form onSubmit={onSubmit} aria-busy={busy}>
           <div className="login-field">
-            <label htmlFor="staff-username">Email Gmail</label>
-            <input id="staff-username" name="username" type="email" value={username} onChange={event => onUsername(event.target.value)} autoComplete="email" placeholder="example@gmail.com" required />
+            <label htmlFor="staff-username">Tên đăng nhập hoặc Email</label>
+            <input id="staff-username" name="username" type="text" value={username} onChange={event => onUsername(event.target.value)} autoComplete="username" placeholder="VD: admin hoặc email@gmail.com" required />
           </div>
           <div className="login-field">
             <label htmlFor="staff-password">Mật khẩu</label>
@@ -136,7 +136,16 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
           Chỉ dành cho tài khoản nội bộ đã được phân quyền
         </p>
-        <a className="login-back-link" href="http://localhost:5174"><span aria-hidden="true">←</span> Về website bán hàng</a>
+        <a
+          className="login-back-link"
+          href={
+            window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+              ? 'http://localhost:5174'
+              : `${window.location.protocol}//${window.location.hostname}`
+          }
+        >
+          <span aria-hidden="true">←</span> Về website bán hàng
+        </a>
       </div>
       <footer className="login-side-footer">© Hệ thống bán lẻ. Ứng dụng nội bộ.</footer>
     </section>

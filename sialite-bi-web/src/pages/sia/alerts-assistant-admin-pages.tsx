@@ -231,19 +231,23 @@ export function SIAAlertsPage() {
               />
               <SIAKpiCard
                 label="Độ chuẩn xác · Precision"
-                value={formatPct(data.evaluation.precision_pct)}
+                value={
+                  data.evaluation.reviewed_true + data.evaluation.reviewed_false > 0
+                    ? formatPct(data.evaluation.precision_pct)
+                    : "Chưa đánh giá"
+                }
                 subtext={`Đúng: ${data.evaluation.reviewed_true} · Báo sai: ${data.evaluation.reviewed_false}`}
               />
               <SIAKpiCard
                 label="Cơ chế chống lặp cảnh báo"
-                value="Tự động khử trùng"
+                value="Tự động chống trùng lặp"
                 subtext="Tự chuyển Đã giải quyết khi tồn vượt trên ROP"
               />
             </div>
 
             <form
               onSubmit={(e) => void handleSavePrefs(e)}
-              className="col-span-12 flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 @5xl:col-span-5 dark:border-slate-800/90 dark:bg-[#131C2E]"
+              className="col-span-12 flex flex-col justify-center gap-3 rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 @5xl:col-span-5 dark:border-slate-800/90 dark:bg-[#131C2E]"
             >
               <div>
                 <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
@@ -1017,7 +1021,7 @@ export function SIAAssistantDrawer() {
       )}
 
       {/* Bong bóng chat nhỏ cố định góc dưới bên phải */}
-      <div className="group fixed right-5 bottom-5 z-99999 flex items-center gap-2.5">
+      <div className="group fixed right-4 bottom-4 z-99999 flex items-center gap-2.5">
         {!chatDrawerOpen && (
           <span className="pointer-events-none hidden translate-x-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 opacity-0 shadow-md transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100 sm:inline-block dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
             Hỏi đáp dữ liệu
@@ -1028,7 +1032,7 @@ export function SIAAssistantDrawer() {
           onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
           aria-label={chatDrawerOpen ? "Đóng hộp hỏi đáp dữ liệu" : "Mở hộp hỏi đáp dữ liệu"}
           title={chatDrawerOpen ? "Đóng hộp hỏi đáp dữ liệu" : "Hỏi đáp dữ liệu"}
-          className="relative flex size-13 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg shadow-slate-900/20 ring-2 ring-white transition-colors hover:bg-teal-800 active:scale-95 dark:ring-slate-900"
+          className="relative flex size-11 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg shadow-slate-900/20 ring-2 ring-white transition-colors hover:bg-teal-800 active:scale-95 dark:ring-slate-900"
         >
           {chatDrawerOpen ? (
             <XIcon className="size-5" />
@@ -3130,7 +3134,11 @@ export function SIADataManagementPage() {
               </>
             ) : (
               <a
-                href={beInfo?.swagger_url || "http://127.0.0.1:8000/docs"}
+                href={
+                  beInfo?.swagger_url && !beInfo.swagger_url.includes("127.0.0.1")
+                    ? beInfo.swagger_url
+                    : `${window.location.origin}/docs`
+                }
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
@@ -3157,20 +3165,20 @@ export function SIADataManagementPage() {
         <div className="space-y-5">
           {/* Hợp đồng tích hợp 3 phân hệ theo Đặc tả thống nhất v0.74 */}
           <SIAPanel
-            title="Hợp đồng tích hợp 3 web nội bộ (Đặc tả v0.74)"
-            subtitle="Đối chiếu ranh giới dữ liệu giữa Bán hàng tại quầy (5174), Quản lý Kho và Web Phân tích (5173) — Phân tích chỉ đọc, không ghi ngược sổ tồn."
+            title="Hợp đồng tích hợp 3 web nội bộ"
+            subtitle="Đối chiếu ranh giới dữ liệu giữa Bán hàng tại quầy (POS), Quản lý Kho và Web Phân tích (SIA-Lite) — Phân tích chỉ đọc, không ghi ngược sổ tồn."
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3.5 dark:border-teal-500/30 dark:bg-teal-500/10">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-teal-900 dark:text-teal-200">
-                    1. Bán hàng tại quầy (5174)
+                    1. Bán hàng tại quầy (POS)
                   </span>
                   <Badge color="success" size="sm">Đang đồng bộ</Badge>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                  Tiền mặt &amp; chuyển khoản đã kiểm tra (FR-17), chống ghi lặp theo{" "}
-                  <code className="font-mono">event_id</code> (FR-07), tách riêng bán hoàn tất và hồ sơ trả hàng / hoàn tiền (FR-08, FR-22).
+                  Tiền mặt &amp; chuyển khoản đã kiểm tra, chống ghi lặp theo{" "}
+                  <code className="font-mono">event_id</code>, tách riêng bán hoàn tất và hồ sơ trả hàng / hoàn tiền.
                 </p>
                 <div className="mt-2 font-mono text-[10px] text-teal-800 dark:text-teal-300">
                   GET /api/integration/v074/completed-sales
@@ -3180,12 +3188,12 @@ export function SIADataManagementPage() {
               <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-500/10">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                    2. Quản lý Kho (Inventory)
+                    2. Quản lý Kho Trung Tâm
                   </span>
-                  <Badge color="info" size="sm">Chuẩn v0.74</Badge>
+                  <Badge color="info" size="sm">Đang kết nối</Badge>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                  Sẵn sàng tiếp nhận 5 mặt đọc chỉ-đọc: <code className="font-mono">stock/</code>,{" "}
+                  Cung cấp 5 kênh đọc chỉ-đọc: <code className="font-mono">stock/</code>,{" "}
                   <code className="font-mono">ledger/</code>, <code className="font-mono">forecasts/</code>,{" "}
                   <code className="font-mono">expiry-alerts/</code>, <code className="font-mono">transfers/</code>.
                 </p>
@@ -3197,12 +3205,12 @@ export function SIADataManagementPage() {
               <div className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5 dark:border-slate-700/80 dark:bg-slate-800/50">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900 dark:text-white">
-                    3. Phân tích nội bộ (5173)
+                    3. Phân tích nội bộ (SIA-Lite)
                   </span>
-                  <Badge color="success" size="sm">Chỉ đọc (FR-23)</Badge>
+                  <Badge color="success" size="sm">Nhận sự kiện</Badge>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                  Tổng hợp KPI bán hàng – tồn kho, kiểm định dự báo, phân nhóm ABC/XYZ, cảnh báo vận hành và Trợ lý AI theo đúng phạm vi cửa hàng.
+                  Tổng hợp KPI bán hàng – tồn kho, phân nhóm ABC/XYZ, cảnh báo vận hành và Trợ lý AI theo đúng phạm vi cửa hàng.
                 </p>
                 <div className="mt-2 font-mono text-[10px] text-slate-600 dark:text-slate-300">
                   POST /api/admin/sync-store-event/
@@ -3334,8 +3342,10 @@ export function SIADataManagementPage() {
                       1. Điểm cuối nhận sự kiện thời gian thực (Webhook POST):
                     </span>
                     <code className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-brand-600 dark:bg-slate-800 dark:text-brand-400">
-                      {beInfo?.integration.webhook_url ||
-                        "http://127.0.0.1:8000/api/integrations/webhook/"}
+                      {beInfo?.integration.webhook_url &&
+                      !beInfo.integration.webhook_url.includes("127.0.0.1")
+                        ? beInfo.integration.webhook_url
+                        : `${window.location.origin}/api/integrations/webhook/`}
                     </code>
                   </div>
                   <p className="mt-1.5 text-slate-500 dark:text-slate-400">
@@ -3345,7 +3355,7 @@ export function SIADataManagementPage() {
                         "X-SIA-Webhook-Secret"}
                       :{" "}
                       {beInfo?.integration.webhook_secret ||
-                        "sialite-shared-webhook-2026"}
+                        "•••••••••••• (đã cấu hình)"}
                     </code>
                   </p>
                 </div>

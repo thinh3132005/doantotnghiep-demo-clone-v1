@@ -1095,7 +1095,17 @@ export function SIAInventoryPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageDeadStock.map((row) => (
+                      {pageDeadStock.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={hideCostProfit ? 7 : 8}
+                            className="py-8 text-center text-xs text-slate-400"
+                          >
+                            Hiện không có mặt hàng tồn đọng hoặc chậm luân chuyển vượt ngưỡng cấu hình.
+                          </td>
+                        </tr>
+                      ) : (
+                        pageDeadStock.map((row) => (
                         <tr key={row.sku}>
                           <td className="font-mono text-xs font-semibold whitespace-nowrap">
                             {row.sku}
@@ -1127,7 +1137,8 @@ export function SIAInventoryPage() {
                             </Badge>
                           </td>
                         </tr>
-                      ))}
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

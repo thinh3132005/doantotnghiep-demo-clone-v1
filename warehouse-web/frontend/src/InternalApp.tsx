@@ -42,7 +42,7 @@ type StockSnapshot = {
   lots: StockRow[]
 }
 type Page = 'overview' | 'access' | 'history' | 'stock' | 'ledger' | 'purchase' | 'receiving' | 'qc' | 'expiry' | 'transfers' | 'stocktakes' | 'deliveryReturns' | 'forecasts' | 'replenishment' | 'catalogLocations' | 'catalogStores' | 'catalogSuppliers' | 'catalogProducts' | 'catalogUnits' | 'sales'
-type IconName = 'grid' | 'warehouse' | 'sales' | 'users' | 'history' | 'search' | 'logout' | 'arrow' | 'shield' | 'box' | 'chevron'
+type IconName = 'grid' | 'warehouse' | 'sales' | 'users' | 'history' | 'search' | 'logout' | 'arrow' | 'shield' | 'box' | 'chevron' | 'clock' | 'receipt' | 'transfer' | 'clipboard' | 'returnBox' | 'trend' | 'cart'
 
 const iconPaths: Record<IconName, ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
@@ -56,6 +56,13 @@ const iconPaths: Record<IconName, ReactNode> = {
   shield: <><path d="M12 2 4 5v6c0 5 3.5 8.5 8 11 4.5-2.5 8-6 8-11V5z" /><path d="m9 12 2 2 4-4" /></>,
   box: <><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" /></>,
   chevron: <path d="m6 9 6 6 6-6" />,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  receipt: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
+  transfer: <><path d="M7 7h11l-3-3M17 17H6l3 3" /></>,
+  clipboard: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 2h6v4H9zM9 11h6M9 15h4" /></>,
+  returnBox: <><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
+  trend: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></>,
+  cart: <><circle cx="9" cy="19" r="1.5" /><circle cx="17" cy="19" r="1.5" /><path d="M3 4h2l2.4 10.5h10.2l2-7.5H6.2" /></>,
 }
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
@@ -273,10 +280,10 @@ function Sidebar({ page, session }: { page: Page; session: Session }) {
                 </>
               )}
               {(session.stock_access || session.qc_actions?.includes('inventory.qc.configure')) && (
-                <NavLink href="/warehouse/expiry-alerts" icon="history" active={page === 'expiry'}>Cảnh báo hạn dùng</NavLink>
+                <NavLink href="/warehouse/expiry-alerts" icon="clock" active={page === 'expiry'}>Cảnh báo hạn dùng</NavLink>
               )}
               {session.purchase_actions?.length > 0 && (
-                <NavLink href="/warehouse/purchase-orders" icon="box" active={page === 'purchase'}>Đơn mua hàng &amp; Bảng giá</NavLink>
+                <NavLink href="/warehouse/purchase-orders" icon="receipt" active={page === 'purchase'}>Đơn mua hàng &amp; Bảng giá</NavLink>
               )}
               {session.receipt_access && (
                 <NavLink href="/warehouse/receipts" icon="warehouse" active={page === 'receiving'}>Nhận hàng</NavLink>
@@ -285,18 +292,18 @@ function Sidebar({ page, session }: { page: Page; session: Session }) {
                 <NavLink href="/warehouse/qc" icon="shield" active={page === 'qc'}>Kiểm tra chất lượng (QC)</NavLink>
               )}
               {session.transfer_access && (
-                <NavLink href="/warehouse/transfers" icon="warehouse" active={page === 'transfers'}>Điều chuyển</NavLink>
+                <NavLink href="/warehouse/transfers" icon="transfer" active={page === 'transfers'}>Điều chuyển</NavLink>
               )}
               {session.stocktake_access && (
-                <NavLink href="/warehouse/stocktakes" icon="warehouse" active={page === 'stocktakes'}>Kiểm kê</NavLink>
+                <NavLink href="/warehouse/stocktakes" icon="clipboard" active={page === 'stocktakes'}>Kiểm kê</NavLink>
               )}
               {session.delivery_return_access && (
-                <NavLink href="/warehouse/delivery-returns" icon="box" active={page === 'deliveryReturns'}>Hàng giao thất bại</NavLink>
+                <NavLink href="/warehouse/delivery-returns" icon="returnBox" active={page === 'deliveryReturns'}>Hàng trả tại quầy</NavLink>
               )}
               {session.stock_access && (
                 <>
-                  <NavLink href="/warehouse/demand-forecasts" icon="history" active={page === 'forecasts'}>Dự báo nhu cầu</NavLink>
-                  <NavLink href="/warehouse/replenishment" icon="box" active={page === 'replenishment'}>Gợi ý nhập &amp; Bổ sung</NavLink>
+                  <NavLink href="/warehouse/demand-forecasts" icon="trend" active={page === 'forecasts'}>Dự báo nhu cầu</NavLink>
+                  <NavLink href="/warehouse/replenishment" icon="cart" active={page === 'replenishment'}>Gợi ý nhập &amp; Bổ sung</NavLink>
                 </>
               )}
             </div>
@@ -318,17 +325,17 @@ const pageLabels: Record<Page, { area: string; name: string }> = {
   overview: { area: 'Admin Panel', name: 'Tổng quan' },
   access: { area: 'Admin Panel', name: 'Tài khoản & quyền' },
   history: { area: 'Admin Panel', name: 'Lịch sử sự kiện' },
-  stock: { area: 'Kho', name: 'Xem tồn kho' },
-  ledger: { area: 'Kho', name: 'Lịch sử giao dịch' },
-  purchase: { area: 'Kho', name: 'Mua hàng cấp chuỗi' },
-  receiving: { area: 'Kho', name: 'Nhận hàng' },
-  qc: { area: 'Kho', name: 'Kiểm tra chất lượng' },
-  expiry: { area: 'Kho', name: 'Cảnh báo hạn dùng' },
-  transfers: { area: 'Kho', name: 'Điều chuyển' },
-  replenishment: { area: 'Kho', name: 'Gợi ý nhập hàng & Bổ sung' },
-  forecasts: { area: 'Kho', name: 'Dự báo nhu cầu' },
-  deliveryReturns: { area: 'Kho', name: 'Hàng giao thất bại' },
-  stocktakes: { area: 'Kho', name: 'Kiểm kê' },
+  stock: { area: 'Kho — Vận hành', name: 'Xem tồn kho' },
+  ledger: { area: 'Kho — Vận hành', name: 'Lịch sử giao dịch' },
+  purchase: { area: 'Kho — Vận hành', name: 'Đơn mua hàng & Bảng giá' },
+  receiving: { area: 'Kho — Vận hành', name: 'Nhận hàng' },
+  qc: { area: 'Kho — Vận hành', name: 'Kiểm tra chất lượng (QC)' },
+  expiry: { area: 'Kho — Vận hành', name: 'Cảnh báo hạn dùng' },
+  transfers: { area: 'Kho — Vận hành', name: 'Điều chuyển' },
+  replenishment: { area: 'Kho — Vận hành', name: 'Gợi ý nhập & Bổ sung' },
+  forecasts: { area: 'Kho — Vận hành', name: 'Dự báo nhu cầu' },
+  deliveryReturns: { area: 'Kho — Vận hành', name: 'Hàng trả tại quầy' },
+  stocktakes: { area: 'Kho — Vận hành', name: 'Kiểm kê' },
   catalogLocations: { area: 'Danh mục Kho', name: 'Kho & điểm tồn' },
   catalogStores: { area: 'Danh mục Kho', name: 'Cửa hàng' },
   catalogSuppliers: { area: 'Danh mục Kho', name: 'Nhà cung cấp' },
@@ -363,15 +370,15 @@ function WorkspaceLayout({ page, session, onSignOut, signingOut }: { page: Page;
         {page === 'transfers' && <TransfersPage csrfToken={session.csrf_token} username={session.username || ''} />}
         {page === 'expiry' && <ExpiryAlertsPage csrfToken={session.csrf_token} />}
         {page === 'catalogLocations' && <>
-          <PageHeading eyebrow="DANH MỤC WEB KHO · FR-02" title="Kho & điểm tồn" description="Quản lý danh mục kho trung tâm và các điểm tồn nội bộ của chuỗi theo đặc tả v0.74." />
+          <PageHeading eyebrow="DANH MỤC KHO" title="Kho & điểm tồn" description="Quản lý danh mục kho trung tâm và các điểm tồn nội bộ của chuỗi." />
           <LocationCatalog csrfToken={session.csrf_token} initialKind="locations" />
         </>}
         {page === 'catalogStores' && <>
-          <PageHeading eyebrow="DANH MỤC WEB KHO · FR-02" title="Danh mục Cửa hàng" description="Quản lý danh mục cửa hàng bán lẻ và ánh xạ một-một với điểm tồn hoạt động." />
+          <PageHeading eyebrow="DANH MỤC KHO" title="Danh mục Cửa hàng" description="Quản lý danh mục cửa hàng bán lẻ và ánh xạ một-một với điểm tồn hoạt động." />
           <LocationCatalog csrfToken={session.csrf_token} initialKind="stores" />
         </>}
         {page === 'catalogSuppliers' && <>
-          <PageHeading eyebrow="DANH MỤC WEB KHO · FR-02" title="Danh mục Nhà cung cấp" description="Quản lý hồ sơ nhà cung cấp dùng chung cho bảng giá và đơn mua hàng cấp chuỗi (PO)." />
+          <PageHeading eyebrow="DANH MỤC KHO" title="Danh mục Nhà cung cấp" description="Quản lý hồ sơ nhà cung cấp dùng chung cho bảng giá và đơn mua hàng cấp chuỗi (PO)." />
           <SupplierManagement csrfToken={session.csrf_token} />
         </>}
         {page === 'catalogProducts' && <ProductDirectoryPage kind="products" />}
@@ -392,16 +399,16 @@ function OverviewPage({ session }: { session: Session }) {
   const showLocationCatalog = canOpenLocationCatalog(session)
   const showSupplierCatalog = canOpenSupplierCatalog(session)
   return <>
-    <PageHeading eyebrow="ADMIN PANEL · V0.74" title="Tổng quan hệ thống" description="Theo dõi hoạt động Kho, Danh mục và Phân quyền trong phạm vi được giao. Trang tổng quan chỉ đọc theo ranh giới giao diện nội bộ." aside={<span className="soft-badge"><Icon name="shield" size={16} />Chỉ đọc số liệu</span>} />
+    <PageHeading eyebrow="ADMIN PANEL" title="Tổng quan hệ thống" description="Theo dõi hoạt động Kho, Danh mục và Phân quyền trong phạm vi được giao." aside={<span className="soft-badge"><Icon name="shield" size={16} />Chỉ đọc số liệu</span>} />
     <section className="welcome-panel" aria-label="Giới thiệu trang tổng quan">
       <div className="welcome-copy"><span className="welcome-tag">KHÔNG GIAN THEO DÕI</span><h2>Chào {username || 'bạn'},<br />mọi khu vực ở một nơi.</h2><p>Điều hướng nhanh tới Danh mục Kho, vận hành Kho hoặc Quản lý truy cập theo đúng quyền và điểm tồn được phân công.</p></div>
       <div className="welcome-art" aria-hidden="true"><span className="art-ring" /><span className="art-card art-card-one" /><span className="art-card art-card-two" /><span className="art-dot" /></div>
     </section>
     <div className="overview-bottom">
       <section className="surface-panel"><div className="panel-title"><div><p className="section-kicker">THEO DÕI</p><h2>Sự kiện quan trọng</h2></div><Icon name="history" size={22} /></div><div className="empty-feed"><span className="empty-feed-icon"><Icon name="history" size={25} /></span><h3>Nhật ký thay đổi theo từng hồ sơ</h3><p>Mỗi thao tác tạo/sửa quyền, danh mục, PO, QC, điều chuyển và kiểm kê đều được ghi audit bất biến tại từng phân hệ.</p></div></section>
-      <section className="surface-panel next-panel"><div className="panel-title"><div><p className="section-kicker">LUỒNG LÀM VIỆC V0.74</p><h2>Đi tới nghiệp vụ</h2></div></div><p className="panel-intro">Mở khu vực theo nhiệm vụ của bạn. Mọi quyền xem/ghi và phạm vi điểm tồn tiếp tục được backend kiểm tra độc lập.</p>
+      <section className="surface-panel next-panel"><div className="panel-title"><div><p className="section-kicker">LUỒNG LÀM VIỆC</p><h2>Đi tới nghiệp vụ</h2></div></div><p className="panel-intro">Mở khu vực theo nhiệm vụ của bạn. Mọi quyền xem/ghi và phạm vi điểm tồn tiếp tục được backend kiểm tra độc lập.</p>
         {areas.includes('warehouse') && session.stock_access && <a className="quick-link" href="/warehouse"><span className="quick-icon"><Icon name="warehouse" /></span><span><strong>Kho — Vận hành</strong><small>Xem tồn kho, sổ tồn, PO, QC, điều chuyển &amp; dự báo AI</small></span><Icon name="arrow" size={18} /></a>}
-        {areas.includes('warehouse') && (showLocationCatalog || showSupplierCatalog) && <a className="quick-link" href={showLocationCatalog ? '/warehouse/catalog/locations' : '/warehouse/catalog/suppliers'}><span className="quick-icon"><Icon name="grid" /></span><span><strong>Danh mục Kho</strong><small>Kho &amp; điểm tồn, Cửa hàng, Nhà cung cấp (FR-02)</small></span><Icon name="arrow" size={18} /></a>}
+        {areas.includes('warehouse') && (showLocationCatalog || showSupplierCatalog) && <a className="quick-link" href={showLocationCatalog ? '/warehouse/catalog/locations' : '/warehouse/catalog/suppliers'}><span className="quick-icon"><Icon name="grid" /></span><span><strong>Danh mục Kho</strong><small>Kho &amp; điểm tồn, Cửa hàng, Nhà cung cấp, Sản phẩm &amp; Đơn vị</small></span><Icon name="arrow" size={18} /></a>}
         {canManageAccess && <a className="quick-link" href="/admin/access"><span className="quick-icon quick-icon-blue"><Icon name="users" /></span><span><strong>Tài khoản &amp; quyền</strong><small>Gán hồ sơ quyền, hành động &amp; phạm vi điểm tồn</small></span><Icon name="arrow" size={18} /></a>}
         {!areas.includes('warehouse') && !canManageAccess && <p className="panel-intro">Chưa có khu nghiệp vụ khác được cấp quyền cho tài khoản này.</p>}
       </section>
@@ -428,7 +435,7 @@ function ProductDirectoryPage({ kind }: { kind: 'products' | 'units' }) {
 
   return <>
     <PageHeading
-      eyebrow="DANH MỤC WEB KHO · FR-01"
+      eyebrow="DANH MỤC KHO"
       title={kind === 'products' ? 'Danh mục Sản phẩm (SKU)' : 'Danh mục Đơn vị tính'}
       description="Nguồn dữ liệu chuẩn từ Bán hàng (chỉ đọc tại Web Kho). Hỗ trợ tra cứu nhanh theo mã, tên và phím F4."
     />

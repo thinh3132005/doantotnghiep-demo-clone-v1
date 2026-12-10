@@ -90,6 +90,7 @@ export default function SidebarMenuItem({
           <Link
             to={nav.path}
             target={nav.target}
+            aria-current={isDirectActive ? "page" : undefined}
             onMouseEnter={() => prefetchRouteData(nav.path!, filters.location)}
             onFocus={() => prefetchRouteData(nav.path!, filters.location)}
             className={cn(

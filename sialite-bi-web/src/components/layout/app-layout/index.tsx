@@ -39,7 +39,7 @@ export default function AppLayout({
       <SidebarInset>
         <AppHeader />
 
-        <div className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-7">
+        <div className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 pt-5 pb-20 sm:px-6 lg:px-7">
           {children ?? <Outlet />}
         </div>
       </SidebarInset>

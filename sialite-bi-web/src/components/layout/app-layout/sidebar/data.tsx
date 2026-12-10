@@ -64,7 +64,7 @@ export const supportItems: NavItem[] = [
   {
     icon: <FilePdfIcon className="size-4.5" />,
     key: "reportsExport",
-    label: "Báo cáo & Xuất file",
+    label: "Báo cáo tổng hợp",
     path: "/reports",
   },
   {
