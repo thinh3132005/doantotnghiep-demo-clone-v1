@@ -28,6 +28,7 @@ function delta(value: string) {
 }
 
 export default function WarehouseHistoryPage() {
+  const [locations, setLocations] = useState<{ code: string; name: string; is_central?: boolean }[]>([])
   const [filters, setFilters] = useState<Filters>(initialFilters)
   const [product, setProduct] = useState<Product | null>(null)
   const [unresolvedSku, setUnresolvedSku] = useState(false)
@@ -35,6 +36,23 @@ export default function WarehouseHistoryPage() {
   const [result, setResult] = useState<LedgerPage | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/inventory/location-catalog/locations/?page=1', { credentials: 'same-origin', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const payload = await response.json() as { results?: { code: string; name: string; is_central?: boolean }[] }
+        const list = payload.results || []
+        if (!controller.signal.aborted && list.length > 0) {
+          const ordered = [...list].sort((a, b) => Number(Boolean(b.is_central)) - Number(Boolean(a.is_central)) || a.code.localeCompare(b.code))
+          setLocations(ordered)
+          setFilters(current => current.location ? current : { ...current, location: ordered[0].code })
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     if (!query) return
@@ -102,9 +120,17 @@ export default function WarehouseHistoryPage() {
     <section className="surface-panel filter-panel" aria-label="Bộ lọc lịch sử giao dịch">
       <div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tìm giao dịch</h2></div></div>
       <form className="ledger-form" onSubmit={submit}>
-        <label>Mã điểm tồn <input required value={filters.location} placeholder="Ví dụ: POINT-A" onChange={event => {
-          setFilters({ ...filters, location: event.target.value }); setProduct(null); setUnresolvedSku(false)
-        }} /></label>
+        <label>Mã điểm tồn {locations.length > 0 ? (
+          <select required value={filters.location} onChange={event => {
+            setFilters({ ...filters, location: event.target.value }); setProduct(null); setUnresolvedSku(false)
+          }}>
+            {locations.map(item => <option key={item.code} value={item.code}>{item.code} — {item.name}</option>)}
+          </select>
+        ) : (
+          <input required value={filters.location} placeholder="Ví dụ: KHO-TT, CH01-LOC" onChange={event => {
+            setFilters({ ...filters, location: event.target.value }); setProduct(null); setUnresolvedSku(false)
+          }} />
+        )}</label>
         <CatalogLookup key={filters.location} label="SKU" load={lookupHistoryProducts(filters.location.trim())} value={product}
           onChange={setProduct} onPendingChange={setUnresolvedSku} disabled={!filters.location.trim()} details={productUnitLabel} />
         <label>Lô nội bộ <input type="number" min="1" step="1" value={filters.lot_id} placeholder="Tất cả lô" onChange={event => setFilters({ ...filters, lot_id: event.target.value })} /></label>

@@ -444,13 +444,61 @@ function ProductDirectoryPage({ kind }: { kind: 'products' | 'units' }) {
 }
 
 function StockPage() {
+  const [locations, setLocations] = useState<{ code: string; name: string; is_central?: boolean }[]>([])
   const [location, setLocation] = useState('')
+  const [availableSkus, setAvailableSkus] = useState<Product[]>([])
   const [product, setProduct] = useState<Product | null>(null)
   const [unresolvedSku, setUnresolvedSku] = useState(false)
   const [activeQuery, setActiveQuery] = useState<{ location: string; sku: string } | null>(null)
   const [stock, setStock] = useState<StockSnapshot | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/inventory/location-catalog/locations/?status=active&page=1', { credentials: 'same-origin', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const payload = await response.json() as { results?: { code: string; name: string; is_central?: boolean }[] }
+        const list = payload.results || []
+        if (!controller.signal.aborted && list.length > 0) {
+          const ordered = [...list].sort((a, b) => Number(Boolean(b.is_central)) - Number(Boolean(a.is_central)) || a.code.localeCompare(b.code))
+          setLocations(ordered)
+          setLocation(current => current || ordered[0].code)
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const loc = location.trim()
+    if (!loc) {
+      setAvailableSkus([])
+      return
+    }
+    const controller = new AbortController()
+    fetch(`/api/inventory/product-catalog/products/?context=stock&location=${encodeURIComponent(loc)}&q=&page=1`, { credentials: 'same-origin', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const payload = await response.json() as { results?: Product[] }
+        const items = payload.results || []
+        if (!controller.signal.aborted) {
+          setAvailableSkus(items)
+          if (items.length > 0) {
+            setProduct(items[0])
+            setActiveQuery({ location: loc, sku: items[0].sku })
+            void fetchSnapshot(loc, items[0].sku, false)
+          } else {
+            setProduct(null)
+            setActiveQuery(null)
+            setStock(null)
+          }
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [location])
 
   async function fetchSnapshot(loc: string, skuCode: string, silent = false) {
     if (!silent) {
@@ -481,6 +529,15 @@ function StockPage() {
     await fetchSnapshot(loc, skuCode, false)
   }
 
+  function quickSelectSku(item: Product) {
+    const loc = location.trim()
+    if (!loc) return
+    setProduct(item)
+    setUnresolvedSku(false)
+    setActiveQuery({ location: loc, sku: item.sku })
+    void fetchSnapshot(loc, item.sku, false)
+  }
+
   useEffect(() => {
     if (!activeQuery) return
     const refresh = () => {
@@ -500,7 +557,41 @@ function StockPage() {
 
   return <>
     <PageHeading eyebrow="VẬN HÀNH KHO" title="Xem tồn kho" description="Tra cứu số dư và lượng đang về theo SKU, điểm tồn được phân công. Số lượng hiển thị theo đơn vị cơ sở của SKU." aside={<span className="soft-badge"><Icon name="warehouse" size={16} />Theo điểm tồn</span>} />
-    <section className="surface-panel filter-panel" aria-label="Tra cứu tồn kho"><div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tra cứu tồn theo điểm</h2></div><span className="filter-icon"><Icon name="search" /></span></div><form className="stock-form" onSubmit={loadStock}><label>Mã điểm tồn<input value={location} onChange={event => { setLocation(event.target.value); setProduct(null); setUnresolvedSku(false) }} placeholder="Ví dụ: WH-CENTRAL, CH01-LOC" required /></label><CatalogLookup key={location} label="SKU" load={lookupStockProducts(location.trim())} value={product} onChange={setProduct} onPendingChange={setUnresolvedSku} disabled={!location.trim()} details={productUnitLabel} /><button className="primary-button" type="submit" disabled={busy || !location.trim() || !product || unresolvedSku}><Icon name="search" size={17} />{busy ? 'Đang tra cứu…' : 'Xem tồn kho'}</button></form></section>
+    <section className="surface-panel filter-panel" aria-label="Tra cứu tồn kho">
+      <div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tra cứu tồn theo điểm</h2></div><span className="filter-icon"><Icon name="search" /></span></div>
+      <form className="stock-form" onSubmit={loadStock}>
+        <label>
+          Mã điểm tồn
+          {locations.length > 0 ? (
+            <select value={location} onChange={event => { setLocation(event.target.value); setProduct(null); setUnresolvedSku(false); setMessage('') }} required>
+              {locations.map(item => <option key={item.code} value={item.code}>{item.code} — {item.name}</option>)}
+            </select>
+          ) : (
+            <input value={location} onChange={event => { setLocation(event.target.value); setProduct(null); setUnresolvedSku(false) }} placeholder="Ví dụ: KHO-TT, CH01-LOC" required />
+          )}
+        </label>
+        <CatalogLookup key={location} label="SKU" load={lookupStockProducts(location.trim())} value={product} onChange={item => { setProduct(item); if (item && location.trim()) { setActiveQuery({ location: location.trim(), sku: item.sku }); void fetchSnapshot(location.trim(), item.sku, false) } }} onPendingChange={setUnresolvedSku} disabled={!location.trim()} details={productUnitLabel} />
+        <button className="primary-button" type="submit" disabled={busy || !location.trim() || !product || unresolvedSku}><Icon name="search" size={17} />{busy ? 'Đang tra cứu…' : 'Xem tồn kho'}</button>
+      </form>
+      {availableSkus.length > 0 ? (
+        <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>SKU có tồn tại {location}:</span>
+          {availableSkus.slice(0, 12).map(item => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => quickSelectSku(item)}
+              className={product?.sku === item.sku ? 'primary-button' : 'secondary-button'}
+              style={{ padding: '4px 10px', fontSize: 12 }}
+            >
+              {item.sku} · {item.name}
+            </button>
+          ))}
+        </div>
+      ) : location.trim() ? (
+        <p className="ledger-note" style={{ marginTop: 10 }}>Điểm tồn <strong>{location}</strong> hiện chưa có lô hàng tồn kho. Hãy chọn <strong>KHO-TT</strong> hoặc tạo phiếu điều chuyển từ kho trung tâm.</p>
+      ) : null}
+    </section>
     {message && <p className="alert-message" role="alert">{message}</p>}
     {stock ? <section className="stock-result" aria-label="Kết quả tồn kho"><div className="result-heading"><div><p className="section-kicker">KẾT QUẢ TRA CỨU</p><h2>{stock.sku} <span>tại {stock.location_code}</span></h2></div><span className="result-tag">Dữ liệu hiện tại</span></div><div className="stock-summary"><div><span>Thực tế</span><strong>{stock.physical}</strong></div><div><span>Đã giữ</span><strong>{stock.reserved}</strong></div><div><span>Cách ly</span><strong>{stock.quarantined}</strong></div><div className="available"><span>Khả dụng</span><strong>{stock.available}</strong></div><div className="incoming"><span>PO đang về</span><strong>{stock.incoming}</strong></div><div className="incoming"><span>Điều chuyển đang vận chuyển đến</span><strong>{stock.transfer_incoming || '0'}</strong></div></div><p className="stock-incoming-note">Đang về là phần PO đã duyệt chưa thực nhận tại kho trung tâm; chưa nằm trong tồn thực tế hoặc khả dụng.</p><div className="surface-panel lot-panel"><div className="panel-title"><div><p className="section-kicker">CHI TIẾT</p><h2>Tồn theo lô</h2></div><span className="lot-count">{stock.lots.length} lô</span></div>{stock.lots.length === 0 ? <p className="lot-empty">Chưa có số dư tại điểm này.</p> : <div className="table-wrap"><table><thead><tr><th>Lô nội bộ</th><th>Mã lô nhà cung cấp</th><th>Hạn sử dụng</th><th>Thực tế</th><th>Đã giữ</th><th>Cách ly</th><th>Khả dụng</th></tr></thead><tbody>{stock.lots.map(row => <tr key={row.lot_id}><td><strong>#{row.lot_id}</strong></td><td>{row.supplier_lot_code || 'Chưa ghi nhận'}</td><td>{formatExpiry(row.expires_on)}</td><td>{row.physical}</td><td>{row.reserved}</td><td>{row.quarantined}</td><td className="available-cell">{row.available}</td></tr>)}</tbody></table></div>}</div></section> : <section className="stock-empty"><span className="stock-empty-icon"><Icon name="box" size={32} /></span><h2>Tra cứu tồn kho</h2><p>Nhập mã điểm tồn và SKU ở phía trên để xem số dư và các lô liên quan.</p></section>}
   </>
