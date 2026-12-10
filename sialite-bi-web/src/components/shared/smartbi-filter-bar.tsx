@@ -21,11 +21,20 @@ export default function SmartBIFilterBar() {
 
   const meta = siaData?.meta;
   const [draft, setDraft] = useState<FilterState>(filters);
+  const [dateError, setDateError] = useState("");
+
+  const isInvalidDateRange = Boolean(
+    draft.start_date && draft.end_date && draft.start_date > draft.end_date,
+  );
+  const dateErrorMessage = isEn
+    ? "Start date cannot be later than end date."
+    : "Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).";
 
   const [prevSyncKey, setPrevSyncKey] = useState("");
   const syncKey = `${filters.preset || ""}|${filters.location}|${filters.category}|${meta?.start_date || ""}|${meta?.end_date || ""}`;
   if (syncKey !== prevSyncKey) {
     setPrevSyncKey(syncKey);
+    setDateError("");
     setDraft({
       preset: filters.preset || "30d",
       location: filters.location,
@@ -37,6 +46,7 @@ export default function SmartBIFilterBar() {
   }
 
   const handlePresetClick = (presetCode: string) => {
+    setDateError("");
     const next: FilterState = {
       ...draft,
       preset: presetCode,
@@ -51,6 +61,11 @@ export default function SmartBIFilterBar() {
 
   const handleApply = (e: FormEvent) => {
     e.preventDefault();
+    if (draft.start_date && draft.end_date && draft.start_date > draft.end_date) {
+      setDateError(dateErrorMessage);
+      return;
+    }
+    setDateError("");
     setFilters(draft);
   };
 
@@ -173,6 +188,7 @@ export default function SmartBIFilterBar() {
           <input
             type="date"
             value={draft.start_date}
+            max={draft.end_date || undefined}
             onChange={(e) => {
               const val = e.target.value;
               const next = {
@@ -181,11 +197,20 @@ export default function SmartBIFilterBar() {
                 start_date: val,
               };
               setDraft(next);
+              if (val && next.end_date && val > next.end_date) {
+                setDateError(dateErrorMessage);
+                return;
+              }
+              setDateError("");
               if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
                 setFilters(next);
               }
             }}
-            className="smartbi-date-input h-9 w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 text-xs font-medium tabular-nums text-slate-800 transition focus:border-brand-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-100"
+            className={`smartbi-date-input h-9 w-full min-w-0 rounded-lg border px-2.5 text-xs font-medium tabular-nums text-slate-800 transition focus:bg-white dark:bg-slate-900/70 dark:text-slate-100 ${
+              isInvalidDateRange
+                ? "border-rose-400 bg-rose-50/40 focus:border-rose-500 dark:border-rose-500"
+                : "border-slate-200 bg-slate-50/50 focus:border-brand-500 dark:border-slate-700"
+            }`}
           />
         </div>
 
@@ -196,6 +221,7 @@ export default function SmartBIFilterBar() {
           <input
             type="date"
             value={draft.end_date}
+            min={draft.start_date || undefined}
             onChange={(e) => {
               const val = e.target.value;
               const next = {
@@ -204,11 +230,20 @@ export default function SmartBIFilterBar() {
                 end_date: val,
               };
               setDraft(next);
+              if (next.start_date && val && next.start_date > val) {
+                setDateError(dateErrorMessage);
+                return;
+              }
+              setDateError("");
               if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
                 setFilters(next);
               }
             }}
-            className="smartbi-date-input h-9 w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 text-xs font-medium tabular-nums text-slate-800 transition focus:border-brand-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-100"
+            className={`smartbi-date-input h-9 w-full min-w-0 rounded-lg border px-2.5 text-xs font-medium tabular-nums text-slate-800 transition focus:bg-white dark:bg-slate-900/70 dark:text-slate-100 ${
+              isInvalidDateRange
+                ? "border-rose-400 bg-rose-50/40 focus:border-rose-500 dark:border-rose-500"
+                : "border-slate-200 bg-slate-50/50 focus:border-brand-500 dark:border-slate-700"
+            }`}
           />
         </div>
 
@@ -217,7 +252,7 @@ export default function SmartBIFilterBar() {
             type="submit"
             size="sm"
             className="h-9 min-w-0 flex-1 rounded-lg px-3 whitespace-nowrap"
-            disabled={siaLoading}
+            disabled={siaLoading || isInvalidDateRange}
           >
             {siaLoading ? tr("Đang lọc…") : tr("Áp dụng")}
           </Button>
@@ -226,11 +261,23 @@ export default function SmartBIFilterBar() {
             variant="outline"
             size="sm"
             className="h-9 shrink-0 rounded-lg px-3 whitespace-nowrap"
-            onClick={resetFilters}
+            onClick={() => {
+              setDateError("");
+              resetFilters();
+            }}
           >
             {tr("Đặt lại")}
           </Button>
         </div>
+
+        {(dateError || isInvalidDateRange) && (
+          <div
+            role="alert"
+            className="col-span-full rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+          >
+            {dateError || dateErrorMessage}
+          </div>
+        )}
       </form>
     </div>
   );

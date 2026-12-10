@@ -25,6 +25,7 @@ export function ReportsPage() {
   const { showToast } = useToast();
   const [dateFrom, setDateFrom] = useState(isoDaysAgo(29));
   const [dateTo, setDateTo] = useState(isoDaysAgo(0));
+  const [dateError, setDateError] = useState("");
   const [data, setData] = useState<ReportOverview | null>(null);
   const [exporting, setExporting] = useState(false);
   const [productSearch, setProductSearch] = useState("");
@@ -38,11 +39,22 @@ export function ReportsPage() {
     );
   }, [data, productSearch]);
 
+  const isInvalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+
   const load = async () => {
-    const res = await apiRequest<ReportOverview>(
-      `/api/reports/overview?date_from=${dateFrom}&date_to=${dateTo}`
-    );
-    setData(res);
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setDateError("Từ ngày không được lớn hơn Đến ngày");
+      return;
+    }
+    setDateError("");
+    try {
+      const res = await apiRequest<ReportOverview>(
+        `/api/reports/overview?date_from=${dateFrom}&date_to=${dateTo}`
+      );
+      setData(res);
+    } catch (err) {
+      setDateError(err instanceof Error ? err.message : "Không thể tải báo cáo");
+    }
   };
 
   useEffect(() => {
@@ -50,6 +62,10 @@ export function ReportsPage() {
   }, [dateFrom, dateTo]);
 
   const handleExport = async () => {
+    if (isInvalidDateRange) {
+      showToast("Từ ngày không được lớn hơn Đến ngày", "error");
+      return;
+    }
     setExporting(true);
     try {
       await apiDownload(
@@ -80,31 +96,62 @@ export function ReportsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-sm">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="text-xs font-medium focus:outline-none"
-            />
-            <span className="text-slate-400">→</span>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="text-xs font-medium focus:outline-none"
-            />
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className={`flex items-center gap-2 bg-white border rounded-xl px-3 py-1.5 text-sm ${
+                isInvalidDateRange ? "border-rose-400 ring-1 ring-rose-200" : "border-slate-200"
+              }`}
+            >
+              <Calendar className="w-4 h-4 text-slate-400" />
+              <input
+                type="date"
+                aria-label="Từ ngày"
+                value={dateFrom}
+                max={dateTo || undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDateFrom(val);
+                  if (val && dateTo && val > dateTo) {
+                    setDateError("Từ ngày không được lớn hơn Đến ngày");
+                  } else {
+                    setDateError("");
+                  }
+                }}
+                className="text-xs font-medium focus:outline-none"
+              />
+              <span className="text-slate-400">→</span>
+              <input
+                type="date"
+                aria-label="Đến ngày"
+                value={dateTo}
+                min={dateFrom || undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDateTo(val);
+                  if (dateFrom && val && dateFrom > val) {
+                    setDateError("Từ ngày không được lớn hơn Đến ngày");
+                  } else {
+                    setDateError("");
+                  }
+                }}
+                className="text-xs font-medium focus:outline-none"
+              />
+            </div>
+            <button
+              onClick={handleExport}
+              disabled={exporting || isInvalidDateRange}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold shadow-sm"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {exporting ? "Đang xuất..." : "Xuất Excel (.xlsx)"}
+            </button>
           </div>
-          <button
-            onClick={handleExport}
-            disabled={exporting}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow-sm"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            {exporting ? "Đang xuất..." : "Xuất Excel (.xlsx)"}
-          </button>
+          {dateError && (
+            <p role="alert" className="text-xs font-medium text-rose-600">
+              {dateError}
+            </p>
+          )}
         </div>
       </div>
 

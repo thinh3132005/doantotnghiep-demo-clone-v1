@@ -73,6 +73,10 @@ export default function WarehouseHistoryPage() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (filters.from && filters.to && filters.from > filters.to) {
+      setError('Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).')
+      return
+    }
     setBusy(true)
     setError('')
     setResult(null)
@@ -98,8 +102,8 @@ export default function WarehouseHistoryPage() {
         <label>Loại biến động <select value={filters.movement} onChange={event => setFilters({ ...filters, movement: event.target.value })}>
           <option value="">Tất cả</option><option value="physical_in">Tồn thực tế tăng</option><option value="physical_out">Tồn thực tế giảm</option><option value="reserved_in">Giữ chỗ tăng</option><option value="reserved_out">Giữ chỗ giảm</option><option value="quarantined_in">Cách ly tăng</option><option value="quarantined_out">Cách ly giảm</option>
         </select></label>
-        <label>Từ ngày (UTC) <input type="date" value={filters.from} onChange={event => setFilters({ ...filters, from: event.target.value })} /></label>
-        <label>Đến ngày (UTC) <input type="date" value={filters.to} onChange={event => setFilters({ ...filters, to: event.target.value })} /></label>
+        <label>Từ ngày (UTC) <input type="date" max={filters.to || undefined} value={filters.from} onChange={event => { const val = event.target.value; setFilters({ ...filters, from: val }); if (val && filters.to && val > filters.to) setError('Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).'); else setError('') }} /></label>
+        <label>Đến ngày (UTC) <input type="date" min={filters.from || undefined} value={filters.to} onChange={event => { const val = event.target.value; setFilters({ ...filters, to: val }); if (filters.from && val && filters.from > val) setError('Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).'); else setError('') }} /></label>
         <label>Thứ tự <select value={filters.ordering} onChange={event => setFilters({ ...filters, ordering: event.target.value })}><option value="desc">Mới nhất trước</option><option value="asc">Cũ nhất trước</option></select></label>
         <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Đang tra cứu…' : 'Tra cứu'}</button>
       </form>

@@ -125,6 +125,8 @@ def list_invoices(
         stmt = stmt.where(Invoice.status == status)
     if payment_method:
         stmt = stmt.where(Invoice.payment_method == payment_method)
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=400, detail="Từ ngày không được lớn hơn Đến ngày")
     if date_from:
         stmt = stmt.where(Invoice.created_at >= datetime.fromisoformat(f"{date_from}T00:00:00"))
     if date_to:
@@ -591,6 +593,8 @@ def export_v074_completed_sales(
     today_vn = datetime.now(VN_TZ).date()
     d_from = date_from or (today_vn - timedelta(days=29)).isoformat()
     d_to = date_to or today_vn.isoformat()
+    if d_from > d_to:
+        raise HTTPException(status_code=400, detail="Từ ngày không được lớn hơn Đến ngày")
 
     invs = db.scalars(
         select(Invoice)

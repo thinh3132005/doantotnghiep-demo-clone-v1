@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from io import BytesIO
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -16,12 +16,17 @@ router = APIRouter(prefix="/api/reports", tags=["Reports"])
 
 def _parse_range(date_from: str | None, date_to: str | None) -> tuple[datetime, datetime]:
     now = datetime.now()
-    dt_to = datetime.fromisoformat(f"{date_to}T23:59:59") if date_to else now.replace(hour=23, minute=59, second=59)
-    dt_from = (
-        datetime.fromisoformat(f"{date_from}T00:00:00")
-        if date_from
-        else (dt_to - timedelta(days=29)).replace(hour=0, minute=0, second=0)
-    )
+    try:
+        dt_to = datetime.fromisoformat(f"{date_to}T23:59:59") if date_to else now.replace(hour=23, minute=59, second=59)
+        dt_from = (
+            datetime.fromisoformat(f"{date_from}T00:00:00")
+            if date_from
+            else (dt_to - timedelta(days=29)).replace(hour=0, minute=0, second=0)
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Định dạng ngày không hợp lệ (YYYY-MM-DD)")
+    if dt_from > dt_to:
+        raise HTTPException(status_code=400, detail="Từ ngày không được lớn hơn Đến ngày")
     return dt_from, dt_to
 
 

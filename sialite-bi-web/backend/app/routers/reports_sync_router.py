@@ -107,6 +107,11 @@ def resolve_scope_dates_and_stores(
         end_d = anchor_end
         start_d = anchor_end - timedelta(days=29)
 
+    if raw_start and raw_end and start_d > end_d:
+        raise HTTPException(
+            status_code=400,
+            detail="Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).",
+        )
     if start_d > end_d:
         start_d, end_d = end_d, start_d
 

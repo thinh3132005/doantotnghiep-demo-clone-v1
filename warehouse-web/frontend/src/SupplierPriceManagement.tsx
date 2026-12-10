@@ -217,6 +217,10 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
   async function saveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!form) return
+    if (form.valid_from && form.valid_to && form.valid_from > form.valid_to) {
+      setError('Ngày hiệu lực từ không được lớn hơn ngày hiệu lực đến.')
+      return
+    }
     setSaving(true)
     setError('')
     setNotice('')
@@ -303,8 +307,8 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
         <label>SKU từ danh mục dùng chung<input required maxLength={128} value={form.sku} onChange={event => setField('sku', event.target.value)} /></label>
         <label>Mã phiên bản<input required maxLength={128} value={form.version} onChange={event => setField('version', event.target.value)} placeholder="Ví dụ: V2026-12" /></label>
         <label>Đơn giá<input required type="number" min="0.000001" step="0.000001" value={form.unit_price} onChange={event => setField('unit_price', event.target.value)} /></label>
-        <label>Hiệu lực từ<input required type="date" value={form.valid_from} onChange={event => setField('valid_from', event.target.value)} /></label>
-        <label>Hiệu lực đến<input type="date" value={form.valid_to} onChange={event => setField('valid_to', event.target.value)} /><small>Để trống nếu chưa xác định ngày kết thúc.</small></label>
+        <label>Hiệu lực từ<input required type="date" max={form.valid_to || undefined} value={form.valid_from} onChange={event => setField('valid_from', event.target.value)} /></label>
+        <label>Hiệu lực đến<input type="date" min={form.valid_from || undefined} value={form.valid_to} onChange={event => setField('valid_to', event.target.value)} /><small>Để trống nếu chưa xác định ngày kết thúc.</small></label>
         <label className="po-reason">Lý do tạo hoặc chỉnh sửa<textarea required rows={2} maxLength={2000} value={form.reason} onChange={event => setField('reason', event.target.value)} /></label>
         <div className="supplier-actions"><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</button><button className="secondary-button" type="button" disabled={saving} onClick={() => setForm(null)}>Hủy</button></div>
       </form>

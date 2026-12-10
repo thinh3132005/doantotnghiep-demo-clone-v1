@@ -50,6 +50,15 @@ export function RegisterPage({ onGoLogin }: RegisterPageProps) {
     setError("");
     setInfoMessage("");
 
+    if (!form.email.trim().toLowerCase().endsWith("@gmail.com")) {
+      setError("Vui lòng sử dụng địa chỉ Gmail (@gmail.com) để đăng ký");
+      return;
+    }
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (form.date_of_birth && form.date_of_birth > todayIso) {
+      setError("Ngày sinh không được lớn hơn ngày hiện tại");
+      return;
+    }
     if (form.password !== form.confirm_password) {
       setError("Mật khẩu xác nhận không khớp");
       return;
@@ -252,6 +261,7 @@ export function RegisterPage({ onGoLogin }: RegisterPageProps) {
                     <input
                       type="date"
                       required
+                      max={new Date().toISOString().slice(0, 10)}
                       value={form.date_of_birth}
                       onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })}
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
@@ -335,6 +345,12 @@ export function RegisterPage({ onGoLogin }: RegisterPageProps) {
                   </div>
                 </div>
               </div>
+
+              {error && (
+                <div role="alert" className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
+                  {error}
+                </div>
+              )}
 
               <div className="pt-2 flex justify-end">
                 <button
