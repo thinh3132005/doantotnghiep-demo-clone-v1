@@ -8,7 +8,7 @@ const CAPABILITY_ROWS = [
     desc: "Theo dõi doanh thu thuần, biên lợi nhuận gộp, ngày tồn kho (DOH) và hàng chậm luân chuyển theo từng điểm bán.",
   },
   {
-    scope: "Dự báo nhu cầu 8 tuần & Đề xuất nhập hàng",
+    scope: "Đề xuất nhập hàng & Phân nhóm ABC/XYZ",
     desc: "Tính toán tồn kho an toàn, ngưỡng đặt hàng lại (ROP) và tự động làm tròn số lượng theo quy cách nhà cung cấp.",
   },
   {

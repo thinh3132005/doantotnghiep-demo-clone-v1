@@ -22,9 +22,6 @@ const SIASalesPage = lazy(() =>
 const SIAInventoryPage = lazy(() =>
   loadDashboards().then((m) => ({ default: m.SIAInventoryPage })),
 );
-const SIAForecastPage = lazy(() =>
-  loadPlanningAI().then((m) => ({ default: m.SIAForecastPage })),
-);
 const SIAReplenishmentPage = lazy(() =>
   loadPlanningAI().then((m) => ({ default: m.SIAReplenishmentPage })),
 );
@@ -84,12 +81,7 @@ export default function App() {
           element={<Navigate to="/inventory" replace />}
         />
 
-        {/* SCR-05, SCR-06, SCR-08: Dự báo 8 tuần, Đề xuất Đặt hàng & ABC/XYZ */}
-        <Route path="/forecast" element={<SIAForecastPage />} />
-        <Route
-          path="/ai/forecasting"
-          element={<Navigate to="/forecast" replace />}
-        />
+        {/* SCR-06, SCR-08: Đề xuất Đặt hàng & ABC/XYZ */}
         <Route path="/replenishment" element={<SIAReplenishmentPage />} />
         <Route path="/abc-xyz" element={<SIAABCXYZPage />} />
         <Route

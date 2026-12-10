@@ -208,14 +208,7 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
             siaRes.quick_alerts || [],
             siaRes.unread_alert_count || 0,
           );
-          const defaultLoc =
-            filters.location || siaRes.meta.locations[0]?.code || "CH01";
           const warmTimer = window.setTimeout(() => {
-            if (session.can_view_forecast) {
-              prefetchApi(
-                `/api/sia/forecast/?${buildQueryString({ sku: "SP001", location: defaultLoc })}`,
-              );
-            }
             if (session.can_edit_proposals || session.can_approve_proposals) {
               prefetchApi(`/api/sia/replenishment/?`);
             }
@@ -253,7 +246,6 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [
     session?.authenticated,
-    session?.can_view_forecast,
     session?.can_edit_proposals,
     session?.can_approve_proposals,
     session?.can_view_abc_xyz,

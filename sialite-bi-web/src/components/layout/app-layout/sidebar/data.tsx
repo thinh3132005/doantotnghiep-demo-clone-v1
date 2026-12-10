@@ -33,13 +33,6 @@ export const navItems: NavItem[] = [
     path: "/inventory",
   },
   {
-    icon: <BarChartIcon className="size-4.5" />,
-    key: "demandForecast",
-    label: "Dự báo nhu cầu",
-    path: "/forecast",
-    hideForStoreManager: true,
-  },
-  {
     icon: <CartIcon className="size-4.5" />,
     key: "replenishment",
     label: "Đề xuất đặt hàng",

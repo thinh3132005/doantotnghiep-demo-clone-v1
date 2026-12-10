@@ -581,11 +581,6 @@ export function prefetchApi(url: string): void {
 
 export function prefetchRouteData(path: string, location = ""): void {
   switch (path) {
-    case "/forecast":
-      prefetchApi(
-        `/api/sia/forecast/?${buildQueryString({ sku: "SP001", location: location || "CH01" })}`,
-      );
-      break;
     case "/replenishment":
       prefetchApi(`/api/sia/replenishment/?`);
       break;
