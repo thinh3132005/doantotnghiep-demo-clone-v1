@@ -1,10 +1,10 @@
 const TOKEN_KEY = "retailpro_token";
 const LEGACY_SERVER_KEY = "retailpro_server_url";
 
-// Permanent Cloud HTTPS backend endpoint on Render.com + Neon PostgreSQL (24/7 on 4G/5G & any Wi-Fi)
+// Permanent 24/7 VPS backend endpoint (zero cold-start on 4G/5G & any Wi-Fi)
 export const PUBLIC_API_BASE_URL =
   (import.meta.env.VITE_DEFAULT_SERVER_URL as string | undefined)?.trim() ||
-  "https://retailpro-pos-web.onrender.com";
+  "http://217.216.37.150";
 
 // Clear any legacy manually-saved LAN IP so older APK installs immediately switch to permanent cloud HTTPS
 try {
