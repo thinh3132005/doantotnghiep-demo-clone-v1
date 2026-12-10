@@ -17,6 +17,7 @@ import SupplierManagement from './SupplierManagement'
 import CatalogLookup from './catalog/CatalogLookup'
 import { productUnitLabel } from './catalog/lookup'
 import { lookupStockProducts, type Product, type Unit } from './catalog/productDirectory'
+import { quantity } from './qc/workflow'
 
 type Area = 'admin' | 'warehouse' | 'sales'
 type Session = { authenticated: boolean; username: string | null; csrf_token: string; profiles: string[]; areas: Area[]; purchase_actions: string[]; qc_actions: string[]; location_catalog_actions?: string[]; stock_access: boolean; receiving_access: boolean; receipt_access: boolean; transfer_access: boolean; stocktake_access: boolean; delivery_return_access: boolean }
@@ -558,7 +559,7 @@ function StockPage() {
   return <>
     <PageHeading eyebrow="VẬN HÀNH KHO" title="Xem tồn kho" description="Tra cứu số dư và lượng đang về theo SKU, điểm tồn được phân công. Số lượng hiển thị theo đơn vị cơ sở của SKU." aside={<span className="soft-badge"><Icon name="warehouse" size={16} />Theo điểm tồn</span>} />
     <section className="surface-panel filter-panel" aria-label="Tra cứu tồn kho">
-      <div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tra cứu tồn theo điểm</h2></div><span className="filter-icon"><Icon name="search" /></span></div>
+      <div className="panel-title"><div><h2>Tra cứu tồn theo điểm</h2></div></div>
       <form className="stock-form" onSubmit={loadStock}>
         <label>
           Mã điểm tồn
@@ -574,26 +575,28 @@ function StockPage() {
         <button className="primary-button" type="submit" disabled={busy || !location.trim() || !product || unresolvedSku}><Icon name="search" size={17} />{busy ? 'Đang tra cứu…' : 'Xem tồn kho'}</button>
       </form>
       {availableSkus.length > 0 ? (
-        <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>SKU có tồn tại {location}:</span>
-          {availableSkus.slice(0, 12).map(item => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => quickSelectSku(item)}
-              className={product?.sku === item.sku ? 'primary-button' : 'secondary-button'}
-              style={{ padding: '4px 10px', fontSize: 12 }}
-            >
-              {item.sku} · {item.name}
-            </button>
-          ))}
+        <div className="stock-sku-bar" aria-label="Chọn nhanh SKU có tồn">
+          <span className="stock-sku-label">SKU có tồn ({availableSkus.length}):</span>
+          <div className="stock-sku-strip">
+            {availableSkus.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                title={`${item.sku} · ${item.name}`}
+                onClick={() => quickSelectSku(item)}
+                className={`stock-sku-pill${product?.sku === item.sku ? ' is-active' : ''}`}
+              >
+                {item.sku}
+              </button>
+            ))}
+          </div>
         </div>
       ) : location.trim() ? (
-        <p className="ledger-note" style={{ marginTop: 10 }}>Điểm tồn <strong>{location}</strong> hiện chưa có lô hàng tồn kho. Hãy chọn <strong>KHO-TT</strong> hoặc tạo phiếu điều chuyển từ kho trung tâm.</p>
+        <p className="ledger-note">Điểm tồn <strong>{location}</strong> hiện chưa có lô hàng tồn kho. Hãy chọn <strong>KHO-TT</strong> hoặc tạo phiếu điều chuyển từ kho trung tâm.</p>
       ) : null}
     </section>
     {message && <p className="alert-message" role="alert">{message}</p>}
-    {stock ? <section className="stock-result" aria-label="Kết quả tồn kho"><div className="result-heading"><div><p className="section-kicker">KẾT QUẢ TRA CỨU</p><h2>{stock.sku} <span>tại {stock.location_code}</span></h2></div><span className="result-tag">Dữ liệu hiện tại</span></div><div className="stock-summary"><div><span>Thực tế</span><strong>{stock.physical}</strong></div><div><span>Đã giữ</span><strong>{stock.reserved}</strong></div><div><span>Cách ly</span><strong>{stock.quarantined}</strong></div><div className="available"><span>Khả dụng</span><strong>{stock.available}</strong></div><div className="incoming"><span>PO đang về</span><strong>{stock.incoming}</strong></div><div className="incoming"><span>Điều chuyển đang vận chuyển đến</span><strong>{stock.transfer_incoming || '0'}</strong></div></div><p className="stock-incoming-note">Đang về là phần PO đã duyệt chưa thực nhận tại kho trung tâm; chưa nằm trong tồn thực tế hoặc khả dụng.</p><div className="surface-panel lot-panel"><div className="panel-title"><div><p className="section-kicker">CHI TIẾT</p><h2>Tồn theo lô</h2></div><span className="lot-count">{stock.lots.length} lô</span></div>{stock.lots.length === 0 ? <p className="lot-empty">Chưa có số dư tại điểm này.</p> : <div className="table-wrap"><table><thead><tr><th>Lô nội bộ</th><th>Mã lô nhà cung cấp</th><th>Hạn sử dụng</th><th>Thực tế</th><th>Đã giữ</th><th>Cách ly</th><th>Khả dụng</th></tr></thead><tbody>{stock.lots.map(row => <tr key={row.lot_id}><td><strong>#{row.lot_id}</strong></td><td>{row.supplier_lot_code || 'Chưa ghi nhận'}</td><td>{formatExpiry(row.expires_on)}</td><td>{row.physical}</td><td>{row.reserved}</td><td>{row.quarantined}</td><td className="available-cell">{row.available}</td></tr>)}</tbody></table></div>}</div></section> : <section className="stock-empty"><span className="stock-empty-icon"><Icon name="box" size={32} /></span><h2>Tra cứu tồn kho</h2><p>Nhập mã điểm tồn và SKU ở phía trên để xem số dư và các lô liên quan.</p></section>}
+    {stock ? <section className="stock-result" aria-label="Kết quả tồn kho"><div className="result-heading"><div><h2>{stock.sku} <span>tại {stock.location_code}</span></h2></div><span className="result-tag">Dữ liệu hiện tại</span></div><div className="stock-summary"><div><span>Thực tế</span><strong>{quantity(stock.physical)}</strong></div><div><span>Đã giữ</span><strong>{quantity(stock.reserved)}</strong></div><div><span>Cách ly</span><strong>{quantity(stock.quarantined)}</strong></div><div className="available"><span>Khả dụng</span><strong>{quantity(stock.available)}</strong></div><div className="incoming"><span>PO đang về</span><strong>{quantity(stock.incoming)}</strong></div><div className="incoming"><span>Điều chuyển đến</span><strong>{quantity(stock.transfer_incoming || '0')}</strong></div></div><p className="stock-incoming-note">Lượng đang về gồm PO đã duyệt chưa nhận tại kho trung tâm và điều chuyển đang vận chuyển đến; chưa tính vào tồn thực tế hoặc khả dụng.</p><div className="surface-panel lot-panel"><div className="panel-title"><div><h2>Tồn theo lô</h2></div><span className="lot-count">{stock.lots.length} lô</span></div>{stock.lots.length === 0 ? <p className="lot-empty">Chưa có số dư tại điểm này.</p> : <div className="table-wrap"><table><thead><tr><th>Lô nội bộ</th><th>Mã lô nhà cung cấp</th><th>Hạn sử dụng</th><th>Thực tế</th><th>Đã giữ</th><th>Cách ly</th><th>Khả dụng</th></tr></thead><tbody>{stock.lots.map(row => <tr key={row.lot_id}><td><strong>#{row.lot_id}</strong></td><td>{row.supplier_lot_code || 'Chưa ghi nhận'}</td><td>{formatExpiry(row.expires_on)}</td><td>{quantity(row.physical)}</td><td>{quantity(row.reserved)}</td><td>{quantity(row.quarantined)}</td><td className="available-cell">{quantity(row.available)}</td></tr>)}</tbody></table></div>}</div></section> : <section className="stock-empty"><span className="stock-empty-icon"><Icon name="box" size={32} /></span><h2>Tra cứu tồn kho</h2><p>Chọn điểm tồn và SKU ở phía trên để xem số dư và chi tiết các lô hàng.</p></section>}
   </>
 }
 
