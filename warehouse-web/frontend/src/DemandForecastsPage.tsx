@@ -70,7 +70,7 @@ function shortDate(day: string) {
 }
 
 function modelLabel(version: string) {
-  if (version.startsWith('ai-')) return 'AI Ensemble (GBR + Ridge)'
+  if (version.startsWith('ai-')) return 'Mô hình dự báo ML'
   if (version === 'daily-mean-28d-v1') return 'Trung bình 28 ngày'
   return version
 }
@@ -261,9 +261,8 @@ export default function DemandForecastsPage({ csrfToken = '' }: { csrfToken?: st
   return <div className="qc-workspace transfers-workspace">
     <header className="qcw-header">
       <div>
-        <div className="qcw-eyebrow">KHO / DỰ BÁO NHU CẦU</div>
-        <h1>Dự báo nhu cầu AI (30 ngày)</h1>
-        <p>Huấn luyện chuỗi thời gian (GradientBoosting + Ridge) và kiểm chứng sai số thực nghiệm theo SKU và cửa hàng.</p>
+        <h1>Dự báo nhu cầu (30 ngày)</h1>
+        <p>Dự báo nhu cầu bán hàng 30 ngày theo SKU và cửa hàng, kèm kiểm chứng sai số thực nghiệm.</p>
       </div>
       <button
         type="button"
@@ -271,30 +270,30 @@ export default function DemandForecastsPage({ csrfToken = '' }: { csrfToken?: st
         onClick={() => void handleRunAiForecast()}
         disabled={runningAi}
       >
-        {runningAi ? 'Đang huấn luyện AI…' : 'Chạy dự báo AI (30 ngày)'}
+        {runningAi ? 'Đang chạy dự báo…' : 'Chạy dự báo mới (30 ngày)'}
       </button>
     </header>
 
     {runNotice && <div className="qcw-message" style={{ background: '#f0fdfa', borderColor: '#99f6e4', color: '#115e59' }} role="status">{runNotice}</div>}
 
     {bt && selected === null && (
-      <section className="qcw-panel" aria-label="Đánh giá độ chính xác mô hình AI">
+      <section className="qcw-panel" aria-label="Đánh giá độ chính xác mô hình dự báo">
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 10 }}>
           <strong style={{ fontSize: 13.5, color: '#0f172a' }}>
-            Kiểm chứng Backtest {bt.window_days} ngày: AI Ensemble vs Trung bình 28 ngày
+            Kiểm chứng Backtest {bt.window_days} ngày: Mô hình dự báo ML so với Trung bình 28 ngày
           </strong>
           <span style={{ fontSize: 12, color: '#64748b' }}>
-            Mô hình: {aiSummary?.algorithm} · Đánh giá trên {aiSummary?.series_evaluated} chuỗi
+            Đánh giá trên {aiSummary?.series_evaluated} chuỗi SKU–cửa hàng
           </span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
           <div style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc' }}>
-            <div style={{ fontSize: 11.5, color: '#64748b' }}>MAE — AI Ensemble</div>
+            <div style={{ fontSize: 11.5, color: '#64748b' }}>MAE — Mô hình ML</div>
             <div style={{ fontSize: 18, fontWeight: 700, color: '#0f766e', fontVariantNumeric: 'tabular-nums' }}>{bt.ai.mae}</div>
             <div style={{ fontSize: 11.5, color: '#475569' }}>TB 28 ngày: {bt.baseline_28d.mae}</div>
           </div>
           <div style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc' }}>
-            <div style={{ fontSize: 11.5, color: '#64748b' }}>RMSE — AI Ensemble</div>
+            <div style={{ fontSize: 11.5, color: '#64748b' }}>RMSE — Mô hình ML</div>
             <div style={{ fontSize: 18, fontWeight: 700, color: '#0f766e', fontVariantNumeric: 'tabular-nums' }}>{bt.ai.rmse}</div>
             <div style={{ fontSize: 11.5, color: '#475569' }}>TB 28 ngày: {bt.baseline_28d.rmse}</div>
           </div>

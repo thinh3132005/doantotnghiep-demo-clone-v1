@@ -770,7 +770,7 @@ function AssistantChatCore({ compact = false }: { compact?: boolean }) {
       {/* Rich Categorized Welcome State (Full Page, Empty) */}
       {!compact && turns.length === 0 && !busy && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-teal-50/70 via-white to-sky-50/60 p-6 dark:border-slate-800 dark:from-teal-950/30 dark:via-[#131C2E] dark:to-sky-950/20">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 dark:border-slate-800 dark:bg-[#131C2E]">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Chọn nhanh một câu hỏi mẫu theo chủ đề bên dưới
             </h3>
@@ -961,9 +961,9 @@ export function SIAAssistantDrawer() {
       {/* Cửa sổ chat nổi ngay trên bong bóng */}
       {chatDrawerOpen && (
         <div className="fixed right-5 bottom-22 z-99999 flex h-[600px] max-h-[calc(100vh-7.5rem)] w-[430px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl shadow-slate-950/20 dark:border-slate-700/80 dark:bg-[#0F172A]">
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-gradient-to-r from-teal-700 to-teal-600 px-4 py-3 text-white dark:border-slate-800">
+          <div className="flex shrink-0 items-center justify-between border-b border-teal-800 bg-teal-700 px-4 py-3 text-white dark:border-slate-800">
             <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs">
+              <div className="flex size-8 items-center justify-center rounded-full bg-white/15">
                 <svg
                   className="size-4 text-white"
                   viewBox="0 0 24 24"
@@ -980,10 +980,10 @@ export function SIAAssistantDrawer() {
               </div>
               <div>
                 <h3 className="text-sm font-bold leading-tight text-white">
-                  Trợ lý AI SIA-Lite
+                  Hỏi đáp dữ liệu SIA-Lite
                 </h3>
                 <p className="text-[11px] text-teal-100">
-                  Hỏi đáp nhanh doanh thu, tồn kho &amp; vận hành
+                  Tra cứu nhanh doanh thu, tồn kho &amp; vận hành
                 </p>
               </div>
             </div>
@@ -1017,38 +1017,32 @@ export function SIAAssistantDrawer() {
       <div className="group fixed right-5 bottom-5 z-99999 flex items-center gap-2.5">
         {!chatDrawerOpen && (
           <span className="pointer-events-none hidden translate-x-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 opacity-0 shadow-md transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100 sm:inline-block dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-            Hỏi Trợ lý AI
+            Hỏi đáp dữ liệu
           </span>
         )}
         <button
           type="button"
           onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
-          aria-label={chatDrawerOpen ? "Đóng Trợ lý AI" : "Mở Trợ lý AI"}
-          title={chatDrawerOpen ? "Đóng Trợ lý AI" : "Hỏi Trợ lý AI"}
-          className="relative flex size-14 items-center justify-center rounded-full bg-gradient-to-br from-teal-500 to-teal-700 text-white shadow-lg shadow-teal-900/30 ring-4 ring-white/80 transition-all duration-200 hover:scale-105 hover:from-teal-500 hover:to-teal-600 hover:shadow-xl active:scale-95 dark:ring-slate-900/80"
+          aria-label={chatDrawerOpen ? "Đóng hộp hỏi đáp dữ liệu" : "Mở hộp hỏi đáp dữ liệu"}
+          title={chatDrawerOpen ? "Đóng hộp hỏi đáp dữ liệu" : "Hỏi đáp dữ liệu"}
+          className="relative flex size-13 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg shadow-slate-900/20 ring-2 ring-white transition-colors hover:bg-teal-800 active:scale-95 dark:ring-slate-900"
         >
           {chatDrawerOpen ? (
-            <XIcon className="size-6" />
+            <XIcon className="size-5" />
           ) : (
-            <>
-              <svg
-                className="size-6"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                />
-              </svg>
-              <span className="absolute top-0.5 right-0.5 flex size-3.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
-                <span className="relative inline-flex size-3.5 rounded-full border-2 border-white bg-emerald-400 dark:border-slate-900" />
-              </span>
-            </>
+            <svg
+              className="size-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+              />
+            </svg>
           )}
         </button>
       </div>

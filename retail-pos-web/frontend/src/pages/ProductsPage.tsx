@@ -9,7 +9,7 @@ import {
   X,
   ScanBarcode,
   Barcode,
-  Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import { apiRequest, isNativeApp } from "../api/client";
 import type { Category, Product } from "../types";
@@ -470,7 +470,7 @@ export function ProductsPage() {
                     className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-600 hover:text-teal-700"
                     title="Tự động sinh mã vạch EAN-13 chuẩn Việt Nam (893...)"
                   >
-                    <Sparkles className="w-3 h-3" />
+                    <RefreshCw className="w-3 h-3" />
                     Tạo mã
                   </button>
                   {nativeApp && (

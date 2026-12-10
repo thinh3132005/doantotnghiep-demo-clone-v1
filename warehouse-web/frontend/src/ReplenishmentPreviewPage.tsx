@@ -179,9 +179,9 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
   }
 
   return <div className="qc-workspace">
-    <header className="qcw-header"><div><div className="qcw-eyebrow">KHO / GỢI Ý NHẬP HÀNG</div>
+    <header className="qcw-header"><div>
       <h1>Gợi ý nhập hàng &amp; Bổ sung kho</h1>
-      <p>Tính tồn an toàn động (AI), điểm đặt hàng lại (ROP), chọn kênh điều chuyển hoặc NCC giá tốt nhất.</p></div>
+      <p>Tính tồn an toàn động, điểm đặt hàng lại (ROP), chọn kênh điều chuyển kho trung tâm hoặc NCC giá tốt nhất.</p></div>
       <button type="button" className="qcw-button"
         onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>
         {showProposals ? 'Quay lại gợi ý nhập hàng' : 'Hồ sơ đề xuất'}
@@ -192,7 +192,7 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
     <section className="qcw-panel">
       <div className="qcw-toolbar" role="group" aria-label="Chế độ xem gợi ý nhập hàng">
         {([
-          { id: 'ai', label: 'Gợi ý nhập hàng AI' },
+          { id: 'ai', label: 'Gợi ý nhập hàng' },
           { id: 'store', label: 'Tra cứu 1 cửa hàng' },
           { id: 'allocation', label: 'Phân bổ kho trung tâm' },
         ] as const).map(option => <button key={option.id} type="button"
@@ -256,9 +256,9 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
                   <th>Mức độ</th>
                   <th>SKU / Cửa hàng</th>
                   <th>Tồn khả dụng</th>
-                  <th>Nhu cầu/ngày (AI)</th>
+                  <th>Nhu cầu / ngày</th>
                   <th>Đủ bán</th>
-                  <th>SS động / ROP AI</th>
+                  <th>SS động / ROP</th>
                   <th>Gợi ý nhập</th>
                   <th>Kênh &amp; NCC giá tốt</th>
                   <th>Thao tác</th>

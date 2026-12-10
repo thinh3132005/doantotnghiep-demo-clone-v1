@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Search, Printer, RotateCcw, Ban, Receipt, Undo2, ShieldAlert, Sparkles } from "lucide-react";
+import { Search, Printer, RotateCcw, Ban, Receipt, Undo2, ShieldAlert } from "lucide-react";
 import { apiRequest } from "../api/client";
 import type { AiOrderAnomaliesResponse, Invoice, ReturnOrder } from "../types";
 import { formatDateTime, formatVND, PAYMENT_LABELS, REFUND_STATUS_LABELS } from "../utils/format";
@@ -168,14 +168,10 @@ export function InvoicesPage() {
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
-                    <span>AI Giám sát bất thường đơn hàng</span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200">
-                      <Sparkles className="w-3 h-3" />
-                      {anomalies.algorithm}
-                    </span>
+                    <span>Giám sát hóa đơn bất thường</span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Đã phân tích <strong>{anomalies.summary.total_checked}</strong> hóa đơn · Phát hiện{" "}
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    Đã kiểm tra <strong>{anomalies.summary.total_checked}</strong> hóa đơn ·{" "}
                     <strong className="text-rose-700">{anomalies.summary.high_risk_count} rủi ro cao</strong>,{" "}
                     <strong className="text-amber-700">{anomalies.summary.medium_risk_count} cần kiểm tra</strong>
                   </p>

@@ -246,7 +246,7 @@ const pageLabels: Record<Page, { area: string; name: string }> = {
   expiry: { area: 'Kho', name: 'Cảnh báo hạn dùng' },
   transfers: { area: 'Kho', name: 'Điều chuyển' },
   replenishment: { area: 'Kho', name: 'Gợi ý nhập hàng & Bổ sung' },
-  forecasts: { area: 'Kho', name: 'Dự báo nhu cầu AI' },
+  forecasts: { area: 'Kho', name: 'Dự báo nhu cầu' },
   deliveryReturns: { area: 'Kho', name: 'Hàng giao thất bại' },
   stocktakes: { area: 'Kho', name: 'Kiểm kê' },
   sales: { area: 'Bán hàng', name: 'Không gian Bán hàng' },
