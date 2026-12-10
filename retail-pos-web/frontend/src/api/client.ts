@@ -1,10 +1,10 @@
 const TOKEN_KEY = "retailpro_token";
 const LEGACY_SERVER_KEY = "retailpro_server_url";
 
-// Permanent 24/7 VPS backend endpoint (zero cold-start on 4G/5G & any Wi-Fi)
+// Permanent 24/7 VPS HTTPS backend endpoint (zero cold-start on 4G/5G & any Wi-Fi)
 export const PUBLIC_API_BASE_URL =
   (import.meta.env.VITE_DEFAULT_SERVER_URL as string | undefined)?.trim() ||
-  "http://217.216.37.150";
+  "https://pos.217-216-37-150.sslip.io";
 
 // Clear any legacy manually-saved LAN IP so older APK installs immediately switch to permanent cloud HTTPS
 try {
