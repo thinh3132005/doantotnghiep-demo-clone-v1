@@ -81,7 +81,19 @@ const SmartBIContext = createContext<SmartBIContextValue | undefined>(
 export function SmartBIProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionPayload | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFiltersRaw] = useState<FilterState>(EMPTY_FILTERS);
+  const setFilters = useCallback((next: FilterState) => {
+    if (next.start_date && next.end_date && next.start_date > next.end_date) {
+      setFiltersRaw({
+        ...next,
+        preset: "30d",
+        start_date: "",
+        end_date: "",
+      });
+      return;
+    }
+    setFiltersRaw(next);
+  }, []);
   const [siaData, setSiaData] = useState<SIADashboardPayload | null>(null);
   const [siaLoading, setSiaLoading] = useState(false);
   const [siaError, setSiaError] = useState("");
@@ -254,13 +266,23 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!session?.authenticated) return;
 
+    const hasInvalidDates = Boolean(
+      filters.start_date &&
+        filters.end_date &&
+        filters.start_date > filters.end_date,
+    );
     const query = buildQueryString({
-      preset: filters.preset === "custom" ? "" : filters.preset,
+      preset:
+        hasInvalidDates || filters.preset !== "custom"
+          ? filters.preset === "custom"
+            ? "30d"
+            : filters.preset
+          : "",
       location: filters.location,
       category: filters.category,
       source_kind: filters.source_kind,
-      start_date: filters.start_date,
-      end_date: filters.end_date,
+      start_date: hasInvalidDates ? "" : filters.start_date,
+      end_date: hasInvalidDates ? "" : filters.end_date,
     });
 
     let inflight = false;
@@ -268,25 +290,37 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
     const pollLive = () => {
       if (document.visibilityState !== "visible" || inflight) return;
       inflight = true;
-      Promise.allSettled([
-        apiGet<NotificationPollPayload>("/api/sia/notifications/poll/", undefined, {
-          bypassCache: true,
-        }).then((res) => {
+      const pathname = window.location.pathname || "";
+      const skipDashboardPoll =
+        pathname.startsWith("/admin") || pathname.startsWith("/account");
+      const tasks: Promise<unknown>[] = [
+        apiGet<NotificationPollPayload>(
+          "/api/sia/notifications/poll/",
+          undefined,
+          {
+            bypassCache: true,
+          },
+        ).then((res) => {
           ingestIncomingNotifications(
             res.quick_alerts || [],
             res.unread_alert_count || 0,
           );
         }),
-        apiGet<SIADashboardPayload>(`/api/sia/dashboard/?${query}`, undefined, {
-          bypassCache: true,
-        }).then((siaRes) => {
-          setSiaData(siaRes);
-          ingestIncomingNotifications(
-            siaRes.quick_alerts || [],
-            siaRes.unread_alert_count || 0,
-          );
-        }),
-      ]).finally(() => {
+      ];
+      if (!skipDashboardPoll) {
+        tasks.push(
+          apiGet<SIADashboardPayload>(`/api/sia/dashboard/?${query}`, undefined, {
+            bypassCache: true,
+          }).then((siaRes) => {
+            setSiaData(siaRes);
+            ingestIncomingNotifications(
+              siaRes.quick_alerts || [],
+              siaRes.unread_alert_count || 0,
+            );
+          }),
+        );
+      }
+      Promise.allSettled(tasks).finally(() => {
         inflight = false;
       });
     };

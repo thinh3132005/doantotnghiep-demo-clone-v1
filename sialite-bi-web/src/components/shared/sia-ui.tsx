@@ -293,13 +293,17 @@ export function SIAPaginatedSection<T>({
   rows,
   pageSize = 10,
   searchable = true,
+  searchThreshold = 5,
   searchPlaceholder = "Tìm nhanh trong bảng (mã, tên, cửa hàng, trạng thái…)",
+  toolbarExtra,
   children,
 }: {
   rows: readonly T[];
   pageSize?: number;
   searchable?: boolean;
+  searchThreshold?: number;
   searchPlaceholder?: string;
+  toolbarExtra?: ReactNode;
   children: (pageRows: T[], startIndex: number) => ReactNode;
 }) {
   const [page, setPage] = useState(1);
@@ -318,59 +322,64 @@ export function SIAPaginatedSection<T>({
 
   return (
     <div>
-      {searchable && rows.length > 5 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="relative w-full max-w-xs">
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            >
-              <path
-                d="M17.5 17.5L13.875 13.875M15.8333 9.16667C15.8333 12.8486 12.8486 15.8333 9.16667 15.8333C5.48477 15.8333 2.5 12.8486 2.5 9.16667C2.5 5.48477 5.48477 2.5 9.16667 2.5C12.8486 2.5 15.8333 5.48477 15.8333 9.16667Z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(1);
-              }}
-              placeholder={searchPlaceholder}
-              className="w-full rounded-xl border border-slate-200 bg-white py-1.5 ps-9 pe-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-100 dark:placeholder:text-slate-500"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery("");
+      {((searchable && rows.length > searchThreshold) || toolbarExtra) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+          {searchable && rows.length > searchThreshold && (
+            <div className="relative w-full max-w-md flex-1 min-w-[220px]">
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              >
+                <path
+                  d="M17.5 17.5L13.875 13.875M15.8333 9.16667C15.8333 12.8486 12.8486 15.8333 9.16667 15.8333C5.48477 15.8333 2.5 12.8486 2.5 9.16667C2.5 5.48477 5.48477 2.5 9.16667 2.5C12.8486 2.5 15.8333 5.48477 15.8333 9.16667Z"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Xóa tìm kiếm"
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                <svg viewBox="0 0 16 16" fill="none" className="size-3.5" aria-hidden="true">
-                  <path
-                    d="M4 4l8 8M12 4l-8 8"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
+                placeholder={searchPlaceholder}
+                className="w-full rounded-xl border border-slate-200 bg-white py-1.5 ps-9 pe-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-100 dark:placeholder:text-slate-500"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setPage(1);
+                  }}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" className="size-3.5" aria-hidden="true">
+                    <path
+                      d="M4 4l8 8M12 4l-8 8"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {toolbarExtra}
+            {query.trim() && (
+              <span className="text-[11px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                Tìm thấy {filteredRows.length} / {rows.length} dòng
+              </span>
             )}
           </div>
-          {query.trim() && (
-            <span className="text-[11px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
-              Tìm thấy {filteredRows.length} / {rows.length} dòng
-            </span>
-          )}
         </div>
       )}
       {filteredRows.length === 0 && query.trim() ? (

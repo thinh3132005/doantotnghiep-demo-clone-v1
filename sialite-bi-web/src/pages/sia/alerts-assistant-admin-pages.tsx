@@ -31,14 +31,17 @@ import {
   formatSyncSourceLabel,
   formatSyncStatusLabel,
   formatViEnum,
+  formatVnd,
   isNumericDataColumn,
   peekApiCache,
   type ChartSpec,
   type SyncLogRow,
 } from "@/services/smartbi-api";
 import {
+  Fragment,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -1050,39 +1053,55 @@ export function SIAAssistantDrawer() {
   );
 }
 
+interface AdminUserRow {
+  id: number;
+  username: string;
+  full_name?: string;
+  email?: string;
+  phone?: string;
+  department?: string;
+  created_at?: string;
+  is_active: boolean;
+  role: string;
+  role_label: string;
+  stores: string[];
+}
+
+interface AdminParamsForm {
+  service_level_a: number;
+  service_level_b: number;
+  service_level_c: number;
+  abc_a_pct: number;
+  abc_b_pct: number;
+  xyz_x_cv: number;
+  xyz_y_cv: number;
+  dead_stock_days: number;
+  slow_moving_doh: number;
+  order_cycle_days: number;
+  anomaly_min_amount: number;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  smtp_password: string;
+  smtp_has_password?: boolean;
+  smtp_configured?: boolean;
+}
+
 interface AdminPayload {
-  users: {
-    id: number;
-    username: string;
-    full_name?: string;
-    email?: string;
-    phone?: string;
-    department?: string;
-    created_at?: string;
-    is_active: boolean;
-    role: string;
-    role_label: string;
-    stores: string[];
-  }[];
+  current_username?: string;
+  summary?: {
+    total_users: number;
+    active_users: number;
+    total_stores: number;
+    smtp_configured: boolean;
+    total_activity_logs: number;
+    total_chat_logs: number;
+    blocked_chat_count: number;
+  };
+  users: AdminUserRow[];
   roles: { code: string; label: string }[];
   locations: { code: string; name: string }[];
-  params: {
-    service_level_a: number;
-    service_level_b: number;
-    service_level_c: number;
-    abc_a_pct: number;
-    abc_b_pct: number;
-    xyz_x_cv: number;
-    xyz_y_cv: number;
-    dead_stock_days: number;
-    slow_moving_doh: number;
-    order_cycle_days: number;
-    anomaly_min_amount: number;
-    smtp_host: string;
-    smtp_port: number;
-    smtp_user: string;
-    smtp_password: string;
-  };
+  params: AdminParamsForm;
   activity_logs: {
     id: number;
     actor: string;
@@ -1103,6 +1122,20 @@ interface AdminPayload {
   }[];
 }
 
+const DEFAULT_INVENTORY_PARAMS = {
+  service_level_a: 98,
+  service_level_b: 95,
+  service_level_c: 90,
+  abc_a_pct: 80,
+  abc_b_pct: 95,
+  xyz_x_cv: 0.5,
+  xyz_y_cv: 1.0,
+  dead_stock_days: 90,
+  slow_moving_doh: 60,
+  order_cycle_days: 7,
+  anomaly_min_amount: 1500000,
+};
+
 /**
  * SCR-10: Quản trị Hệ thống (M01: ADM-02, ADM-06, ADM-07)
  */
@@ -1111,73 +1144,318 @@ export function SIAAdminSettingsPage() {
   const [tab, setTab] = useState<"users" | "params" | "logs">("users");
   const initialAdmin = peekApiCache<AdminPayload>("/api/sia/admin/");
   const [data, setData] = useState<AdminPayload | null>(initialAdmin);
+  const [loadingAdmin, setLoadingAdmin] = useState(!initialAdmin);
+  const [loadError, setLoadError] = useState("");
+
+  // User form state (create vs edit mode)
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [uname, setUname] = useState("");
   const [uFullName, setUFullName] = useState("");
   const [uEmail, setUEmail] = useState("");
+  const [uPhone, setUPhone] = useState("");
+  const [uDepartment, setUDepartment] = useState("");
   const [pwd, setPwd] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [showConfirmPwd, setShowConfirmPwd] = useState(false);
-  const [showSmtpPwd, setShowSmtpPwd] = useState(false);
   const [uRole, setURole] = useState("STORE_MANAGER");
   const [uStores, setUStores] = useState<string[]>(["CH01"]);
   const [uActive, setUActive] = useState(true);
-  const [paramsForm, setParamsForm] = useState<AdminPayload["params"] | null>(
-    initialAdmin?.params ?? null,
+  const [roleFilter, setRoleFilter] = useState("ALL");
+  const [savingUser, setSavingUser] = useState(false);
+  const [busyUserId, setBusyUserId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  // Params & SMTP state
+  const [paramsForm, setParamsForm] = useState<AdminParamsForm | null>(
+    initialAdmin?.params ? { ...initialAdmin.params, smtp_password: "" } : null,
   );
+  const [showSmtpPwd, setShowSmtpPwd] = useState(false);
+  const [savingParams, setSavingParams] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [testingSmtp, setTestingSmtp] = useState(false);
+
+  // Logs filter & SQL audit state
+  const [logActionFilter, setLogActionFilter] = useState("ALL");
+  const [logActorFilter, setLogActorFilter] = useState("ALL");
+  const [chatStatusFilter, setChatStatusFilter] = useState<
+    "ALL" | "OK" | "BLOCKED"
+  >("ALL");
+  const [chatRatingFilter, setChatRatingFilter] = useState<
+    "ALL" | "UP" | "DOWN" | "NONE"
+  >("ALL");
+  const [expandedSqlId, setExpandedSqlId] = useState<number | null>(null);
+  const [copiedSqlId, setCopiedSqlId] = useState<number | null>(null);
+
   const [notice, setNotice] = useState("");
   const [err, setErr] = useState("");
 
-  const loadAdmin = useCallback(() => {
-    apiGet<AdminPayload>("/api/sia/admin/")
-      .then((res) => {
-        setData(res);
-        setParamsForm(res.params);
-      })
-      .catch(() => {});
+  const loadAdmin = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoadingAdmin(true);
+    setLoadError("");
+    try {
+      const res = await apiGet<AdminPayload>("/api/sia/admin/", undefined, {
+        bypassCache: true,
+      });
+      setData(res);
+      setParamsForm({ ...res.params, smtp_password: "" });
+      setTestEmailTo((prev) => prev || res.params.smtp_user || "");
+    } catch (eObj: unknown) {
+      const msg =
+        eObj instanceof Error
+          ? eObj.message
+          : "Không tải được dữ liệu quản trị hệ thống.";
+      setLoadError(msg);
+    } finally {
+      setLoadingAdmin(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (isAdmin) loadAdmin();
-  }, [isAdmin, loadAdmin]);
+    if (isAdmin) {
+      void loadAdmin({ silent: Boolean(initialAdmin) });
+    }
+  }, [isAdmin, loadAdmin, initialAdmin]);
+
+  const currentUsername = data?.current_username || session?.username || "";
+
+  const filteredUsers = useMemo(() => {
+    if (!data) return [];
+    if (roleFilter === "ALL") return data.users;
+    return data.users.filter((u) => u.role === roleFilter);
+  }, [data, roleFilter]);
+
+  const activityActionOptions = useMemo(() => {
+    if (!data) return [];
+    const seen = new Set<string>();
+    data.activity_logs.forEach((lg) => {
+      if (lg.action_type) seen.add(lg.action_type);
+    });
+    return Array.from(seen).sort();
+  }, [data]);
+
+  const activityActorOptions = useMemo(() => {
+    if (!data) return [];
+    const seen = new Set<string>();
+    data.activity_logs.forEach((lg) => {
+      if (lg.actor) seen.add(lg.actor);
+    });
+    return Array.from(seen).sort();
+  }, [data]);
+
+  const filteredActivityLogs = useMemo(() => {
+    if (!data) return [];
+    return data.activity_logs.filter((lg) => {
+      if (logActionFilter !== "ALL" && lg.action_type !== logActionFilter) {
+        return false;
+      }
+      if (logActorFilter !== "ALL" && lg.actor !== logActorFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, logActionFilter, logActorFilter]);
+
+  const filteredChatLogs = useMemo(() => {
+    if (!data) return [];
+    return data.chat_logs.filter((cl) => {
+      if (chatStatusFilter === "BLOCKED" && !cl.was_blocked) return false;
+      if (chatStatusFilter === "OK" && cl.was_blocked) return false;
+      if (chatRatingFilter === "UP" && cl.rating !== 1) return false;
+      if (chatRatingFilter === "DOWN" && cl.rating !== -1) return false;
+      if (chatRatingFilter === "NONE" && cl.rating !== 0) return false;
+      return true;
+    });
+  }, [data, chatStatusFilter, chatRatingFilter]);
 
   if (!isAdmin) return <Navigate to="/" replace />;
+
+  const resetUserForm = () => {
+    setEditingUserId(null);
+    setUname("");
+    setUFullName("");
+    setUEmail("");
+    setUPhone("");
+    setUDepartment("");
+    setPwd("");
+    setConfirmPwd("");
+    setShowPwd(false);
+    setShowConfirmPwd(false);
+    setURole("STORE_MANAGER");
+    setUStores(data?.locations[0] ? [data.locations[0].code] : ["CH01"]);
+    setUActive(true);
+    setConfirmDeleteId(null);
+    setErr("");
+  };
+
+  const selectUserForEdit = (u: AdminUserRow) => {
+    setEditingUserId(u.id);
+    setUname(u.username);
+    setUFullName(u.full_name || "");
+    setUEmail(u.email || "");
+    setUPhone(u.phone || "");
+    setUDepartment(u.department || "");
+    setPwd("");
+    setConfirmPwd("");
+    setURole(u.role);
+    setUStores(u.stores.length > 0 ? u.stores : []);
+    setUActive(u.is_active);
+    setConfirmDeleteId(null);
+    setErr("");
+    setNotice("");
+  };
+
+  const isEditingSelf = Boolean(
+    editingUserId !== null &&
+      currentUsername &&
+      uname.trim().toLowerCase() === currentUsername.toLowerCase(),
+  );
 
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault();
     if (!session?.csrf_token) return;
     setErr("");
     setNotice("");
+
+    const cleanUname = uname.trim().toLowerCase();
+    const cleanEmail = uEmail.trim().toLowerCase();
     const trimmedPwd = pwd.trim();
     const trimmedConfirm = confirmPwd.trim();
+
+    if (!cleanUname) {
+      setErr("Vui lòng nhập tên đăng nhập.");
+      return;
+    }
+    if (editingUserId === null && !/^[a-z0-9_.-]{3,60}$/.test(cleanUname)) {
+      setErr(
+        "Tên đăng nhập phải dài 3–60 ký tự, chỉ gồm chữ thường không dấu, số và ký tự _ . -",
+      );
+      return;
+    }
+    if (
+      !cleanEmail ||
+      !cleanEmail.endsWith("@gmail.com") ||
+      cleanEmail === "@gmail.com"
+    ) {
+      setErr(
+        "Vui lòng nhập Email công vụ là địa chỉ Gmail (@gmail.com) để người dùng có thể đăng nhập.",
+      );
+      return;
+    }
+    if (editingUserId === null && !trimmedPwd) {
+      setErr("Vui lòng nhập mật khẩu (tối thiểu 6 ký tự) cho tài khoản mới.");
+      return;
+    }
     if (trimmedPwd || trimmedConfirm) {
       if (trimmedPwd.length < 6) {
-        setErr("Mật khẩu mới phải có ít nhất 6 ký tự.");
+        setErr("Mật khẩu phải có ít nhất 6 ký tự.");
         return;
       }
       if (trimmedPwd !== trimmedConfirm) {
-        setErr("Xác nhận mật khẩu mới không khớp.");
+        setErr("Xác nhận mật khẩu chưa khớp với mật khẩu đã nhập.");
         return;
       }
     }
+    if (uRole !== "ADMIN" && uStores.length === 0) {
+      setErr(
+        "Vui lòng chọn ít nhất 1 cửa hàng được phép xem cho vai trò này.",
+      );
+      return;
+    }
+
+    setSavingUser(true);
     try {
-      await apiPost("/api/sia/admin/", session.csrf_token, {
+      const res = await apiPost<{
+        status: string;
+        created?: boolean;
+        username?: string;
+      }>("/api/sia/admin/", session.csrf_token, {
         action: "save_user",
-        username: uname,
-        full_name: uFullName,
-        email: uEmail,
+        user_id: editingUserId,
+        username: cleanUname,
+        full_name: uFullName.trim(),
+        email: cleanEmail,
+        phone: uPhone.trim(),
+        department: uDepartment.trim(),
         password: trimmedPwd,
         confirm_password: trimmedConfirm,
         role: uRole,
-        stores: uStores,
+        stores: uRole === "ADMIN" ? [] : uStores,
         is_active: uActive,
       });
-      setNotice(`Đã lưu tài khoản & phân quyền cửa hàng cho ${uname}.`);
+      setNotice(
+        res.created
+          ? `Đã tạo mới tài khoản ${res.username || cleanUname} và cấp quyền cửa hàng thành công.`
+          : `Đã cập nhật tài khoản & phân quyền cửa hàng cho ${res.username || cleanUname}.`,
+      );
       setPwd("");
       setConfirmPwd("");
-      loadAdmin();
+      if (res.created) {
+        resetUserForm();
+      }
+      await loadAdmin({ silent: true });
     } catch (eObj: unknown) {
       setErr(eObj instanceof Error ? eObj.message : "Lưu người dùng thất bại.");
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleToggleUserActive = async (u: AdminUserRow) => {
+    if (!session?.csrf_token) return;
+    setErr("");
+    setNotice("");
+    setBusyUserId(u.id);
+    try {
+      const res = await apiPost<{
+        status: string;
+        username: string;
+        is_active: boolean;
+      }>("/api/sia/admin/", session.csrf_token, {
+        action: "toggle_user_active",
+        user_id: u.id,
+        is_active: !u.is_active,
+      });
+      setNotice(
+        res.is_active
+          ? `Đã mở khóa tài khoản ${res.username}.`
+          : `Đã khóa tài khoản ${res.username}.`,
+      );
+      if (editingUserId === u.id) {
+        setUActive(res.is_active);
+      }
+      await loadAdmin({ silent: true });
+    } catch (eObj: unknown) {
+      setErr(
+        eObj instanceof Error
+          ? eObj.message
+          : "Không thay đổi được trạng thái tài khoản.",
+      );
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (u: AdminUserRow) => {
+    if (!session?.csrf_token) return;
+    setErr("");
+    setNotice("");
+    setBusyUserId(u.id);
+    try {
+      await apiPost("/api/sia/admin/", session.csrf_token, {
+        action: "delete_user",
+        user_id: u.id,
+      });
+      setNotice(`Đã xóa tài khoản nội bộ ${u.username}.`);
+      if (editingUserId === u.id) {
+        resetUserForm();
+      }
+      setConfirmDeleteId(null);
+      await loadAdmin({ silent: true });
+    } catch (eObj: unknown) {
+      setErr(eObj instanceof Error ? eObj.message : "Xóa tài khoản thất bại.");
+    } finally {
+      setBusyUserId(null);
     }
   };
 
@@ -1186,18 +1464,140 @@ export function SIAAdminSettingsPage() {
     if (!session?.csrf_token || !paramsForm) return;
     setErr("");
     setNotice("");
+
+    const {
+      service_level_a,
+      service_level_b,
+      service_level_c,
+      abc_a_pct,
+      abc_b_pct,
+      xyz_x_cv,
+      xyz_y_cv,
+      dead_stock_days,
+      slow_moving_doh,
+      order_cycle_days,
+      anomaly_min_amount,
+      smtp_port,
+    } = paramsForm;
+
+    if (
+      service_level_a < 50 ||
+      service_level_a > 99.9 ||
+      service_level_b < 50 ||
+      service_level_b > 99.9 ||
+      service_level_c < 50 ||
+      service_level_c > 99.9
+    ) {
+      setErr("Mức phục vụ các nhóm A, B, C phải nằm trong khoảng 50% – 99.9%.");
+      return;
+    }
+    if (!(service_level_a >= service_level_b && service_level_b >= service_level_c)) {
+      setErr("Mức phục vụ phải theo thứ tự: Nhóm A ≥ Nhóm B ≥ Nhóm C.");
+      return;
+    }
+    if (!(abc_a_pct >= 10 && abc_a_pct < abc_b_pct && abc_b_pct <= 99.5)) {
+      setErr("Ngưỡng ABC phải thỏa mãn 10% ≤ Nhóm A < Nhóm B ≤ 99.5%.");
+      return;
+    }
+    if (!(xyz_x_cv >= 0.05 && xyz_x_cv < xyz_y_cv && xyz_y_cv <= 5)) {
+      setErr("Ngưỡng biến động XYZ (CV) phải thỏa mãn 0.05 ≤ Nhóm X < Nhóm Y ≤ 5.0.");
+      return;
+    }
+    if (dead_stock_days < 7 || dead_stock_days > 730) {
+      setErr("Ngưỡng Dead Stock phải trong khoảng 7 – 730 ngày.");
+      return;
+    }
+    if (slow_moving_doh < 7 || slow_moving_doh > 730) {
+      setErr("Ngưỡng Chậm luân chuyển DOH phải trong khoảng 7 – 730 ngày.");
+      return;
+    }
+    if (order_cycle_days < 1 || order_cycle_days > 90) {
+      setErr("Chu kỳ đặt hàng phải trong khoảng 1 – 90 ngày.");
+      return;
+    }
+    if (anomaly_min_amount < 0) {
+      setErr("Giá trị lệch bất thường tối thiểu không được âm.");
+      return;
+    }
+    if (smtp_port < 1 || smtp_port > 65535) {
+      setErr("Cổng SMTP phải trong khoảng 1 – 65535.");
+      return;
+    }
+
+    setSavingParams(true);
     try {
-      await apiPost("/api/sia/admin/", session.csrf_token, {
+      const res = await apiPost<{
+        status: string;
+        rebuilt?: { proposals: number; anomalies: number; alerts: number };
+      }>("/api/sia/admin/", session.csrf_token, {
         action: "save_params",
-        ...paramsForm,
+        service_level_a,
+        service_level_b,
+        service_level_c,
+        abc_a_pct,
+        abc_b_pct,
+        xyz_x_cv,
+        xyz_y_cv,
+        dead_stock_days,
+        slow_moving_doh,
+        order_cycle_days,
+        anomaly_min_amount,
+        smtp_host: paramsForm.smtp_host,
+        smtp_port: paramsForm.smtp_port,
+        smtp_user: paramsForm.smtp_user,
+        smtp_password: paramsForm.smtp_password,
       });
+      const stats = res.rebuilt
+        ? ` (${res.rebuilt.proposals} đề xuất đặt hàng, ${res.rebuilt.anomalies} bất thường, ${res.rebuilt.alerts} cảnh báo đã đồng bộ).`
+        : ".";
       setNotice(
-        "Đã cập nhật tham số hệ thống và tính toán lại toàn bộ SS, ROP, ABC/XYZ & Cảnh báo.",
+        `Đã cập nhật tham số nghiệp vụ, cấu hình Email và tính toán lại toàn bộ SS, ROP, ABC/XYZ${stats}`,
       );
-      loadAdmin();
+      await loadAdmin({ silent: true });
       refreshWorkspace();
     } catch (eObj: unknown) {
       setErr(eObj instanceof Error ? eObj.message : "Lưu tham số thất bại.");
+    } finally {
+      setSavingParams(false);
+    }
+  };
+
+  const handleTestSmtp = async () => {
+    if (!session?.csrf_token) return;
+    setErr("");
+    setNotice("");
+    const target = (
+      testEmailTo ||
+      session.email ||
+      paramsForm?.smtp_user ||
+      ""
+    ).trim();
+    if (!target || !target.includes("@")) {
+      setErr("Vui lòng nhập địa chỉ Email nhận kiểm tra hợp lệ.");
+      return;
+    }
+    setTestingSmtp(true);
+    try {
+      const res = await apiPost<{ status: string; to_email: string }>(
+        "/api/sia/admin/",
+        session.csrf_token,
+        {
+          action: "test_smtp",
+          to_email: target,
+        },
+      );
+      setNotice(
+        `Đã gửi email kiểm tra SMTP thành công tới ${res.to_email}. Vui lòng kiểm tra hộp thư đến.`,
+      );
+      await loadAdmin({ silent: true });
+    } catch (eObj: unknown) {
+      setErr(
+        eObj instanceof Error
+          ? eObj.message
+          : "Gửi email kiểm tra SMTP thất bại.",
+      );
+    } finally {
+      setTestingSmtp(false);
     }
   };
 
@@ -1207,91 +1607,203 @@ export function SIAAdminSettingsPage() {
     );
   };
 
+  const handleCopySql = async (id: number, sql: string) => {
+    try {
+      await navigator.clipboard.writeText(sql);
+      setCopiedSqlId(id);
+      window.setTimeout(() => {
+        setCopiedSqlId((cur) => (cur === id ? null : cur));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failures in restricted contexts
+    }
+  };
+
+  const inputClass =
+    "h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:disabled:bg-slate-800/70 dark:disabled:text-slate-400";
+
   return (
-    <>
+    <div className="pb-16">
       <PageMeta
         title="Quản trị Người dùng, Tham số & Nhật ký | SIA-Lite"
-        description="Quản lý 4 vai trò người dùng, danh sách cửa hàng RLS, cấu hình tham số SS/ROP/Dead-stock và xem log hệ thống"
+        description="Quản lý 4 vai trò người dùng, danh sách cửa hàng RLS, cấu hình tham số SS/ROP/ABC-XYZ/Dead-stock và kiểm toán log hệ thống"
       />
       <SIAPageHeader
         title="Quản trị Người dùng, Tham số & Nhật ký"
-        subtitle="Cấp vai trò, khóa hoặc mở tài khoản, gán cửa hàng RLS và tinh chỉnh tham số nghiệp vụ toàn hệ thống."
+        subtitle="Cấp vai trò, khóa hoặc mở tài khoản, phân quyền cửa hàng RLS, tinh chỉnh tham số SS/ROP/ABC-XYZ và kiểm toán nhật ký hệ thống."
         actions={
-          <div className="inline-flex rounded-lg border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-slate-700/80 dark:bg-slate-900">
-            <button
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-slate-700/80 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setTab("users")}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === "users"
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                Người dùng & RLS
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("params")}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === "params"
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                Tham số Nghiệp vụ
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("logs")}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === "logs"
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                Nhật ký & Log AI
+              </button>
+            </div>
+            <Button
               type="button"
-              onClick={() => setTab("users")}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                tab === "users"
-                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
+              variant="outline"
+              size="xs"
+              disabled={loadingAdmin}
+              onClick={() => void loadAdmin()}
             >
-              Người dùng & RLS
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("params")}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                tab === "params"
-                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
-            >
-              Tham số Nghiệp vụ
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("logs")}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                tab === "logs"
-                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
-            >
-              Nhật ký & Log AI
-            </button>
+              {loadingAdmin ? "Đang tải..." : "Làm mới"}
+            </Button>
           </div>
         }
       />
 
       {notice && (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-200">
-          {notice}
+        <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-200">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice("")}
+            aria-label="Đóng thông báo"
+            className="shrink-0 rounded p-0.5 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+          >
+            <XIcon className="size-3.5" />
+          </button>
         </div>
       )}
       {err && (
-        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300">
-          {err}
+        <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/90 p-3.5 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300">
+          <span>{err}</span>
+          <button
+            type="button"
+            onClick={() => setErr("")}
+            aria-label="Đóng cảnh báo"
+            className="shrink-0 rounded p-0.5 text-rose-600 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-500/20"
+          >
+            <XIcon className="size-3.5" />
+          </button>
         </div>
       )}
 
-      {!data && <SIASkeletonDashboard />}
+      {!data && loadError && (
+        <SIAPanel title="Không thể tải dữ liệu Quản trị">
+          <div className="flex flex-col items-start gap-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+            <p>{loadError}</p>
+            <Button type="button" size="sm" onClick={() => void loadAdmin()}>
+              Thử tải lại
+            </Button>
+          </div>
+        </SIAPanel>
+      )}
+
+      {!data && !loadError && <SIASkeletonDashboard />}
+
+      {data && (
+        <div className="mb-5 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+          <SIAKpiCard
+            label="Tài khoản hoạt động"
+            value={`${data.summary?.active_users ?? data.users.filter((u) => u.is_active).length} / ${data.summary?.total_users ?? data.users.length}`}
+            subtext="Tài khoản nội bộ SIA-Lite"
+          />
+          <SIAKpiCard
+            label="Cửa hàng RLS"
+            value={`${data.summary?.total_stores ?? data.locations.length} điểm`}
+            subtext="Phạm vi phân quyền dữ liệu"
+          />
+          <SIAKpiCard
+            label="Email OTP (SMTP)"
+            value={
+              data.params.smtp_configured || data.summary?.smtp_configured
+                ? "Sẵn sàng"
+                : "Chưa cấu hình"
+            }
+            subtext={data.params.smtp_user || "Chưa nhập tài khoản gửi"}
+          />
+          <SIAKpiCard
+            label="Nhật ký & Truy vấn AI"
+            value={`${data.summary?.total_activity_logs ?? data.activity_logs.length} / ${data.summary?.total_chat_logs ?? data.chat_logs.length}`}
+            subtext={`${data.summary?.blocked_chat_count ?? data.chat_logs.filter((c) => c.was_blocked).length} truy vấn bị chặn an toàn`}
+          />
+        </div>
+      )}
 
       {data && tab === "users" && (
         <div className="grid grid-cols-12 gap-5">
           <SIAPanel
-            title="Tạo mới hoặc Cập nhật Tài khoản"
-            subtitle="Thiết lập vai trò và cửa hàng được phép xem"
+            title={
+              editingUserId !== null
+                ? `Chỉnh sửa Tài khoản: ${uname}`
+                : "Tạo mới Tài khoản Nội bộ"
+            }
+            subtitle={
+              editingUserId !== null
+                ? "Cập nhật hồ sơ, vai trò, cửa hàng RLS hoặc đổi mật khẩu"
+                : "Điền thông tin Gmail (@gmail.com), mật khẩu và phạm vi cửa hàng được phép xem"
+            }
+            action={
+              editingUserId !== null ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={resetUserForm}
+                >
+                  + Tạo tài khoản mới
+                </Button>
+              ) : (
+                <Badge color="primary" size="sm">
+                  Chế độ tạo mới
+                </Badge>
+              )
+            }
             className="col-span-12 @5xl:col-span-5"
           >
             <form
+              noValidate
               onSubmit={(e) => void handleSaveUser(e)}
               className="space-y-3.5"
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Tên đăng nhập
+                    Tên đăng nhập <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
-                    required
+                    disabled={editingUserId !== null}
                     value={uname}
                     onChange={(e) => setUname(e.target.value)}
                     placeholder="VD: cuahang_minhanh"
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className={inputClass}
                   />
+                  {editingUserId !== null && (
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Tên đăng nhập cố định khi chỉnh sửa.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -1302,29 +1814,64 @@ export function SIAAdminSettingsPage() {
                     value={uFullName}
                     onChange={(e) => setUFullName(e.target.value)}
                     placeholder="VD: Nguyễn Văn B"
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className={inputClass}
                   />
                 </div>
               </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Email công vụ
+                  Email công vụ (Gmail) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="email"
                   value={uEmail}
                   onChange={(e) => setUEmail(e.target.value)}
                   placeholder="VD: ten.cuahang@gmail.com"
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className={inputClass}
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Người dùng dùng địa chỉ Gmail này để đăng nhập và nhận mã OTP.
+                </p>
               </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Số điện thoại
+                  </label>
+                  <input
+                    type="text"
+                    value={uPhone}
+                    onChange={(e) => setUPhone(e.target.value)}
+                    placeholder="VD: 0901234567"
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Bộ phận / Phòng ban
+                  </label>
+                  <input
+                    type="text"
+                    value={uDepartment}
+                    onChange={(e) => setUDepartment(e.target.value)}
+                    placeholder="VD: Khối Vận hành"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label
                     htmlFor="admin-user-new-pwd"
                     className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
-                    Mật khẩu mới
+                    {editingUserId !== null ? "Mật khẩu mới" : "Mật khẩu"}{" "}
+                    {editingUserId === null && (
+                      <span className="text-rose-500">*</span>
+                    )}
                   </label>
                   <div className="relative">
                     <input
@@ -1333,15 +1880,17 @@ export function SIAAdminSettingsPage() {
                       autoComplete="new-password"
                       value={pwd}
                       onChange={(e) => setPwd(e.target.value)}
-                      placeholder="Để trống nếu giữ nguyên"
-                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 ps-3 pe-10 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      placeholder={
+                        editingUserId !== null
+                          ? "Để trống nếu giữ nguyên"
+                          : "Tối thiểu 6 ký tự"
+                      }
+                      className={`${inputClass} pe-10`}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPwd((v) => !v)}
-                      aria-label={
-                        showPwd ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"
-                      }
+                      aria-label={showPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                       className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
                     >
                       {showPwd ? (
@@ -1357,7 +1906,10 @@ export function SIAAdminSettingsPage() {
                     htmlFor="admin-user-confirm-pwd"
                     className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
-                    Xác nhận mật khẩu mới
+                    Xác nhận mật khẩu{" "}
+                    {editingUserId === null && (
+                      <span className="text-rose-500">*</span>
+                    )}
                   </label>
                   <div className="relative">
                     <input
@@ -1366,7 +1918,7 @@ export function SIAAdminSettingsPage() {
                       autoComplete="new-password"
                       value={confirmPwd}
                       onChange={(e) => setConfirmPwd(e.target.value)}
-                      placeholder="Nhập lại mật khẩu mới"
+                      placeholder="Nhập lại mật khẩu"
                       className={`h-10 w-full rounded-lg border bg-slate-50/70 ps-3 pe-10 text-xs focus:bg-white focus:outline-none dark:bg-slate-900 dark:text-white ${
                         confirmPwd && pwd !== confirmPwd
                           ? "border-rose-400 focus:border-rose-500 dark:border-rose-500/70"
@@ -1378,8 +1930,8 @@ export function SIAAdminSettingsPage() {
                       onClick={() => setShowConfirmPwd((v) => !v)}
                       aria-label={
                         showConfirmPwd
-                          ? "Ẩn xác nhận mật khẩu mới"
-                          : "Hiện xác nhận mật khẩu mới"
+                          ? "Ẩn xác nhận mật khẩu"
+                          : "Hiện xác nhận mật khẩu"
                       }
                       className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
                     >
@@ -1394,18 +1946,20 @@ export function SIAAdminSettingsPage() {
               </div>
               {confirmPwd && pwd !== confirmPwd && (
                 <p className="-mt-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                  Xác nhận mật khẩu mới chưa khớp với mật khẩu mới.
+                  Xác nhận mật khẩu chưa khớp với mật khẩu đã nhập.
                 </p>
               )}
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Vai trò SIA-Lite
                 </label>
                 <SIASelect
                   value={uRole}
+                  disabled={isEditingSelf}
                   aria-label="Chọn vai trò SIA-Lite"
                   onChange={(e) => setURole(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className={inputClass}
                 >
                   {data.roles.map((r) => (
                     <option key={r.code} value={r.code}>
@@ -1414,53 +1968,148 @@ export function SIAAdminSettingsPage() {
                   ))}
                 </SIASelect>
               </div>
-              {uRole === "STORE_MANAGER" && (
+
+              {uRole === "ADMIN" ? (
+                <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/60 px-3 py-2.5 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+                  Vai trò <strong>Quản trị hệ thống</strong> tự động có quyền
+                  truy cập dữ liệu toàn bộ{" "}
+                  <strong>{data.locations.length} cửa hàng</strong> trong hệ
+                  thống.
+                </div>
+              ) : (
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Danh sách Cửa hàng được phép xem
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {data.locations.map((loc) => (
-                      <label
-                        key={loc.code}
-                        className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs dark:border-slate-700"
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Cửa hàng được phép xem (RLS){" "}
+                      <span className="font-normal text-slate-400">
+                        ({uStores.length}/{data.locations.length})
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUStores(data.locations.map((l) => l.code))
+                        }
+                        className="font-medium text-brand-600 hover:underline dark:text-brand-400"
                       >
-                        <input
-                          type="checkbox"
-                          checked={uStores.includes(loc.code)}
-                          onChange={() => toggleStore(loc.code)}
-                        />
-                        <span className="font-mono">{loc.code}</span>
-                      </label>
-                    ))}
+                        Chọn tất cả
+                      </button>
+                      <span className="text-slate-300 dark:text-slate-600">
+                        |
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setUStores([])}
+                        className="font-medium text-slate-500 hover:underline dark:text-slate-400"
+                      >
+                        Bỏ chọn
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto rounded-lg border border-slate-200/80 bg-slate-50/50 p-2.5 dark:border-slate-700/80 dark:bg-slate-900/50">
+                    {data.locations.map((loc) => {
+                      const checked = uStores.includes(loc.code);
+                      return (
+                        <label
+                          key={loc.code}
+                          title={loc.name}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition ${
+                            checked
+                              ? "border-brand-400 bg-brand-50 text-brand-700 dark:border-brand-500/60 dark:bg-brand-500/15 dark:text-brand-200"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleStore(loc.code)}
+                          />
+                          <span className="font-mono font-medium">
+                            {loc.code}
+                          </span>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
               )}
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+
+              <label
+                className={`flex items-center gap-2 text-xs font-medium ${
+                  isEditingSelf
+                    ? "cursor-not-allowed text-slate-400"
+                    : "cursor-pointer text-slate-700 dark:text-slate-300"
+                }`}
+              >
                 <input
                   type="checkbox"
+                  disabled={isEditingSelf}
                   checked={uActive}
                   onChange={(e) => setUActive(e.target.checked)}
                 />
-                <span>Cho phép đăng nhập và hoạt động</span>
+                <span>
+                  Cho phép đăng nhập và hoạt động
+                  {isEditingSelf ? " (Tài khoản đang đăng nhập)" : ""}
+                </span>
               </label>
-              <Button type="submit" className="w-full">
-                Lưu Tài khoản & Phân quyền
-              </Button>
+
+              <div className="flex items-center gap-2 pt-1">
+                <Button
+                  type="submit"
+                  disabled={savingUser}
+                  className="flex-1"
+                >
+                  {savingUser
+                    ? "Đang lưu..."
+                    : editingUserId !== null
+                      ? "Cập nhật Tài khoản & Phân quyền"
+                      : "Tạo Tài khoản & Cấp quyền"}
+                </Button>
+                {editingUserId !== null && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={resetUserForm}
+                  >
+                    Hủy
+                  </Button>
+                )}
+              </div>
             </form>
           </SIAPanel>
 
           <SIAPanel
             title="Danh sách Người dùng Nội bộ"
-            subtitle="Nhấp vào một dòng để nạp thông tin lên biểu mẫu chỉnh sửa"
+            subtitle="Nhấp vào một dòng hoặc nút Sửa để cập nhật thông tin, khóa/mở khóa hoặc xóa tài khoản"
             className="col-span-12 @5xl:col-span-7"
           >
-            <SIAPaginatedSection rows={data.users} pageSize={10}>
+            <SIAPaginatedSection
+              rows={filteredUsers}
+              pageSize={10}
+              searchThreshold={0}
+              searchPlaceholder="Tìm theo họ tên, username, Gmail, cửa hàng…"
+              toolbarExtra={
+                <SIASelect
+                  value={roleFilter}
+                  aria-label="Lọc theo vai trò"
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <option value="ALL">Tất cả vai trò ({data.users.length})</option>
+                  {data.roles.map((r) => (
+                    <option key={r.code} value={r.code}>
+                      {r.label}
+                    </option>
+                  ))}
+                </SIASelect>
+              }
+            >
               {(pageUsers) => (
                 <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
-                  <table className="w-full text-xs">
+                  <table className="w-full min-w-[600px] text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-600 dark:border-slate-800">
+                      <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
                         <th className="px-3 py-2.5 text-start">
                           Nhân sự & Tài khoản
                         </th>
@@ -1469,49 +2118,134 @@ export function SIAAdminSettingsPage() {
                           Cửa hàng được xem
                         </th>
                         <th className="px-3 py-2.5 text-center">Trạng thái</th>
+                        <th className="px-3 py-2.5 text-end">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageUsers.map((u) => (
-                        <tr
-                          key={u.id}
-                          onClick={() => {
-                            setUname(u.username);
-                            setUFullName(u.full_name || "");
-                            setUEmail(u.email || "");
-                            setPwd("");
-                            setConfirmPwd("");
-                            setURole(u.role);
-                            setUStores(u.stores);
-                            setUActive(u.is_active);
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                        >
-                          <td className="px-3 py-2.5">
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {u.full_name || u.username}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                              <span className="font-mono">{u.username}</span>
-                              {u.email ? ` · ${u.email}` : ""}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2.5">{u.role_label}</td>
-                          <td className="px-3 py-2.5 font-mono">
-                            {u.role === "ADMIN"
-                              ? "Toàn hệ thống"
-                              : u.stores.join(", ") || "Chưa gán"}
-                          </td>
-                          <td className="px-3 py-2.5 text-center">
-                            <Badge
-                              color={u.is_active ? "success" : "error"}
-                              size="sm"
+                      {pageUsers.map((u) => {
+                        const isSelf =
+                          currentUsername.toLowerCase() ===
+                          u.username.toLowerCase();
+                        const isSelected = editingUserId === u.id;
+                        const isBusy = busyUserId === u.id;
+                        return (
+                          <tr
+                            key={u.id}
+                            onClick={() => selectUserForEdit(u)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? "bg-brand-50/70 dark:bg-brand-500/15"
+                                : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                            }`}
+                          >
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                                <span>{u.full_name || u.username}</span>
+                                {isSelf && (
+                                  <Badge color="info" size="sm">
+                                    Bạn
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                <span className="font-mono">{u.username}</span>
+                                {u.email ? ` · ${u.email}` : ""}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              {u.role_label}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {u.role === "ADMIN" ? (
+                                <span className="font-medium text-indigo-600 dark:text-indigo-400">
+                                  Toàn hệ thống
+                                </span>
+                              ) : u.stores.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {u.stores.slice(0, 3).map((code) => (
+                                    <span
+                                      key={code}
+                                      className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                    >
+                                      {code}
+                                    </span>
+                                  ))}
+                                  {u.stores.length > 3 && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                                      +{u.stores.length - 3}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-rose-500">Chưa gán</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              <Badge
+                                color={u.is_active ? "success" : "error"}
+                                size="sm"
+                              >
+                                {u.is_active ? "Hoạt động" : "Đã khóa"}
+                              </Badge>
+                            </td>
+                            <td
+                              className="px-3 py-2.5 text-end whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {u.is_active ? "Hoạt động" : "Đã khóa"}
-                            </Badge>
-                          </td>
-                        </tr>
-                      ))}
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => selectUserForEdit(u)}
+                                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                >
+                                  Sửa
+                                </button>
+                                {!isSelf && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleToggleUserActive(u)
+                                    }
+                                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300 dark:hover:bg-amber-500/10"
+                                  >
+                                    {u.is_active ? "Khóa" : "Mở"}
+                                  </button>
+                                )}
+                                {!isSelf &&
+                                  (confirmDeleteId === u.id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleDeleteUser(u)}
+                                        className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                                      >
+                                        Xác nhận xóa
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(null)}
+                                        className="rounded-md border border-slate-200 px-1.5 py-1 text-[11px] text-slate-500 hover:bg-slate-50 dark:border-slate-700"
+                                      >
+                                        Hủy
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setConfirmDeleteId(u.id)}
+                                      className="rounded-md border border-rose-200 bg-white px-2 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-slate-800 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                                    >
+                                      Xóa
+                                    </button>
+                                  ))}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1522,223 +2256,519 @@ export function SIAAdminSettingsPage() {
       )}
 
       {paramsForm && tab === "params" && (
-        <SIAPanel
-          title="Tham số Vận hành Tồn kho & Phát hiện Bất thường"
-          subtitle="Mọi thay đổi sẽ tự động tính toán lại Tồn an toàn SS, Điểm đặt hàng lại ROP và ma trận ABC/XYZ"
-        >
-          <form
-            onSubmit={(e) => void handleSaveParams(e)}
-            className="grid grid-cols-1 gap-4 sm:grid-cols-3"
-          >
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Mức phục vụ Nhóm A (%)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                value={paramsForm.service_level_a}
-                onChange={(e) =>
+        <form onSubmit={(e) => void handleSaveParams(e)} className="space-y-5">
+          <SIAPanel
+            title="1. Tham số Tồn an toàn (SS), Điểm đặt hàng (ROP) & Ma trận ABC/XYZ"
+            subtitle="Thay đổi các ngưỡng dưới đây sẽ tự động tính toán lại SS, ROP, đề xuất đặt hàng, ma trận ABC/XYZ và cảnh báo tồn kho."
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() =>
                   setParamsForm({
                     ...paramsForm,
-                    service_level_a: Number(e.target.value),
+                    ...DEFAULT_INVENTORY_PARAMS,
                   })
                 }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs tabular-nums focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Mức phục vụ Nhóm B (%)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                value={paramsForm.service_level_b}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    service_level_b: Number(e.target.value),
-                  })
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs tabular-nums focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Mức phục vụ Nhóm C (%)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                value={paramsForm.service_level_c}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    service_level_c: Number(e.target.value),
-                  })
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs tabular-nums focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Ngưỡng Dead Stock (ngày không bán)
-              </label>
-              <input
-                type="number"
-                value={paramsForm.dead_stock_days}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    dead_stock_days: Number(e.target.value),
-                  })
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs tabular-nums focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Ngưỡng Chậm luân chuyển DOH (ngày)
-              </label>
-              <input
-                type="number"
-                value={paramsForm.slow_moving_doh}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    slow_moving_doh: Number(e.target.value),
-                  })
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs tabular-nums focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Giá trị lệch Bất thường tối thiểu (VNĐ)
-              </label>
-              <input
-                type="number"
-                value={paramsForm.anomaly_min_amount}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    anomaly_min_amount: Number(e.target.value),
-                  })
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs tabular-nums focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Email gửi mã xác thực 6 số (Gmail / SMTP)
-              </label>
-              <input
-                type="email"
-                value={paramsForm.smtp_user || ""}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    smtp_user: e.target.value,
-                  })
-                }
-                placeholder="VD: ten.ban@gmail.com"
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="admin-smtp-pwd"
-                className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
               >
-                Mật khẩu ứng dụng Email (App Password 16 ký tự)
-              </label>
-              <div className="relative">
+                Khôi phục mặc định
+              </Button>
+            }
+          >
+            <div className="space-y-5">
+              <div>
+                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Mức phục vụ (Service Level) & Chu kỳ đặt hàng
+                </h4>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Mức phục vụ Nhóm A (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={50}
+                      max={99.9}
+                      step="0.5"
+                      value={paramsForm.service_level_a}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          service_level_a: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Mức phục vụ Nhóm B (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={50}
+                      max={99.9}
+                      step="0.5"
+                      value={paramsForm.service_level_b}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          service_level_b: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Mức phục vụ Nhóm C (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={50}
+                      max={99.9}
+                      step="0.5"
+                      value={paramsForm.service_level_c}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          service_level_c: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Chu kỳ đặt hàng (ngày)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      step="1"
+                      value={paramsForm.order_cycle_days}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          order_cycle_days: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Ngưỡng phân nhóm Ma trận ABC / XYZ
+                </h4>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Tỷ trọng tích lũy ABC — Nhóm A (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={95}
+                      step="1"
+                      value={paramsForm.abc_a_pct}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          abc_a_pct: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Mặc định 80% doanh thu tích lũy
+                    </p>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Tỷ trọng tích lũy ABC — Nhóm B (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={20}
+                      max={99.5}
+                      step="0.5"
+                      value={paramsForm.abc_b_pct}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          abc_b_pct: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Phần còn lại (&gt; {paramsForm.abc_b_pct}%) là Nhóm C
+                    </p>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Hệ số biến động XYZ — Nhóm X (CV)
+                    </label>
+                    <input
+                      type="number"
+                      min={0.05}
+                      max={4.5}
+                      step="0.05"
+                      value={paramsForm.xyz_x_cv}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          xyz_x_cv: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Nhu cầu ổn định (CV ≤ {paramsForm.xyz_x_cv})
+                    </p>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Hệ số biến động XYZ — Nhóm Y (CV)
+                    </label>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={5}
+                      step="0.05"
+                      value={paramsForm.xyz_y_cv}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          xyz_y_cv: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Biến động cao (&gt; {paramsForm.xyz_y_cv}) là Nhóm Z
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Cảnh báo Tồn kho chậm & Phát hiện Bất thường
+                </h4>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Ngưỡng Dead Stock (ngày không bán)
+                    </label>
+                    <input
+                      type="number"
+                      min={7}
+                      max={730}
+                      step="1"
+                      value={paramsForm.dead_stock_days}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          dead_stock_days: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Ngưỡng Chậm luân chuyển DOH (ngày)
+                    </label>
+                    <input
+                      type="number"
+                      min={7}
+                      max={730}
+                      step="1"
+                      value={paramsForm.slow_moving_doh}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          slow_moving_doh: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Giá trị lệch Bất thường tối thiểu (VNĐ)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000000}
+                      step="50000"
+                      value={paramsForm.anomaly_min_amount}
+                      onChange={(e) =>
+                        setParamsForm({
+                          ...paramsForm,
+                          anomaly_min_amount: Number(e.target.value),
+                        })
+                      }
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    <p className="mt-1 text-[11px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                      Hiển thị: {formatVnd(paramsForm.anomaly_min_amount)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </SIAPanel>
+
+          <SIAPanel
+            title="2. Cấu hình Máy chủ gửi Email xác thực (SMTP / OTP 6 số)"
+            subtitle="Dùng để gửi mã OTP quên mật khẩu và xác nhận đổi email. Mật khẩu ứng dụng được bảo vệ và không hiển thị lại sau khi lưu."
+            action={
+              <Badge
+                color={paramsForm.smtp_configured ? "success" : "warning"}
+                size="sm"
+              >
+                {paramsForm.smtp_configured
+                  ? "SMTP đã cấu hình"
+                  : "Chưa cấu hình SMTP"}
+              </Badge>
+            }
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Máy chủ SMTP (Host)
+                </label>
                 <input
-                  id="admin-smtp-pwd"
-                  type={showSmtpPwd ? "text" : "password"}
-                  value={paramsForm.smtp_password || ""}
+                  type="text"
+                  value={paramsForm.smtp_host || "smtp.gmail.com"}
                   onChange={(e) =>
                     setParamsForm({
                       ...paramsForm,
-                      smtp_password: e.target.value,
+                      smtp_host: e.target.value,
                     })
                   }
-                  placeholder="Nhập App Password Gmail"
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 ps-3 pe-10 font-mono text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  placeholder="smtp.gmail.com"
+                  className={inputClass}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowSmtpPwd((v) => !v)}
-                  aria-label={
-                    showSmtpPwd
-                      ? "Ẩn mật khẩu ứng dụng Email"
-                      : "Hiện mật khẩu ứng dụng Email"
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Cổng SMTP (Port)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={paramsForm.smtp_port || 587}
+                  onChange={(e) =>
+                    setParamsForm({
+                      ...paramsForm,
+                      smtp_port: Number(e.target.value),
+                    })
                   }
-                  className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                  className={`${inputClass} tabular-nums`}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Email gửi OTP (Gmail / SMTP)
+                </label>
+                <input
+                  type="email"
+                  value={paramsForm.smtp_user || ""}
+                  onChange={(e) =>
+                    setParamsForm({
+                      ...paramsForm,
+                      smtp_user: e.target.value,
+                    })
+                  }
+                  placeholder="VD: ten.ban@gmail.com"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="admin-smtp-pwd"
+                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                 >
-                  {showSmtpPwd ? (
-                    <EyeIcon className="size-4" />
-                  ) : (
-                    <EyeCloseIcon className="size-4" />
-                  )}
-                </button>
+                  Mật khẩu ứng dụng (App Password)
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-smtp-pwd"
+                    type={showSmtpPwd ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={paramsForm.smtp_password || ""}
+                    onChange={(e) =>
+                      setParamsForm({
+                        ...paramsForm,
+                        smtp_password: e.target.value,
+                      })
+                    }
+                    placeholder={
+                      paramsForm.smtp_has_password
+                        ? "Đã lưu — để trống nếu giữ nguyên"
+                        : "Nhập App Password 16 ký tự"
+                    }
+                    className={`${inputClass} pe-10 font-mono`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSmtpPwd((v) => !v)}
+                    aria-label={
+                      showSmtpPwd
+                        ? "Ẩn mật khẩu ứng dụng Email"
+                        : "Hiện mật khẩu ứng dụng Email"
+                    }
+                    className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                  >
+                    {showSmtpPwd ? (
+                      <EyeIcon className="size-4" />
+                    ) : (
+                      <EyeCloseIcon className="size-4" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="flex items-end">
-              <Button type="submit" className="h-10 w-full">
-                Lưu Tham số & Cấu hình Email
+
+            <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end sm:justify-between dark:border-slate-800">
+              <div className="flex flex-1 flex-col gap-2 sm:max-w-md sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Gửi email kiểm tra kết nối SMTP tới
+                  </label>
+                  <input
+                    type="email"
+                    value={testEmailTo}
+                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    placeholder="VD: admin@gmail.com"
+                    className={inputClass}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={testingSmtp}
+                  onClick={() => void handleTestSmtp()}
+                  className="h-10 shrink-0"
+                >
+                  {testingSmtp ? "Đang gửi..." : "Gửi email kiểm tra"}
+                </Button>
+              </div>
+              <Button
+                type="submit"
+                disabled={savingParams}
+                className="h-10 sm:min-w-[260px]"
+              >
+                {savingParams
+                  ? "Đang lưu & tính toán lại..."
+                  : "Lưu Tham số & Cấu hình Email"}
               </Button>
             </div>
-          </form>
-        </SIAPanel>
+          </SIAPanel>
+        </form>
       )}
 
       {data && tab === "logs" && (
         <div className="space-y-6">
           <SIAPanel
             title="Nhật ký Hoạt động Hệ thống"
-            subtitle="Theo dõi đăng nhập, phê duyệt đặt hàng, xuất dữ liệu và thay đổi cấu hình"
+            subtitle="Theo dõi đăng nhập, phê duyệt đặt hàng, phân quyền tài khoản và thay đổi cấu hình"
           >
-            <SIAPaginatedSection rows={data.activity_logs} pageSize={10}>
-              {(pageActLogs) => (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-600 dark:border-slate-800">
-                        <th className="px-3 py-2.5 text-start">Thời gian</th>
-                        <th className="px-3 py-2.5 text-start">
-                          Người thực hiện
-                        </th>
-                        <th className="px-3 py-2.5 text-start">
-                          Loại hành động
-                        </th>
-                        <th className="px-3 py-2.5 text-start">Đối tượng</th>
-                        <th className="px-3 py-2.5 text-start">Chi tiết</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageActLogs.map((lg) => (
-                        <tr key={lg.id}>
-                          <td className="px-3 py-2.5 tabular-nums">
-                            {lg.created_at}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold">
-                            {lg.actor}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <Badge color="info" size="sm">
-                              {formatActivityActionLabel(lg.action_type)}
-                            </Badge>
-                          </td>
-                          <td className="px-3 py-2.5">{lg.target_summary}</td>
-                          <td className="px-3 py-2.5">{lg.detail}</td>
+            <SIAPaginatedSection
+              rows={filteredActivityLogs}
+              pageSize={10}
+              searchThreshold={0}
+              searchPlaceholder="Tìm theo người thực hiện, đối tượng, nội dung chi tiết…"
+              toolbarExtra={
+                <>
+                  <SIASelect
+                    value={logActionFilter}
+                    aria-label="Lọc loại hành động"
+                    onChange={(e) => setLogActionFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <option value="ALL">Tất cả hành động</option>
+                    {activityActionOptions.map((act) => (
+                      <option key={act} value={act}>
+                        {formatActivityActionLabel(act)}
+                      </option>
+                    ))}
+                  </SIASelect>
+                  <SIASelect
+                    value={logActorFilter}
+                    aria-label="Lọc người thực hiện"
+                    onChange={(e) => setLogActorFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <option value="ALL">Tất cả tài khoản</option>
+                    {activityActorOptions.map((actor) => (
+                      <option key={actor} value={actor}>
+                        {actor}
+                      </option>
+                    ))}
+                  </SIASelect>
+                </>
+              }
+            >
+              {(pageActLogs) =>
+                pageActLogs.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-800">
+                    Không có bản ghi nhật ký hoạt động nào khớp bộ lọc hiện tại.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
+                    <table className="w-full min-w-[680px] text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
+                          <th className="px-3 py-2.5 text-start">Thời gian</th>
+                          <th className="px-3 py-2.5 text-start">
+                            Người thực hiện
+                          </th>
+                          <th className="px-3 py-2.5 text-start">
+                            Loại hành động
+                          </th>
+                          <th className="px-3 py-2.5 text-start">Đối tượng</th>
+                          <th className="px-3 py-2.5 text-start">Chi tiết</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {pageActLogs.map((lg) => (
+                          <tr
+                            key={lg.id}
+                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                          >
+                            <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
+                              {lg.created_at}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono font-semibold whitespace-nowrap">
+                              {lg.actor}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <Badge color="info" size="sm">
+                                {formatActivityActionLabel(lg.action_type)}
+                              </Badge>
+                            </td>
+                            <td className="px-3 py-2.5">{lg.target_summary}</td>
+                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                              {lg.detail}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              }
             </SIAPaginatedSection>
           </SIAPanel>
 
@@ -1746,63 +2776,164 @@ export function SIAAdminSettingsPage() {
             title="Nhật ký Câu hỏi & Truy vấn Trợ lý AI"
             subtitle="Kiểm toán câu hỏi tự nhiên, câu lệnh SQL sinh ra và phản hồi của người dùng"
           >
-            <SIAPaginatedSection rows={data.chat_logs} pageSize={10}>
-              {(pageChatLogs) => (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-600 dark:border-slate-800">
-                        <th className="px-3 py-2.5 text-start">Thời gian</th>
-                        <th className="px-3 py-2.5 text-start">Người hỏi</th>
-                        <th className="px-3 py-2.5 text-start">Câu hỏi</th>
-                        <th className="px-3 py-2.5 text-center">Trạng thái</th>
-                        <th className="px-3 py-2.5 text-center">Đánh giá</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageChatLogs.map((cl) => (
-                        <tr key={cl.id}>
-                          <td className="px-3 py-2.5 tabular-nums">
-                            {cl.created_at}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold">
-                            {cl.username}
-                          </td>
-                          <td className="px-3 py-2.5">{cl.question}</td>
-                          <td className="px-3 py-2.5 text-center">
-                            <Badge
-                              color={cl.was_blocked ? "error" : "success"}
-                              size="sm"
-                            >
-                              {cl.was_blocked
-                                ? "Đã chặn an toàn"
-                                : `${cl.row_count} dòng`}
-                            </Badge>
-                          </td>
-                          <td className="px-3 py-2.5 text-center">
-                            {cl.rating === 1 ? (
-                              <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
-                                <ThumbIcon up /> Hữu ích
-                              </span>
-                            ) : cl.rating === -1 ? (
-                              <span className="inline-flex items-center gap-1 font-medium text-rose-600 dark:text-rose-400">
-                                <ThumbIcon up={false} /> Chưa chuẩn
-                              </span>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
+            <SIAPaginatedSection
+              rows={filteredChatLogs}
+              pageSize={10}
+              searchThreshold={0}
+              searchPlaceholder="Tìm theo người hỏi, câu hỏi hoặc câu lệnh SQL…"
+              toolbarExtra={
+                <>
+                  <SIASelect
+                    value={chatStatusFilter}
+                    aria-label="Lọc trạng thái truy vấn AI"
+                    onChange={(e) =>
+                      setChatStatusFilter(
+                        e.target.value as "ALL" | "OK" | "BLOCKED",
+                      )
+                    }
+                    className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <option value="ALL">Tất cả trạng thái</option>
+                    <option value="OK">Hợp lệ</option>
+                    <option value="BLOCKED">Đã chặn an toàn</option>
+                  </SIASelect>
+                  <SIASelect
+                    value={chatRatingFilter}
+                    aria-label="Lọc đánh giá phản hồi"
+                    onChange={(e) =>
+                      setChatRatingFilter(
+                        e.target.value as "ALL" | "UP" | "DOWN" | "NONE",
+                      )
+                    }
+                    className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <option value="ALL">Tất cả đánh giá</option>
+                    <option value="UP">Hữu ích</option>
+                    <option value="DOWN">Chưa chuẩn</option>
+                    <option value="NONE">Chưa đánh giá</option>
+                  </SIASelect>
+                </>
+              }
+            >
+              {(pageChatLogs) =>
+                pageChatLogs.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-800">
+                    Không có bản ghi câu hỏi Trợ lý AI nào khớp bộ lọc hiện tại.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
+                    <table className="w-full min-w-[720px] text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
+                          <th className="px-3 py-2.5 text-start">Thời gian</th>
+                          <th className="px-3 py-2.5 text-start">Người hỏi</th>
+                          <th className="px-3 py-2.5 text-start">Câu hỏi</th>
+                          <th className="px-3 py-2.5 text-center">Trạng thái</th>
+                          <th className="px-3 py-2.5 text-center">Đánh giá</th>
+                          <th className="px-3 py-2.5 text-end">Kiểm toán SQL</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {pageChatLogs.map((cl) => {
+                          const hasSql = Boolean(cl.generated_sql?.trim());
+                          const isOpen = expandedSqlId === cl.id;
+                          return (
+                            <Fragment key={cl.id}>
+                              <tr
+                                className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                              >
+                                <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
+                                  {cl.created_at}
+                                </td>
+                                <td className="px-3 py-2.5 font-mono font-semibold whitespace-nowrap">
+                                  {cl.username}
+                                </td>
+                                <td className="px-3 py-2.5">{cl.question}</td>
+                                <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                  <Badge
+                                    color={cl.was_blocked ? "error" : "success"}
+                                    size="sm"
+                                  >
+                                    {cl.was_blocked
+                                      ? "Đã chặn an toàn"
+                                      : `${cl.row_count} dòng`}
+                                  </Badge>
+                                </td>
+                                <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                  {cl.rating === 1 ? (
+                                    <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                                      <ThumbIcon up /> Hữu ích
+                                    </span>
+                                  ) : cl.rating === -1 ? (
+                                    <span className="inline-flex items-center gap-1 font-medium text-rose-600 dark:text-rose-400">
+                                      <ThumbIcon up={false} /> Chưa chuẩn
+                                    </span>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 text-end whitespace-nowrap">
+                                  {hasSql ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedSqlId(isOpen ? null : cl.id)
+                                      }
+                                      className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-brand-600 transition hover:bg-brand-50 dark:border-slate-700 dark:bg-slate-800 dark:text-brand-400 dark:hover:bg-brand-500/15"
+                                    >
+                                      {isOpen ? "Ẩn SQL" : "Xem SQL"}
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">
+                                      Không có SQL
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                              {isOpen && hasSql && (
+                                <tr
+                                  className="bg-slate-50/80 dark:bg-slate-900/60"
+                                >
+                                  <td colSpan={6} className="px-4 py-3">
+                                    <div className="mb-2 flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                        Câu lệnh SQL sinh ra (Chỉ đọc · Đã qua
+                                        bộ lọc RLS)
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleCopySql(
+                                            cl.id,
+                                            cl.generated_sql,
+                                          )
+                                        }
+                                        className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                      >
+                                        {copiedSqlId === cl.id
+                                          ? "Đã sao chép"
+                                          : "Sao chép SQL"}
+                                      </button>
+                                    </div>
+                                    <pre className="max-h-52 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-[11.5px] leading-relaxed text-emerald-300">
+                                      {cl.generated_sql}
+                                    </pre>
+                                  </td>
+                                </tr>
+                              )}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              }
             </SIAPaginatedSection>
           </SIAPanel>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

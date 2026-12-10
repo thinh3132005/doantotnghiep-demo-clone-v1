@@ -162,3 +162,40 @@ def send_email_change_otp_email(
         plain_text=plain_text,
         html_body=html_body,
     )
+
+
+def send_test_email(
+    db: Session,
+    *,
+    to_email: str,
+    actor_name: str,
+) -> None:
+    plain_text = (
+        f"Xin chào {actor_name},\n\n"
+        "Đây là email kiểm tra kết nối máy chủ SMTP từ trang Quản trị Hệ thống SIA-Lite.\n"
+        "Nếu bạn nhận được email này, cấu hình gửi mã xác thực OTP 6 số đang hoạt động bình thường.\n"
+    )
+    html_body = f"""\
+<!DOCTYPE html>
+<html lang="vi">
+  <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+    <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
+      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:14px;">SIA-Lite · Kiểm tra cấu hình SMTP</div>
+      <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Xin chào <strong>{actor_name}</strong>,</p>
+      <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">
+        Kết nối máy chủ gửi Email (SMTP) của hệ thống <strong>SIA-Lite</strong> đã hoạt động ổn định.
+      </p>
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#64748b;">
+        Email này được gửi theo yêu cầu kiểm tra từ khu vực Quản trị Người dùng &amp; Tham số.
+      </p>
+    </div>
+  </body>
+</html>
+"""
+    _deliver_email(
+        db,
+        to_email=to_email,
+        subject="[SIA-Lite] Kiểm tra kết nối gửi Email (SMTP) thành công",
+        plain_text=plain_text,
+        html_body=html_body,
+    )

@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import json
+import re
 import secrets
 from typing import Any
 from urllib import request as urllib_request
@@ -41,6 +42,7 @@ from ..models import (
     FactInventoryDaily,
     FactSalesDaily,
     ForecastOverride,
+    PasswordResetOTP,
     ProposalStatus,
     ReplenishmentProposal,
     SIAAlert,
@@ -54,6 +56,7 @@ from ..models import (
     vn_today,
 )
 from ..security import build_capabilities, hash_password, permitted_stores_for_user, require_user
+from ..services.email_service import EmailDeliveryError, is_smtp_configured, send_test_email
 from ..services.export_service import build_export_filename, render_supplier_po_excel
 from ..services.llm_service import (
     active_llm_provider,
@@ -1752,10 +1755,25 @@ def get_admin(
         )
 
     p = get_or_create_system_params(db)
-    act_logs = list(db.scalars(select(ActivityLog).order_by(desc(ActivityLog.created_at), desc(ActivityLog.id)).limit(100)))
-    c_logs = list(db.scalars(select(AIChatLog).order_by(desc(AIChatLog.created_at), desc(AIChatLog.id)).limit(100)))
+    smtp_ready = is_smtp_configured(db)
+    smtp_has_pwd = bool((p.smtp_password or "").strip())
+    act_logs = list(db.scalars(select(ActivityLog).order_by(desc(ActivityLog.created_at), desc(ActivityLog.id)).limit(150)))
+    c_logs = list(db.scalars(select(AIChatLog).order_by(desc(AIChatLog.created_at), desc(AIChatLog.id)).limit(150)))
+    total_act_count = int(db.scalar(select(func.count(ActivityLog.id))) or 0)
+    total_chat_count = int(db.scalar(select(func.count(AIChatLog.id))) or 0)
+    blocked_chat_count = int(db.scalar(select(func.count(AIChatLog.id)).where(AIChatLog.was_blocked.is_(True))) or 0)
 
     return {
+        "current_username": user.username,
+        "summary": {
+            "total_users": len(users_out),
+            "active_users": sum(1 for u in users_out if u["is_active"]),
+            "total_stores": len(stores_by_id),
+            "smtp_configured": smtp_ready,
+            "total_activity_logs": total_act_count,
+            "total_chat_logs": total_chat_count,
+            "blocked_chat_count": blocked_chat_count,
+        },
         "users": users_out,
         "roles": [{"code": c, "label": l} for c, l in SIARole.CHOICES],
         "locations": [{"code": s.code, "name": s.name} for s in stores_by_id.values()],
@@ -1771,10 +1789,12 @@ def get_admin(
             "slow_moving_doh": p.slow_moving_doh,
             "order_cycle_days": p.order_cycle_days,
             "anomaly_min_amount": p.anomaly_min_amount,
-            "smtp_host": p.smtp_host,
-            "smtp_port": p.smtp_port,
-            "smtp_user": p.smtp_user,
-            "smtp_password": p.smtp_password,
+            "smtp_host": p.smtp_host or "smtp.gmail.com",
+            "smtp_port": p.smtp_port or 587,
+            "smtp_user": p.smtp_user or "",
+            "smtp_password": "",
+            "smtp_has_password": smtp_has_pwd,
+            "smtp_configured": smtp_ready,
         },
         "activity_logs": [
             {
@@ -1803,6 +1823,24 @@ def get_admin(
     }
 
 
+def _parse_float(raw: Any, label: str) -> float:
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Giá trị '{label}' không hợp lệ.") from exc
+    if val != val:  # NaN check
+        raise HTTPException(status_code=400, detail=f"Giá trị '{label}' không hợp lệ.")
+    return val
+
+
+def _parse_int(raw: Any, label: str) -> int:
+    try:
+        val = int(round(float(raw)))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Giá trị '{label}' phải là số nguyên hợp lệ.") from exc
+    return val
+
+
 @router.post("/admin/")
 async def post_admin(
     request: Request,
@@ -1816,19 +1854,69 @@ async def post_admin(
     action = str(data.get("action") or "").strip()
 
     if action == "save_user":
-        uname = str(data.get("username") or "").strip()
+        raw_user_id = data.get("user_id")
+        uname = str(data.get("username") or "").strip().lower()
         pwd = str(data.get("password") or "").strip()
         confirm_pwd_raw = data.get("confirm_password")
         confirm_pwd = str(confirm_pwd_raw or "").strip() if confirm_pwd_raw is not None else None
         full_name = str(data.get("full_name") or "").strip()[:140]
-        email = str(data.get("email") or "").strip()[:160]
+        email = str(data.get("email") or "").strip().lower()[:160]
         phone = str(data.get("phone") or "").strip()[:40]
         department = str(data.get("department") or "").strip()[:140]
-        role = str(data.get("role") or SIARole.STORE_MANAGER).strip()
-        stores = data.get("stores") if isinstance(data.get("stores"), list) else []
+        role = str(data.get("role") or SIARole.STORE_MANAGER).strip().upper()
+        stores = [str(s).strip() for s in (data.get("stores") if isinstance(data.get("stores"), list) else []) if str(s).strip()]
         is_active = bool(data.get("is_active", True))
-        if not uname:
-            raise HTTPException(status_code=400, detail="Tên đăng nhập không được để trống.")
+
+        if role not in SIARole.LABELS:
+            raise HTTPException(status_code=400, detail=f"Vai trò '{role}' không hợp lệ.")
+
+        u: AppUser | None = None
+        if raw_user_id is not None and str(raw_user_id).strip() != "":
+            try:
+                u = db.get(AppUser, int(raw_user_id))
+            except (TypeError, ValueError):
+                u = None
+        if u is None and uname:
+            u = db.scalar(select(AppUser).where(func.lower(AppUser.username) == uname))
+
+        is_new = u is None
+        if is_new:
+            if not uname:
+                raise HTTPException(status_code=400, detail="Tên đăng nhập không được để trống.")
+            if not re.fullmatch(r"[a-z0-9_.-]{3,60}", uname):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Tên đăng nhập phải dài 3–60 ký tự, chỉ gồm chữ thường không dấu, số và ký tự _ . -",
+                )
+            if not email or not email.endswith("@gmail.com") or email == "@gmail.com":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Email công vụ phải là địa chỉ Gmail (@gmail.com) để người dùng có thể đăng nhập.",
+                )
+            if not pwd:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Vui lòng nhập mật khẩu (tối thiểu 6 ký tự) khi tạo tài khoản mới.",
+                )
+        else:
+            uname = u.username
+            if email and (not email.endswith("@gmail.com") or email == "@gmail.com"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Email công vụ phải là địa chỉ Gmail (@gmail.com) để người dùng có thể đăng nhập.",
+                )
+            if u.id == user.id:
+                if not is_active:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Không thể tự khóa tài khoản Quản trị đang đăng nhập.",
+                    )
+                if role != SIARole.ADMIN:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Không thể tự hạ quyền tài khoản Quản trị đang đăng nhập.",
+                    )
+
         if confirm_pwd is not None:
             if pwd or confirm_pwd:
                 if len(pwd) < 6:
@@ -1838,13 +1926,39 @@ async def post_admin(
         elif pwd and len(pwd) < 6:
             raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 6 ký tự.")
 
-        u = db.scalar(select(AppUser).where(AppUser.username == uname))
-        if u is None:
+        # Ensure Gmail uniqueness across users
+        if email:
+            dup_email_q = select(AppUser).where(func.lower(AppUser.email) == email)
+            if not is_new and u is not None:
+                dup_email_q = dup_email_q.where(AppUser.id != u.id)
+            dup_user = db.scalar(dup_email_q)
+            if dup_user is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Email '{email}' đã được sử dụng bởi tài khoản '{dup_user.username}'.",
+                )
+
+        # Resolve store RLS grants BEFORE mutating user so invalid selection fails cleanly
+        if role == SIARole.ADMIN:
+            target_stores = list(db.scalars(select(DimStore).where(DimStore.is_active.is_(True)).order_by(DimStore.code)))
+        else:
+            target_stores = (
+                list(db.scalars(select(DimStore).where(DimStore.code.in_(stores)).order_by(DimStore.code)))
+                if stores
+                else []
+            )
+            if not target_stores:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Vui lòng chọn ít nhất 1 cửa hàng được phép xem cho vai trò này.",
+                )
+
+        if is_new:
             u = AppUser(
                 username=uname,
-                password_hash=hash_password(pwd or "SIALite@2026"),
+                password_hash=hash_password(pwd),
                 full_name=full_name or uname,
-                email=email or f"{uname}@sialite-retail.vn",
+                email=email,
                 phone=phone,
                 department=department or SIARole.LABELS.get(role, "Khối Vận hành"),
                 role=role,
@@ -1853,56 +1967,225 @@ async def post_admin(
             db.add(u)
             db.flush()
         else:
+            assert u is not None
             u.role = role
             u.is_active = is_active
             if full_name:
                 u.full_name = full_name
             if email:
                 u.email = email
-            if phone:
+            if "phone" in data:
                 u.phone = phone
-            if department:
-                u.department = department
+            if "department" in data:
+                u.department = department or SIARole.LABELS.get(role, "Khối Vận hành")
             if pwd:
                 u.password_hash = hash_password(pwd)
 
         db.execute(delete(UserStoreGrant).where(UserStoreGrant.user_id == u.id))
-        target_stores = (
-            list(db.scalars(select(DimStore).where(DimStore.code.in_(stores))))
-            if role == SIARole.STORE_MANAGER
-            else list(db.scalars(select(DimStore)))
-        )
         for st in target_stores:
             db.add(UserStoreGrant(user_id=u.id, store_id=st.id))
 
-        db.add(ActivityLog(actor=user.username, action_type="SAVE_USER", target_summary=uname, detail=f"Cập nhật vai trò {role}"))
+        role_lbl = SIARole.LABELS.get(role, role)
+        store_desc = "Toàn hệ thống" if role == SIARole.ADMIN else ", ".join(s.code for s in target_stores)
+        action_verb = "Tạo mới tài khoản" if is_new else "Cập nhật tài khoản"
+        db.add(
+            ActivityLog(
+                actor=user.username,
+                action_type="SAVE_USER",
+                target_summary=uname,
+                detail=f"{action_verb} · Vai trò: {role_lbl} · Cửa hàng: {store_desc} · {'Hoạt động' if is_active else 'Đã khóa'}",
+            )
+        )
         db.commit()
-        return {"status": "OK"}
+        return {"status": "OK", "created": is_new, "username": uname}
+
+    if action == "toggle_user_active":
+        raw_user_id = data.get("user_id")
+        uname = str(data.get("username") or "").strip().lower()
+        target: AppUser | None = None
+        if raw_user_id is not None:
+            try:
+                target = db.get(AppUser, int(raw_user_id))
+            except (TypeError, ValueError):
+                target = None
+        if target is None and uname:
+            target = db.scalar(select(AppUser).where(func.lower(AppUser.username) == uname))
+        if target is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản cần cập nhật.")
+        if target.id == user.id:
+            raise HTTPException(status_code=400, detail="Không thể tự khóa tài khoản Quản trị đang đăng nhập.")
+        next_active = bool(data.get("is_active")) if "is_active" in data else (not target.is_active)
+        target.is_active = next_active
+        db.add(
+            ActivityLog(
+                actor=user.username,
+                action_type="TOGGLE_USER_STATUS",
+                target_summary=target.username,
+                detail="Mở khóa tài khoản" if next_active else "Khóa tài khoản",
+            )
+        )
+        db.commit()
+        return {"status": "OK", "username": target.username, "is_active": target.is_active}
+
+    if action == "delete_user":
+        raw_user_id = data.get("user_id")
+        uname = str(data.get("username") or "").strip().lower()
+        target = None
+        if raw_user_id is not None:
+            try:
+                target = db.get(AppUser, int(raw_user_id))
+            except (TypeError, ValueError):
+                target = None
+        if target is None and uname:
+            target = db.scalar(select(AppUser).where(func.lower(AppUser.username) == uname))
+        if target is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản cần xóa.")
+        if target.id == user.id:
+            raise HTTPException(status_code=400, detail="Không thể tự xóa tài khoản Quản trị đang đăng nhập.")
+        if target.role == SIARole.ADMIN:
+            active_admins = int(
+                db.scalar(
+                    select(func.count(AppUser.id)).where(
+                        AppUser.role == SIARole.ADMIN,
+                        AppUser.is_active.is_(True),
+                        AppUser.id != target.id,
+                    )
+                )
+                or 0
+            )
+            if active_admins < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Hệ thống phải còn ít nhất 1 Quản trị viên đang hoạt động.",
+                )
+        deleted_uname = target.username
+        db.execute(delete(PasswordResetOTP).where(PasswordResetOTP.user_id == target.id))
+        db.execute(delete(UserStoreGrant).where(UserStoreGrant.user_id == target.id))
+        db.delete(target)
+        db.add(
+            ActivityLog(
+                actor=user.username,
+                action_type="DELETE_USER",
+                target_summary=deleted_uname,
+                detail=f"Xóa tài khoản nội bộ '{deleted_uname}'",
+            )
+        )
+        db.commit()
+        return {"status": "OK", "username": deleted_uname}
 
     if action == "save_params":
         p = get_or_create_system_params(db)
-        for field in (
-            "service_level_a", "service_level_b", "service_level_c",
-            "abc_a_pct", "abc_b_pct", "xyz_x_cv", "xyz_y_cv", "anomaly_min_amount",
-        ):
-            if field in data:
-                setattr(p, field, float(data[field]))
-        for field in ("dead_stock_days", "slow_moving_doh", "order_cycle_days"):
-            if field in data:
-                setattr(p, field, int(data[field]))
+
+        sl_a = _parse_float(data.get("service_level_a", p.service_level_a), "Mức phục vụ Nhóm A")
+        sl_b = _parse_float(data.get("service_level_b", p.service_level_b), "Mức phục vụ Nhóm B")
+        sl_c = _parse_float(data.get("service_level_c", p.service_level_c), "Mức phục vụ Nhóm C")
+        abc_a = _parse_float(data.get("abc_a_pct", p.abc_a_pct), "Ngưỡng ABC Nhóm A (%)")
+        abc_b = _parse_float(data.get("abc_b_pct", p.abc_b_pct), "Ngưỡng ABC Nhóm B (%)")
+        xyz_x = _parse_float(data.get("xyz_x_cv", p.xyz_x_cv), "Ngưỡng XYZ Nhóm X (CV)")
+        xyz_y = _parse_float(data.get("xyz_y_cv", p.xyz_y_cv), "Ngưỡng XYZ Nhóm Y (CV)")
+        anom_min = _parse_float(data.get("anomaly_min_amount", p.anomaly_min_amount), "Giá trị lệch bất thường tối thiểu")
+        dead_days = _parse_int(data.get("dead_stock_days", p.dead_stock_days), "Ngưỡng Dead Stock")
+        slow_doh = _parse_int(data.get("slow_moving_doh", p.slow_moving_doh), "Ngưỡng Chậm luân chuyển DOH")
+        order_cycle = _parse_int(data.get("order_cycle_days", p.order_cycle_days), "Chu kỳ đặt hàng")
+        smtp_port = _parse_int(data.get("smtp_port", p.smtp_port or 587), "Cổng SMTP")
+
+        for lbl, v in (("Mức phục vụ Nhóm A", sl_a), ("Mức phục vụ Nhóm B", sl_b), ("Mức phục vụ Nhóm C", sl_c)):
+            if not (50.0 <= v <= 99.9):
+                raise HTTPException(status_code=400, detail=f"{lbl} phải nằm trong khoảng 50% – 99.9%.")
+        if not (sl_a >= sl_b >= sl_c):
+            raise HTTPException(
+                status_code=400,
+                detail="Mức phục vụ phải theo thứ tự hợp lý: Nhóm A ≥ Nhóm B ≥ Nhóm C.",
+            )
+        if not (10.0 <= abc_a < abc_b <= 99.5):
+            raise HTTPException(
+                status_code=400,
+                detail="Ngưỡng tỷ trọng ABC phải thỏa mãn 10% ≤ Nhóm A < Nhóm B ≤ 99.5%.",
+            )
+        if not (0.05 <= xyz_x < xyz_y <= 5.0):
+            raise HTTPException(
+                status_code=400,
+                detail="Ngưỡng hệ số biến thiên XYZ (CV) phải thỏa mãn 0.05 ≤ Nhóm X < Nhóm Y ≤ 5.0.",
+            )
+        if not (7 <= dead_days <= 730):
+            raise HTTPException(status_code=400, detail="Ngưỡng Dead Stock phải trong khoảng 7 – 730 ngày.")
+        if not (7 <= slow_doh <= 730):
+            raise HTTPException(status_code=400, detail="Ngưỡng Chậm luân chuyển DOH phải trong khoảng 7 – 730 ngày.")
+        if not (1 <= order_cycle <= 90):
+            raise HTTPException(status_code=400, detail="Chu kỳ đặt hàng phải trong khoảng 1 – 90 ngày.")
+        if not (0.0 <= anom_min <= 1_000_000_000.0):
+            raise HTTPException(status_code=400, detail="Giá trị lệch bất thường tối thiểu phải từ 0 đến 1.000.000.000 VNĐ.")
+        if not (1 <= smtp_port <= 65535):
+            raise HTTPException(status_code=400, detail="Cổng SMTP phải nằm trong khoảng 1 – 65535.")
+
+        p.service_level_a = round(sl_a, 2)
+        p.service_level_b = round(sl_b, 2)
+        p.service_level_c = round(sl_c, 2)
+        p.abc_a_pct = round(abc_a, 2)
+        p.abc_b_pct = round(abc_b, 2)
+        p.xyz_x_cv = round(xyz_x, 3)
+        p.xyz_y_cv = round(xyz_y, 3)
+        p.dead_stock_days = dead_days
+        p.slow_moving_doh = slow_doh
+        p.order_cycle_days = order_cycle
+        p.anomaly_min_amount = round(anom_min, 0)
+
         if "smtp_host" in data:
             p.smtp_host = str(data["smtp_host"]).strip() or "smtp.gmail.com"
-        if "smtp_port" in data:
-            p.smtp_port = int(data["smtp_port"] or 587)
+        p.smtp_port = smtp_port
         if "smtp_user" in data:
             p.smtp_user = str(data["smtp_user"]).strip()
-        if "smtp_password" in data:
-            p.smtp_password = str(data["smtp_password"]).strip()
+        if data.get("clear_smtp_password"):
+            p.smtp_password = ""
+        elif "smtp_password" in data:
+            new_smtp_pwd = str(data["smtp_password"] or "").strip()
+            if new_smtp_pwd:
+                p.smtp_password = new_smtp_pwd
 
-        db.add(ActivityLog(actor=user.username, action_type="SAVE_PARAMS", target_summary="Tham số nghiệp vụ", detail="Cập nhật tham số & tính lại SS/ROP"))
+        db.add(
+            ActivityLog(
+                actor=user.username,
+                action_type="SAVE_PARAMS",
+                target_summary="Tham số nghiệp vụ & SMTP",
+                detail=(
+                    f"SL={p.service_level_a}/{p.service_level_b}/{p.service_level_c}%, "
+                    f"ABC={p.abc_a_pct}/{p.abc_b_pct}%, XYZ={p.xyz_x_cv}/{p.xyz_y_cv}, "
+                    f"Dead={p.dead_stock_days}d, DOH={p.slow_moving_doh}d, Chu kỳ={p.order_cycle_days}d"
+                ),
+            )
+        )
         db.commit()
-        rebuild_proposals_anomalies_and_alerts(db, source_kind=active_source_kind(db), actor_username=user.username)
-        return {"status": "OK"}
+        rebuilt = rebuild_proposals_anomalies_and_alerts(
+            db, source_kind=active_source_kind(db), actor_username=user.username
+        )
+        return {"status": "OK", "rebuilt": rebuilt}
+
+    if action == "test_smtp":
+        p = get_or_create_system_params(db)
+        to_email = str(data.get("to_email") or user.email or p.smtp_user or "").strip().lower()
+        if not to_email or "@" not in to_email:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng nhập địa chỉ Email nhận kiểm tra hợp lệ.",
+            )
+        try:
+            send_test_email(
+                db,
+                to_email=to_email,
+                actor_name=user.full_name or user.username,
+            )
+        except EmailDeliveryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.add(
+            ActivityLog(
+                actor=user.username,
+                action_type="TEST_SMTP",
+                target_summary=to_email,
+                detail=f"Gửi email kiểm tra SMTP thành công tới {to_email}",
+            )
+        )
+        db.commit()
+        return {"status": "OK", "to_email": to_email}
 
     if action == "seed_sialite":
         days = int(data.get("days") or 400)
