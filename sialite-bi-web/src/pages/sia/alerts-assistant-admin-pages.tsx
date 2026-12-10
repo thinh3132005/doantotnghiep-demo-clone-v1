@@ -1619,6 +1619,12 @@ export function SIAAdminSettingsPage() {
     }
   };
 
+  const switchTab = (next: "users" | "params" | "logs") => {
+    setTab(next);
+    setErr("");
+    setNotice("");
+  };
+
   const inputClass =
     "h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:disabled:bg-slate-800/70 dark:disabled:text-slate-400";
 
@@ -1636,7 +1642,7 @@ export function SIAAdminSettingsPage() {
             <div className="inline-flex rounded-lg border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-slate-700/80 dark:bg-slate-900">
               <button
                 type="button"
-                onClick={() => setTab("users")}
+                onClick={() => switchTab("users")}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                   tab === "users"
                     ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
@@ -1647,7 +1653,7 @@ export function SIAAdminSettingsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setTab("params")}
+                onClick={() => switchTab("params")}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                   tab === "params"
                     ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
@@ -1658,7 +1664,7 @@ export function SIAAdminSettingsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setTab("logs")}
+                onClick={() => switchTab("logs")}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                   tab === "logs"
                     ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
@@ -2107,18 +2113,17 @@ export function SIAAdminSettingsPage() {
             >
               {(pageUsers) => (
                 <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
-                  <table className="w-full min-w-[600px] text-xs">
+                  <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
-                        <th className="px-3 py-2.5 text-start">
+                        <th className="px-2.5 py-2.5 text-start">
                           Nhân sự & Tài khoản
                         </th>
-                        <th className="px-3 py-2.5 text-start">Vai trò</th>
-                        <th className="px-3 py-2.5 text-start">
-                          Cửa hàng được xem
+                        <th className="px-2.5 py-2.5 text-start">
+                          Vai trò & Cửa hàng (RLS)
                         </th>
-                        <th className="px-3 py-2.5 text-center">Trạng thái</th>
-                        <th className="px-3 py-2.5 text-end">Thao tác</th>
+                        <th className="px-2.5 py-2.5 text-center">Trạng thái</th>
+                        <th className="px-2.5 py-2.5 text-end">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -2138,49 +2143,58 @@ export function SIAAdminSettingsPage() {
                                 : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
                             }`}
                           >
-                            <td className="px-3 py-2.5">
+                            <td className="max-w-[205px] px-2.5 py-2.5">
                               <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
-                                <span>{u.full_name || u.username}</span>
+                                <span className="truncate">
+                                  {u.full_name || u.username}
+                                </span>
                                 {isSelf && (
                                   <Badge color="info" size="sm">
                                     Bạn
                                   </Badge>
                                 )}
                               </div>
-                              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              <div
+                                className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400"
+                                title={`${u.username}${u.email ? ` · ${u.email}` : ""}`}
+                              >
                                 <span className="font-mono">{u.username}</span>
                                 {u.email ? ` · ${u.email}` : ""}
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap">
-                              {u.role_label}
+                            <td className="px-2.5 py-2.5">
+                              <div className="font-medium text-slate-800 dark:text-slate-100">
+                                {u.role_label}
+                              </div>
+                              <div className="mt-1">
+                                {u.role === "ADMIN" ? (
+                                  <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                                    Toàn hệ thống
+                                  </span>
+                                ) : u.stores.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {u.stores.slice(0, 2).map((code) => (
+                                      <span
+                                        key={code}
+                                        className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10.5px] text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                      >
+                                        {code}
+                                      </span>
+                                    ))}
+                                    {u.stores.length > 2 && (
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                                        +{u.stores.length - 2}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-rose-500">
+                                    Chưa gán
+                                  </span>
+                                )}
+                              </div>
                             </td>
-                            <td className="px-3 py-2.5">
-                              {u.role === "ADMIN" ? (
-                                <span className="font-medium text-indigo-600 dark:text-indigo-400">
-                                  Toàn hệ thống
-                                </span>
-                              ) : u.stores.length > 0 ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {u.stores.slice(0, 3).map((code) => (
-                                    <span
-                                      key={code}
-                                      className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                                    >
-                                      {code}
-                                    </span>
-                                  ))}
-                                  {u.stores.length > 3 && (
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-300">
-                                      +{u.stores.length - 3}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-rose-500">Chưa gán</span>
-                              )}
-                            </td>
-                            <td className="px-3 py-2.5 text-center">
+                            <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
                               <Badge
                                 color={u.is_active ? "success" : "error"}
                                 size="sm"
@@ -2189,10 +2203,10 @@ export function SIAAdminSettingsPage() {
                               </Badge>
                             </td>
                             <td
-                              className="px-3 py-2.5 text-end whitespace-nowrap"
+                              className="px-2.5 py-2.5 text-end whitespace-nowrap"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
                                   onClick={() => selectUserForEdit(u)}
@@ -2221,7 +2235,7 @@ export function SIAAdminSettingsPage() {
                                         onClick={() => void handleDeleteUser(u)}
                                         className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
                                       >
-                                        Xác nhận xóa
+                                        Xác nhận
                                       </button>
                                       <button
                                         type="button"
@@ -2541,7 +2555,7 @@ export function SIAAdminSettingsPage() {
               </Badge>
             }
           >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Máy chủ SMTP (Host)
@@ -2915,7 +2929,7 @@ export function SIAAdminSettingsPage() {
                                           : "Sao chép SQL"}
                                       </button>
                                     </div>
-                                    <pre className="max-h-52 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-[11.5px] leading-relaxed text-emerald-300">
+                                    <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-slate-900 p-3 font-mono text-[11.5px] leading-relaxed text-emerald-300">
                                       {cl.generated_sql}
                                     </pre>
                                   </td>
