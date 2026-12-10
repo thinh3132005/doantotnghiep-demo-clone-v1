@@ -5,8 +5,12 @@ import { base, directoryLookup, mappingLookup, request, type Detail, type Item, 
 type Editing = { code: string; name: string; address: string; is_central: boolean; is_active: boolean; reason: string }
 const initial: Editing = { code: '', name: '', address: '', is_central: false, is_active: true, reason: '' }
 
-export default function LocationCatalog({ csrfToken }: { csrfToken: string }) {
-  const [kind, setKind] = useState<Kind>('locations')
+export default function LocationCatalog({ csrfToken, initialKind = 'locations' }: { csrfToken: string; initialKind?: Kind }) {
+  const [kind, setKind] = useState<Kind>(initialKind)
+
+  useEffect(() => {
+    setKind(initialKind)
+  }, [initialKind])
   const [filters, setFilters] = useState({ q: '', status: '', type: '', page: 1 })
   const [query, setQuery] = useState('')
   const [version, setVersion] = useState(0)
@@ -105,10 +109,10 @@ export default function LocationCatalog({ csrfToken }: { csrfToken: string }) {
   }
 
   return <div className="qc-workspace">
-    <div className="purchase-tabs" role="group" aria-label="Danh mục Web Kho">
-      <a className="secondary-button" href="/warehouse/purchase-orders#danh-muc">Nhà cung cấp</a>
-      <button type="button" aria-pressed={kind === 'locations'} onClick={() => tab('locations')}>Kho và điểm tồn</button>
-      <button type="button" aria-pressed={kind === 'stores'} onClick={() => tab('stores')}>Cửa hàng</button>
+    <div className="purchase-tabs" role="navigation" aria-label="Danh mục Web Kho">
+      <button type="button" className={kind === 'locations' ? 'is-active' : ''} aria-pressed={kind === 'locations'} onClick={() => { tab('locations'); window.history.replaceState({}, '', '/warehouse/catalog/locations') }}>Kho và điểm tồn</button>
+      <button type="button" className={kind === 'stores' ? 'is-active' : ''} aria-pressed={kind === 'stores'} onClick={() => { tab('stores'); window.history.replaceState({}, '', '/warehouse/catalog/stores') }}>Cửa hàng</button>
+      <a className="secondary-button" href="/warehouse/catalog/suppliers">Nhà cung cấp</a>
     </div>
     <section className="surface-panel access-panel">
       <div className="panel-title"><h2>{kind === 'locations' ? 'Kho và điểm tồn' : 'Cửa hàng'}</h2>

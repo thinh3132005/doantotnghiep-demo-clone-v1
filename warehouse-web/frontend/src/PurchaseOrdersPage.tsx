@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import SupplierManagement from './SupplierManagement'
 import SupplierPriceManagement from './SupplierPriceManagement'
 import CatalogLookup from './catalog/CatalogLookup'
 import { pricesForSupplier } from './catalog/lookup'
@@ -46,15 +45,20 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('')
   const [lines, setLines] = useState<DraftLine[]>([emptyLine])
   const lineSupplier = useRef<string | undefined>(undefined)
-  const [activeTab, setActiveTab] = useState<'orders' | 'suppliers' | 'prices'>(() => window.location.hash === '#danh-muc' ? 'suppliers' : 'orders')
-  const [openedDirectory, setOpenedDirectory] = useState(activeTab === 'suppliers')
+  const [activeTab, setActiveTab] = useState<'orders' | 'prices'>('orders')
+
+  useEffect(() => {
+    if (window.location.hash === '#danh-muc') {
+      window.location.replace('/warehouse/catalog/suppliers')
+    }
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
     loadOrders(controller.signal)
       .then(result => {
         setData(result)
-        if (!result.can_create && !result.can_approve && !result.can_send) setActiveTab(current => current === 'suppliers' ? current : 'prices')
+        if (!result.can_create && !result.can_approve && !result.can_send) setActiveTab('prices')
       })
       .catch(cause => { if (cause.name !== 'AbortError') setError(cause instanceof Error ? cause.message : 'Không tải được PO.') })
       .finally(() => { if (!controller.signal.aborted) setBusy(false) })
@@ -201,23 +205,18 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
   })[status]
 
   const availablePrices = supplierPrices
-  const canViewSuppliers = Boolean(data?.can_create || data?.can_approve || data?.can_create_price || data?.can_approve_price)
   return <>
-    <div className="content-heading"><div><p className="page-eyebrow">VẬN HÀNH KHO</p><h1>Mua hàng cấp chuỗi</h1><p className="page-description">Quản lý nhà cung cấp, phiên bản bảng giá đã duyệt và đơn mua hàng có dấu vết người lập/người duyệt.</p></div></div>
+    <div className="content-heading"><div><p className="page-eyebrow">VẬN HÀNH KHO</p><h1>Mua hàng cấp chuỗi</h1><p className="page-description">Quản lý phiên bản bảng giá đã duyệt và đơn mua hàng (PO) có dấu vết người lập/người duyệt. Danh mục nhà cung cấp được quản lý tại mục Danh mục Kho.</p></div></div>
     {(data?.can_create || data?.can_approve || data?.can_send || data?.can_create_price || data?.can_approve_price) && <div className="purchase-tabs" role="tablist" aria-label="Nghiệp vụ mua hàng">
       {(data.can_create || data.can_approve || data.can_send) && <button type="button" role="tab" aria-selected={activeTab === 'orders'} className={activeTab === 'orders' ? 'is-active' : ''} onClick={openOrders}>Đơn mua hàng</button>}
-      {canViewSuppliers && <button type="button" role="tab" aria-selected={activeTab === 'suppliers'} className={activeTab === 'suppliers' ? 'is-active' : ''} onClick={() => { setOpenedDirectory(true); setActiveTab('suppliers') }}>Danh mục</button>}
-      {(data.can_create_price || data.can_approve_price) && <button type="button" role="tab" aria-selected={activeTab === 'prices'} className={activeTab === 'prices' ? 'is-active' : ''} onClick={() => setActiveTab('prices')}>Bảng giá</button>}
+      {(data.can_create_price || data.can_approve_price) && <button type="button" role="tab" aria-selected={activeTab === 'prices'} className={activeTab === 'prices' ? 'is-active' : ''} onClick={() => setActiveTab('prices')}>Bảng giá nhà cung cấp</button>}
     </div>}
     {error && <p className="alert-message" role="alert">{error}</p>}
     {notice && <p className="access-success" role="status">{notice}</p>}
     {busy && <p className="ledger-status" role="status">Đang xử lý dữ liệu PO…</p>}
-    {openedDirectory && canViewSuppliers && <div hidden={activeTab !== 'suppliers'}><SupplierManagement csrfToken={csrfToken} /></div>}
     {activeTab === 'prices' && data && (data.can_create_price || data.can_approve_price)
       ? <SupplierPriceManagement csrfToken={csrfToken} username={username} />
-      : activeTab === 'suppliers' && canViewSuppliers
-        ? null
-        : <>
+      : <>
     {data?.can_create && <section className="surface-panel access-panel" aria-label="Lập PO"><div className="panel-title"><div><p className="section-kicker">MUA HÀNG CẤP CHUỖI</p><h2>Lập PO chờ duyệt</h2></div></div>
       {data.prices.length === 0 && <p className="panel-intro">Chưa có phiên bản giá nhà cung cấp đã duyệt và còn hiệu lực để lập PO.</p>}
       <form className="po-form" onSubmit={create}>

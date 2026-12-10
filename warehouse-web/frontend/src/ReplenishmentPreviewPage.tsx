@@ -3,7 +3,6 @@ import { Badge, Empty, Field } from './qc/Controls'
 import { quantity } from './qc/workflow'
 import ReplenishmentProposals from './ReplenishmentProposals'
 import PurchaseReplenishment from './PurchaseReplenishment'
-import LocationCatalog from './catalog/LocationCatalog'
 import './qc/qc.css'
 
 const checks = {
@@ -128,12 +127,11 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
   const [showProposals, setShowProposals] = useState(false)
   const [proposalSku, setProposalSku] = useState('')
   const [purchase, setPurchase] = useState(false)
-  const [showCatalog, setShowCatalog] = useState(() => window.location.hash === '#danh-muc')
 
   useEffect(() => {
-    const onHashChange = () => setShowCatalog(window.location.hash === '#danh-muc')
-    window.addEventListener('hashchange', onHashChange)
-    return () => window.removeEventListener('hashchange', onHashChange)
+    if (window.location.hash === '#danh-muc') {
+      window.location.replace('/warehouse/catalog/locations')
+    }
   }, [])
 
   // AI replenishment recommendations state
@@ -188,18 +186,11 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
     setAllocation(null)
   }
 
-  if (showCatalog) return <>
-    <div className="content-heading"><div><h1>Danh mục Web Kho</h1></div>
-      <a className="secondary-button" href="/warehouse/replenishment">Về xem trước thiếu hụt</a></div>
-    <LocationCatalog csrfToken={csrfToken} />
-  </>
-
   return <div className="qc-workspace">
     <header className="qcw-header"><div>
       <h1>Gợi ý nhập hàng &amp; Bổ sung kho</h1>
       <p>Tính tồn an toàn động, điểm đặt hàng lại (ROP), đề xuất điều chuyển kho trung tâm hoặc mua bổ sung (PO) theo đặc tả v0.74.</p></div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        <a className="qcw-button" href="/warehouse/replenishment#danh-muc">Danh mục Kho</a>
         {!purchase && (
           <button type="button" className="qcw-button"
             onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>

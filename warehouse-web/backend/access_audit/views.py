@@ -11,6 +11,14 @@ from inventory.delivery_return_permissions import ACTIONS as DELIVERY_RETURN_ACT
 from inventory.stocktake_permissions import ACTIONS as STOCKTAKE_ACTIONS, LABELS as STOCKTAKE_LABELS
 from inventory.models import StockLocation
 from inventory.replenishment_proposals import CREATE as CREATE_REPLENISHMENT, REVIEW as REVIEW_REPLENISHMENT
+from inventory.location_catalog import (
+    CREATE as CREATE_LOCATION_CATALOG,
+    EDIT as EDIT_LOCATION_CATALOG,
+    MAP as MAP_LOCATION_CATALOG,
+    PROFILES as LOCATION_CATALOG_PROFILES,
+    STATUS as STATUS_LOCATION_CATALOG,
+    VIEW as VIEW_LOCATION_CATALOG,
+)
 from inventory.permissions import (
     APPROVE_PO_ACTION,
     APPROVE_SUPPLIER_PRICE_ACTION,
@@ -70,6 +78,11 @@ def _response_payload(subject):
                 {"code": SEND_PO_ACTION, "label": "Gửi PO nhà cung cấp (hồ sơ Mua hàng)"},
                 {"code": CREATE_SUPPLIER_PRICE_ACTION, "label": "Lập bảng giá nhà cung cấp (hồ sơ Mua hàng)"},
                 {"code": APPROVE_SUPPLIER_PRICE_ACTION, "label": "Duyệt bảng giá cấp chuỗi (hồ sơ Quản lý)"},
+                {"code": VIEW_LOCATION_CATALOG, "label": "Danh mục Kho/Điểm tồn: Xem (Quản trị/Quản lý)"},
+                {"code": CREATE_LOCATION_CATALOG, "label": "Danh mục Kho/Điểm tồn: Tạo điểm tồn (Quản trị/Quản lý)"},
+                {"code": EDIT_LOCATION_CATALOG, "label": "Danh mục Kho/Điểm tồn: Sửa thông tin (Quản trị/Quản lý)"},
+                {"code": STATUS_LOCATION_CATALOG, "label": "Danh mục Kho/Điểm tồn: Đổi trạng thái (Quản trị/Quản lý)"},
+                {"code": MAP_LOCATION_CATALOG, "label": "Danh mục Cửa hàng: Gán / đổi ánh xạ điểm tồn (Quản trị/Quản lý)"},
             ],
             "locations": list(
                 StockLocation.objects.order_by("code").values("code", "name")
@@ -139,6 +152,11 @@ class AdminAccessView(APIView):
                     APPROVE_PO_ACTION: {StaffProfile.MANAGEMENT},
                     CREATE_SUPPLIER_PRICE_ACTION: {StaffProfile.PURCHASING},
                     APPROVE_SUPPLIER_PRICE_ACTION: {StaffProfile.MANAGEMENT},
+                    VIEW_LOCATION_CATALOG: set(LOCATION_CATALOG_PROFILES),
+                    CREATE_LOCATION_CATALOG: set(LOCATION_CATALOG_PROFILES),
+                    EDIT_LOCATION_CATALOG: set(LOCATION_CATALOG_PROFILES),
+                    STATUS_LOCATION_CATALOG: set(LOCATION_CATALOG_PROFILES),
+                    MAP_LOCATION_CATALOG: set(LOCATION_CATALOG_PROFILES),
                 }
                 allowed_actions.update({code: profiles for code, profiles in TRANSFER_ACTIONS.values()})
                 allowed_actions.update({code: profiles for code, profiles in STOCKTAKE_ACTIONS.values()})

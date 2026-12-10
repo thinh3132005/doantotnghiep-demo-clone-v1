@@ -26,6 +26,7 @@ from inventory.models import StockLocation
 from inventory.receiving import can_receive_at
 from inventory.qc import (APPROVE_EXCEPTION, CHECK, CONFIGURE, RECORD_DISCREPANCY,
                           RELEASE, RESOLVE_DISCREPANCY, VERIFY, has_qc_action)
+from inventory.location_catalog import grants as location_catalog_grants
 
 from .models import (
     StaffActionGrant,
@@ -51,9 +52,13 @@ def _available_areas(user, profiles):
         areas.append("admin")
     if _stock_access(user):
         areas.append("warehouse")
-    elif _purchase_actions(user) or _receipt_access(user) or _qc_actions(user) or transfer_access(user) or stocktake_access(user) or delivery_return_access(user):
+    elif _purchase_actions(user) or _receipt_access(user) or _qc_actions(user) or transfer_access(user) or stocktake_access(user) or delivery_return_access(user) or _location_catalog_actions(user):
         areas.append("warehouse")
     return areas
+
+
+def _location_catalog_actions(user):
+    return sorted(location_catalog_grants(user))
 
 
 def _stock_access(user):
@@ -108,6 +113,7 @@ def admin_session(request):
             "receiving_access": _receiving_access(user) if authenticated else False,
             "receipt_access": _receipt_access(user) if authenticated else False,
             "qc_actions": _qc_actions(user) if authenticated else [],
+            "location_catalog_actions": _location_catalog_actions(user) if authenticated else [],
             "transfer_access": transfer_access(user) if authenticated else False,
             "stocktake_access": stocktake_access(user) if authenticated else False,
             "delivery_return_access": delivery_return_access(user) if authenticated else False,
@@ -167,6 +173,7 @@ def admin_login(request):
             "receiving_access": _receiving_access(form.get_user()),
             "receipt_access": _receipt_access(form.get_user()),
             "qc_actions": _qc_actions(form.get_user()),
+            "location_catalog_actions": _location_catalog_actions(form.get_user()),
             "transfer_access": transfer_access(form.get_user()),
             "stocktake_access": stocktake_access(form.get_user()),
             "delivery_return_access": delivery_return_access(form.get_user()),
@@ -181,5 +188,5 @@ def admin_login(request):
 def admin_logout(request):
     logout(request)
     return JsonResponse(
-        {"authenticated": False, "profiles": [], "areas": [], "purchase_actions": [], "stock_access": False, "receiving_access": False, "receipt_access": False, "qc_actions": [], "transfer_access": False, "stocktake_access": False, "delivery_return_access": False, "csrf_token": get_token(request)}
+        {"authenticated": False, "profiles": [], "areas": [], "purchase_actions": [], "stock_access": False, "receiving_access": False, "receipt_access": False, "qc_actions": [], "location_catalog_actions": [], "transfer_access": False, "stocktake_access": False, "delivery_return_access": False, "csrf_token": get_token(request)}
     )
