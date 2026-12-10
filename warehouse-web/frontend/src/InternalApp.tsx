@@ -245,8 +245,8 @@ const pageLabels: Record<Page, { area: string; name: string }> = {
   qc: { area: 'Kho', name: 'Kiểm tra chất lượng' },
   expiry: { area: 'Kho', name: 'Cảnh báo hạn dùng' },
   transfers: { area: 'Kho', name: 'Điều chuyển' },
-  replenishment: { area: 'Kho', name: 'Xem trước thiếu hụt' },
-  forecasts: { area: 'Kho', name: 'Dự báo nhu cầu' },
+  replenishment: { area: 'Kho', name: 'Gợi ý nhập hàng & Bổ sung' },
+  forecasts: { area: 'Kho', name: 'Dự báo nhu cầu AI' },
   deliveryReturns: { area: 'Kho', name: 'Hàng giao thất bại' },
   stocktakes: { area: 'Kho', name: 'Kiểm kê' },
   sales: { area: 'Bán hàng', name: 'Không gian Bán hàng' },
@@ -272,7 +272,7 @@ function WorkspaceLayout({ page, session, onSignOut, signingOut }: { page: Page;
         {page === 'receiving' && <PurchaseReceiptsPage csrfToken={session.csrf_token} />}
         {page === 'qc' && <QCPage csrfToken={session.csrf_token} />}
         {page === 'replenishment' && <ReplenishmentPreviewPage csrfToken={session.csrf_token} />}
-        {page === 'forecasts' && <DemandForecastsPage />}
+        {page === 'forecasts' && <DemandForecastsPage csrfToken={session.csrf_token} />}
         {page === 'deliveryReturns' && <DeliveryReturnsPage csrfToken={session.csrf_token} />}
         {page === 'stocktakes' && <StocktakesPage csrfToken={session.csrf_token} username={session.username || ''} />}
         {page === 'transfers' && <TransfersPage csrfToken={session.csrf_token} username={session.username || ''} />}

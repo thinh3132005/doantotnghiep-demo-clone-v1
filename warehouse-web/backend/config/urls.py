@@ -9,6 +9,11 @@ from access_audit.views import AdminAccessView
 from inventory.transfer_views import TransferView
 from inventory.stocktake_views import StocktakeView
 from inventory.delivery_return_views import DeliveryReturnView
+from inventory.ai_views import (
+    AiDemandForecastAnalyticsView,
+    AiDemandForecastRunView,
+    AiReplenishmentRecommendationsView,
+)
 from inventory.demand_forecast_views import DemandForecastView
 from inventory.replenishment_views import ReplenishmentAllocationPreviewView, ReplenishmentPreviewView, ReplenishmentProposalView
 from inventory.views import StockLedgerHistoryView, StockSnapshotView
@@ -47,6 +52,9 @@ urlpatterns = [
     path("api/inventory/replenishment/allocation-preview/", ReplenishmentAllocationPreviewView.as_view(), name="replenishment-allocation-preview"),
     path("api/inventory/replenishment/proposals/", ReplenishmentProposalView.as_view(), name="replenishment-proposals"),
     path("api/inventory/demand-forecasts/", DemandForecastView.as_view(), name="inventory-demand-forecasts"),
+    path("api/inventory/ai/demand-forecasts/", AiDemandForecastAnalyticsView.as_view(), name="inventory-ai-demand-forecasts"),
+    path("api/inventory/ai/demand-forecasts/run/", AiDemandForecastRunView.as_view(), name="inventory-ai-demand-forecasts-run"),
+    path("api/inventory/ai/replenishment-recommendations/", AiReplenishmentRecommendationsView.as_view(), name="inventory-ai-replenishment"),
     path("api/inventory/delivery-returns/", DeliveryReturnView.as_view(), name="inventory-delivery-returns"),
     path("api/inventory/stocktakes/", StocktakeView.as_view(), name="inventory-stocktakes"),
     path("api/inventory/transfers/", TransferView.as_view(), name="inventory-transfers"),
