@@ -1818,6 +1818,8 @@ async def post_admin(
     if action == "save_user":
         uname = str(data.get("username") or "").strip()
         pwd = str(data.get("password") or "").strip()
+        confirm_pwd_raw = data.get("confirm_password")
+        confirm_pwd = str(confirm_pwd_raw or "").strip() if confirm_pwd_raw is not None else None
         full_name = str(data.get("full_name") or "").strip()[:140]
         email = str(data.get("email") or "").strip()[:160]
         phone = str(data.get("phone") or "").strip()[:40]
@@ -1827,6 +1829,14 @@ async def post_admin(
         is_active = bool(data.get("is_active", True))
         if not uname:
             raise HTTPException(status_code=400, detail="Tên đăng nhập không được để trống.")
+        if confirm_pwd is not None:
+            if pwd or confirm_pwd:
+                if len(pwd) < 6:
+                    raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 6 ký tự.")
+                if pwd != confirm_pwd:
+                    raise HTTPException(status_code=400, detail="Xác nhận mật khẩu mới không khớp.")
+        elif pwd and len(pwd) < 6:
+            raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 6 ký tự.")
 
         u = db.scalar(select(AppUser).where(AppUser.username == uname))
         if u is None:

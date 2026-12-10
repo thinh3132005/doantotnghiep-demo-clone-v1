@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useSmartBI } from "@/contexts";
 import { useLocale } from "@/i18n";
-import { XIcon } from "@/icons";
+import { EyeCloseIcon, EyeIcon, XIcon } from "@/icons";
 import {
   SmartBIDynamicChart,
   SmartBIWaterfallChart,
@@ -1115,6 +1115,10 @@ export function SIAAdminSettingsPage() {
   const [uFullName, setUFullName] = useState("");
   const [uEmail, setUEmail] = useState("");
   const [pwd, setPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [showPwd, setShowPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
+  const [showSmtpPwd, setShowSmtpPwd] = useState(false);
   const [uRole, setURole] = useState("STORE_MANAGER");
   const [uStores, setUStores] = useState<string[]>(["CH01"]);
   const [uActive, setUActive] = useState(true);
@@ -1144,19 +1148,33 @@ export function SIAAdminSettingsPage() {
     if (!session?.csrf_token) return;
     setErr("");
     setNotice("");
+    const trimmedPwd = pwd.trim();
+    const trimmedConfirm = confirmPwd.trim();
+    if (trimmedPwd || trimmedConfirm) {
+      if (trimmedPwd.length < 6) {
+        setErr("Mật khẩu mới phải có ít nhất 6 ký tự.");
+        return;
+      }
+      if (trimmedPwd !== trimmedConfirm) {
+        setErr("Xác nhận mật khẩu mới không khớp.");
+        return;
+      }
+    }
     try {
       await apiPost("/api/sia/admin/", session.csrf_token, {
         action: "save_user",
         username: uname,
         full_name: uFullName,
         email: uEmail,
-        password: pwd,
+        password: trimmedPwd,
+        confirm_password: trimmedConfirm,
         role: uRole,
         stores: uStores,
         is_active: uActive,
       });
       setNotice(`Đã lưu tài khoản & phân quyền cửa hàng cho ${uname}.`);
       setPwd("");
+      setConfirmPwd("");
       loadAdmin();
     } catch (eObj: unknown) {
       setErr(eObj instanceof Error ? eObj.message : "Lưu người dùng thất bại.");
@@ -1300,18 +1318,85 @@ export function SIAAdminSettingsPage() {
                   className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Mật khẩu mới
-                </label>
-                <input
-                  type="password"
-                  value={pwd}
-                  onChange={(e) => setPwd(e.target.value)}
-                  placeholder="Để trống nếu giữ nguyên mật khẩu hiện tại"
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="admin-user-new-pwd"
+                    className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Mật khẩu mới
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-user-new-pwd"
+                      type={showPwd ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={pwd}
+                      onChange={(e) => setPwd(e.target.value)}
+                      placeholder="Để trống nếu giữ nguyên"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 ps-3 pe-10 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPwd((v) => !v)}
+                      aria-label={
+                        showPwd ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"
+                      }
+                      className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                    >
+                      {showPwd ? (
+                        <EyeIcon className="size-4" />
+                      ) : (
+                        <EyeCloseIcon className="size-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="admin-user-confirm-pwd"
+                    className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Xác nhận mật khẩu mới
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-user-confirm-pwd"
+                      type={showConfirmPwd ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={confirmPwd}
+                      onChange={(e) => setConfirmPwd(e.target.value)}
+                      placeholder="Nhập lại mật khẩu mới"
+                      className={`h-10 w-full rounded-lg border bg-slate-50/70 ps-3 pe-10 text-xs focus:bg-white focus:outline-none dark:bg-slate-900 dark:text-white ${
+                        confirmPwd && pwd !== confirmPwd
+                          ? "border-rose-400 focus:border-rose-500 dark:border-rose-500/70"
+                          : "border-slate-200 focus:border-brand-500 dark:border-slate-700"
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPwd((v) => !v)}
+                      aria-label={
+                        showConfirmPwd
+                          ? "Ẩn xác nhận mật khẩu mới"
+                          : "Hiện xác nhận mật khẩu mới"
+                      }
+                      className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                    >
+                      {showConfirmPwd ? (
+                        <EyeIcon className="size-4" />
+                      ) : (
+                        <EyeCloseIcon className="size-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
               </div>
+              {confirmPwd && pwd !== confirmPwd && (
+                <p className="-mt-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                  Xác nhận mật khẩu mới chưa khớp với mật khẩu mới.
+                </p>
+              )}
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Vai trò SIA-Lite
@@ -1394,6 +1479,8 @@ export function SIAAdminSettingsPage() {
                             setUname(u.username);
                             setUFullName(u.full_name || "");
                             setUEmail(u.email || "");
+                            setPwd("");
+                            setConfirmPwd("");
                             setURole(u.role);
                             setUStores(u.stores);
                             setUActive(u.is_active);
@@ -1560,21 +1647,43 @@ export function SIAAdminSettingsPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <label
+                htmlFor="admin-smtp-pwd"
+                className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
                 Mật khẩu ứng dụng Email (App Password 16 ký tự)
               </label>
-              <input
-                type="password"
-                value={paramsForm.smtp_password || ""}
-                onChange={(e) =>
-                  setParamsForm({
-                    ...paramsForm,
-                    smtp_password: e.target.value,
-                  })
-                }
-                placeholder="Nhập App Password Gmail"
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 font-mono text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
+              <div className="relative">
+                <input
+                  id="admin-smtp-pwd"
+                  type={showSmtpPwd ? "text" : "password"}
+                  value={paramsForm.smtp_password || ""}
+                  onChange={(e) =>
+                    setParamsForm({
+                      ...paramsForm,
+                      smtp_password: e.target.value,
+                    })
+                  }
+                  placeholder="Nhập App Password Gmail"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/70 ps-3 pe-10 font-mono text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSmtpPwd((v) => !v)}
+                  aria-label={
+                    showSmtpPwd
+                      ? "Ẩn mật khẩu ứng dụng Email"
+                      : "Hiện mật khẩu ứng dụng Email"
+                  }
+                  className="absolute inset-y-0 end-2 my-auto flex size-7 items-center justify-center rounded text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                >
+                  {showSmtpPwd ? (
+                    <EyeIcon className="size-4" />
+                  ) : (
+                    <EyeCloseIcon className="size-4" />
+                  )}
+                </button>
+              </div>
             </div>
             <div className="flex items-end">
               <Button type="submit" className="h-10 w-full">
