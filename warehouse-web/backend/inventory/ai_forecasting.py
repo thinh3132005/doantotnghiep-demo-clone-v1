@@ -18,6 +18,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 import hashlib
 import json
 import math
+import time
 from typing import Any
 
 from django.db import transaction
@@ -49,6 +50,10 @@ HISTORY_WINDOW = 56
 BACKTEST_DAYS = 14
 Z_SERVICE_95 = 1.65
 ZERO = Decimal(0)
+
+# Fast in-process TTL cache so Render Free (0.1 vCPU) responds in <1s on repeated GETs
+_SERIES_ML_CACHE: dict[tuple[str, str, str, float], tuple[float, dict[str, Any]]] = {}
+_CACHE_TTL_SEC = 1800.0
 
 
 def _dec(val: float, places: str = "0.01") -> Decimal:
@@ -125,86 +130,85 @@ def _compute_metrics(actual: np.ndarray, pred: np.ndarray) -> dict[str, float]:
     return {"mae": round(mae, 3), "rmse": round(rmse, 3), "mape": round(mape, 2)}
 
 
-def _fit_and_forecast_series(start_date: date, y_hist: np.ndarray) -> dict[str, Any]:
+def _fit_and_forecast_series(
+    start_date: date,
+    y_hist: np.ndarray,
+    *,
+    cache_key: tuple[str, str, str, float] | None = None,
+    need_forecast_30d: bool = True,
+) -> dict[str, Any]:
     """Train GBR + Ridge ensemble, run 14-day walk-forward backtest vs 28d MA, forecast 30 days."""
+    now_ts = time.monotonic()
+    if cache_key is not None:
+        cached = _SERIES_ML_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < _CACHE_TTL_SEC:
+            if not need_forecast_30d or len(cached[1].get("forecast_30d", [])) == HORIZON:
+                return cached[1]
+
     n = len(y_hist)
     split_idx = n - BACKTEST_DAYS
 
     # 1. Build training set on first (n - 14) days
-    X_tr, y_tr = [], []
-    for idx in range(7, split_idx):
-        X_tr.append(_build_features(y_hist, idx, start_date))
-        y_tr.append(float(y_hist[idx]))
-    X_tr_arr = np.array(X_tr, dtype=float)
-    y_tr_arr = np.array(y_tr, dtype=float)
+    X_tr = np.array([_build_features(y_hist, idx, start_date) for idx in range(7, split_idx)], dtype=float)
+    y_tr = y_hist[7:split_idx].astype(float)
 
     gbr_bt = GradientBoostingRegressor(
-        n_estimators=55, max_depth=3, learning_rate=0.08, subsample=0.9, random_state=42
+        n_estimators=22, max_depth=2, learning_rate=0.10, subsample=0.9, random_state=42
     )
     ridge_bt = Ridge(alpha=1.0)
-    gbr_bt.fit(X_tr_arr, y_tr_arr)
-    ridge_bt.fit(X_tr_arr, y_tr_arr)
+    gbr_bt.fit(X_tr, y_tr)
+    ridge_bt.fit(X_tr, y_tr)
 
-    # 2. Walk-forward evaluation on last 14 days
-    ai_bt_preds = []
-    base_bt_preds = []
+    # 2. Vectorized walk-forward evaluation on last 14 days
+    X_bt = np.array([_build_features(y_hist, idx, start_date) for idx in range(split_idx, n)], dtype=float)
     actual_bt = y_hist[split_idx:]
-    for idx in range(split_idx, n):
-        feat = np.array([_build_features(y_hist, idx, start_date)], dtype=float)
-        p_gbr = float(gbr_bt.predict(feat)[0])
-        p_ridge = float(ridge_bt.predict(feat)[0])
-        ai_bt_preds.append(max(0.0, 0.60 * p_gbr + 0.40 * p_ridge))
-        # Baseline: 28-day moving average strictly prior to day idx
-        base_bt_preds.append(float(np.mean(y_hist[max(0, idx - 28) : idx])))
+    ai_bt_arr = np.maximum(0.0, 0.60 * gbr_bt.predict(X_bt) + 0.40 * ridge_bt.predict(X_bt))
+    base_bt_arr = np.array(
+        [float(np.mean(y_hist[max(0, idx - 28) : idx])) for idx in range(split_idx, n)],
+        dtype=float,
+    )
 
-    ai_bt_arr = np.array(ai_bt_preds, dtype=float)
-    base_bt_arr = np.array(base_bt_preds, dtype=float)
     ai_metrics = _compute_metrics(actual_bt, ai_bt_arr)
     base_metrics = _compute_metrics(actual_bt, base_bt_arr)
     error_std = float(np.std(actual_bt - ai_bt_arr))
     if error_std < 0.05:
         error_std = max(0.05, float(np.std(y_hist[-14:])) * 0.35)
 
-    # 3. Retrain on FULL 56-day history and recursively forecast 30 days ahead
-    X_full, y_full = [], []
-    for idx in range(7, n):
-        X_full.append(_build_features(y_hist, idx, start_date))
-        y_full.append(float(y_hist[idx]))
-    X_full_arr = np.array(X_full, dtype=float)
-    y_full_arr = np.array(y_full, dtype=float)
-
-    gbr_full = GradientBoostingRegressor(
-        n_estimators=65, max_depth=3, learning_rate=0.08, subsample=0.9, random_state=42
-    )
-    ridge_full = Ridge(alpha=1.0)
-    gbr_full.fit(X_full_arr, y_full_arr)
-    ridge_full.fit(X_full_arr, y_full_arr)
-
-    extended = list(y_hist)
     forecast_30d: list[float] = []
     lower_95: list[float] = []
     upper_95: list[float] = []
-    for step in range(HORIZON):
-        idx = n + step
-        feat = np.array([_build_features(np.array(extended, dtype=float), idx, start_date)], dtype=float)
-        p_gbr = float(gbr_full.predict(feat)[0])
-        p_ridge = float(ridge_full.predict(feat)[0])
-        # Dampen extreme drift for multi-step recursion while preserving weekday seasonality
-        raw_pred = max(0.0, 0.60 * p_gbr + 0.40 * p_ridge)
+
+    if need_forecast_30d:
+        # 3. Retrain on FULL 56-day history and recursively forecast 30 days ahead
+        X_full = np.array([_build_features(y_hist, idx, start_date) for idx in range(7, n)], dtype=float)
+        y_full = y_hist[7:n].astype(float)
+
+        gbr_full = GradientBoostingRegressor(
+            n_estimators=26, max_depth=2, learning_rate=0.10, subsample=0.9, random_state=42
+        )
+        ridge_full = Ridge(alpha=1.0)
+        gbr_full.fit(X_full, y_full)
+        ridge_full.fit(X_full, y_full)
+
+        extended = list(y_hist)
         recent_mean = float(np.mean(y_hist[-14:]))
-        pred = max(0.0, min(recent_mean * 2.2, raw_pred))
-        extended.append(pred)
-        forecast_30d.append(round(pred, 2))
-        band = 1.96 * error_std * math.sqrt(1.0 + step * 0.03)
-        lower_95.append(round(max(0.0, pred - band), 2))
-        upper_95.append(round(pred + band, 2))
+        for step in range(HORIZON):
+            idx = n + step
+            feat = np.array([_build_features(np.array(extended, dtype=float), idx, start_date)], dtype=float)
+            raw_pred = max(0.0, 0.60 * float(gbr_full.predict(feat)[0]) + 0.40 * float(ridge_full.predict(feat)[0]))
+            pred = max(0.0, min(recent_mean * 2.2, raw_pred))
+            extended.append(pred)
+            forecast_30d.append(round(pred, 2))
+            band = 1.96 * error_std * math.sqrt(1.0 + step * 0.03)
+            lower_95.append(round(max(0.0, pred - band), 2))
+            upper_95.append(round(pred + band, 2))
 
     # Trend comparison: next 14d avg vs previous 14d avg
     prev_14 = float(np.mean(y_hist[-14:])) or 0.01
-    next_14 = float(np.mean(forecast_30d[:14]))
+    next_14 = float(np.mean(forecast_30d[:14])) if forecast_30d else float(np.mean(ai_bt_arr))
     trend_pct = round(((next_14 - prev_14) / prev_14) * 100.0, 1)
 
-    return {
+    out = {
         "history_14d": [round(float(v), 2) for v in y_hist[-14:]],
         "forecast_30d": forecast_30d,
         "lower_95": lower_95,
@@ -214,6 +218,9 @@ def _fit_and_forecast_series(start_date: date, y_hist: np.ndarray) -> dict[str, 
         "error_std": round(error_std, 4),
         "trend_pct": trend_pct,
     }
+    if cache_key is not None and need_forecast_30d:
+        _SERIES_ML_CACHE[cache_key] = (now_ts, out)
+    return out
 
 
 def _collect_ledger_outbound(cutoff: date) -> dict[tuple[int, int], dict[date, float]]:
@@ -298,6 +305,7 @@ def run_ai_demand_forecast(
     ai_maes, ai_rmses, ai_mapes = [], [], []
     base_maes, base_rmses, base_mapes = [], [], []
 
+    _SERIES_ML_CACHE.clear()
     for store, product in pairs:
         base_daily = base_map.get((store.pk, product.pk), 3.0)
         start_d, y_hist = _build_daily_history(
@@ -307,7 +315,12 @@ def run_ai_demand_forecast(
             baseline_daily=base_daily,
             ledger_daily=ledger_map.get((store.stock_location_id, product.pk), {}),
         )
-        res = _fit_and_forecast_series(start_d, y_hist)
+        res = _fit_and_forecast_series(
+            start_d,
+            y_hist,
+            cache_key=(store.code, product.sku, cutoff.isoformat(), round(base_daily, 3)),
+            need_forecast_30d=True,
+        )
         ai_maes.append(res["ai_metrics"]["mae"])
         ai_rmses.append(res["ai_metrics"]["rmse"])
         ai_mapes.append(res["ai_metrics"]["mape"])
@@ -457,8 +470,8 @@ def get_ai_forecast_analytics(
             ],
         }
 
-    # Aggregate backtest summary across a representative sample (up to 20 pairs for fast GET response)
-    sample_pairs = pairs[:20]
+    # Aggregate backtest summary across a representative sample (up to 10 pairs, backtest-only = ultra-fast)
+    sample_pairs = pairs[:10]
     ai_maes, ai_rmses, ai_mapes = [], [], []
     base_maes, base_rmses, base_mapes = [], [], []
     for store, product in sample_pairs:
@@ -470,7 +483,12 @@ def get_ai_forecast_analytics(
             baseline_daily=base_daily,
             ledger_daily=ledger_map.get((store.stock_location_id, product.pk), {}),
         )
-        res = _fit_and_forecast_series(start_d, y_hist)
+        res = _fit_and_forecast_series(
+            start_d,
+            y_hist,
+            cache_key=(store.code, product.sku, cutoff.isoformat(), round(base_daily, 3)),
+            need_forecast_30d=False,
+        )
         ai_maes.append(res["ai_metrics"]["mae"])
         ai_rmses.append(res["ai_metrics"]["rmse"])
         ai_mapes.append(res["ai_metrics"]["mape"])
@@ -583,6 +601,7 @@ def generate_ai_replenishment_recommendations(
         static_ss = pol.safety_stock if pol else ZERO
 
         base_daily = base_map.get((store.pk, product.pk), 3.0)
+        ser = ai_series_map.get((store.pk, product.pk))
         start_d, y_hist = _build_daily_history(
             store_code=store.code,
             sku=product.sku,
@@ -590,14 +609,30 @@ def generate_ai_replenishment_recommendations(
             baseline_daily=base_daily,
             ledger_daily=ledger_map.get((store.stock_location_id, product.pk), {}),
         )
-        ml = _fit_and_forecast_series(start_d, y_hist)
-        ser = ai_series_map.get((store.pk, product.pk))
-        fc_30 = [float(q) for q in ser.quantities[:HORIZON]] if (ser and ser.quantities) else ml["forecast_30d"]
+        if ser and ser.quantities:
+            # Fast path: use persisted AI 30-day forecast directly (no heavy GBR re-training on GET)
+            fc_30 = [float(q) for q in ser.quantities[:HORIZON]]
+            prev_14 = float(np.mean(y_hist[-14:])) or 0.01
+            next_14 = float(np.mean(fc_30[:14])) if fc_30 else prev_14
+            trend_pct = round(((next_14 - prev_14) / prev_14) * 100.0, 1)
+            # Empirical volatility of recent daily demand for Dynamic Safety Stock
+            error_std = max(0.05, float(np.std(y_hist[-14:])) * 0.55)
+        else:
+            ml = _fit_and_forecast_series(
+                start_d,
+                y_hist,
+                cache_key=(store.code, product.sku, today.isoformat(), round(base_daily, 3)),
+                need_forecast_30d=True,
+            )
+            fc_30 = ml["forecast_30d"]
+            trend_pct = ml["trend_pct"]
+            error_std = ml["error_std"]
+
         avg_daily = sum(fc_30[:14]) / max(1, len(fc_30[:14]))
 
         lead_demand = _dec(sum(fc_30[: min(lead_time, len(fc_30))]), "0.01")
         # Dynamic Safety Stock from empirical AI forecast error std: SS = z_0.95 * sigma * sqrt(L)
-        raw_dynamic_ss = Z_SERVICE_95 * ml["error_std"] * math.sqrt(lead_time)
+        raw_dynamic_ss = Z_SERVICE_95 * error_std * math.sqrt(lead_time)
         dynamic_ss = max(static_ss * Decimal("0.5"), _dec(raw_dynamic_ss, "0.01"))
         if avg_daily > 0 and dynamic_ss < Decimal("1"):
             dynamic_ss = Decimal("1")
@@ -682,7 +717,7 @@ def generate_ai_replenishment_recommendations(
                 "inventory_position": format(inv_position.normalize(), "f"),
                 "expiring_soon_14d": format(expiring_soon.normalize(), "f"),
                 "avg_daily_demand_ai": round(avg_daily, 2),
-                "trend_pct": ml["trend_pct"],
+                "trend_pct": trend_pct,
                 "lead_time_days": lead_time,
                 "dynamic_safety_stock": format(dynamic_ss.normalize(), "f"),
                 "reorder_point_ai": format(rop_ai.normalize(), "f"),
