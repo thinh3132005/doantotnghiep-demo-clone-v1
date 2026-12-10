@@ -368,8 +368,10 @@ export function StaffPage() {
                         <div className="font-medium text-slate-800" data-no-i18n="true">
                           {u.full_name}
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {[u.phone, u.email].filter(Boolean).join(" · ") || "—"}
+                        <div className="text-xs text-slate-500 space-y-0.5">
+                          {u.phone && <div>{u.phone}</div>}
+                          {u.email && <div className="truncate max-w-[200px]">{u.email}</div>}
+                          {!u.phone && !u.email && <div>—</div>}
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -388,9 +390,9 @@ export function StaffPage() {
                           })}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
                         <span
-                          className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                          className={`inline-flex whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                             u.is_active
                               ? "bg-emerald-50 text-emerald-700"
                               : "bg-rose-50 text-rose-700"
@@ -402,21 +404,21 @@ export function StaffPage() {
                       <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
                         {formatDateTime(u.created_at)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-800 text-xs font-semibold transition"
+                            className="inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-800 text-xs font-semibold transition"
                             title="Sửa quyền hoặc đổi mật khẩu"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <Pencil className="w-3.5 h-3.5 shrink-0" />
                             Sửa quyền
                           </button>
                           <button
                             type="button"
                             onClick={() => toggleActive(u)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                            className={`inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                               u.is_active
                                 ? "bg-amber-50 text-amber-800 hover:bg-amber-100"
                                 : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"

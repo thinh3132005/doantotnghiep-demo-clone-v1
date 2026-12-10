@@ -278,7 +278,9 @@ export function InventoryPage() {
                 {filteredReceipts.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-400">
-                      Không tìm thấy phiếu nhập kho phù hợp.
+                      {receipts.length === 0
+                        ? "Chưa có phiếu nhập kho nào. Nhấn \"Tạo phiếu nhập kho\" để bắt đầu."
+                        : "Không tìm thấy phiếu nhập kho phù hợp."}
                     </td>
                   </tr>
                 ) : (
@@ -326,7 +328,9 @@ export function InventoryPage() {
                 {filteredStocktakes.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-400">
-                      Không tìm thấy phiếu kiểm kho phù hợp.
+                      {stocktakes.length === 0
+                        ? "Chưa có phiếu kiểm kho nào. Nhấn \"Kiểm kho\" để tạo phiếu mới."
+                        : "Không tìm thấy phiếu kiểm kho phù hợp."}
                     </td>
                   </tr>
                 ) : (

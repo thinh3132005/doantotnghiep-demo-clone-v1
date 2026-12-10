@@ -223,57 +223,94 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                 <Area
                   type="monotone"
                   dataKey="revenue"
+                  name="Doanh thu"
                   stroke="#0f766e"
                   strokeWidth={2.2}
                   fill="url(#revGrad)"
+                  animationDuration={350}
                 />
                 <Area
                   type="monotone"
                   dataKey="profit"
+                  name="Lợi nhuận gộp"
                   stroke="#0284c7"
                   strokeWidth={2}
                   fill="url(#profGrad)"
+                  animationDuration={350}
                 />
               </AreaChart>
             </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex items-center justify-center gap-5 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-700" />
+              Doanh thu
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
+              Lợi nhuận gộp
+            </span>
           </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col">
           <h3 className="font-semibold text-slate-900 mb-1">Tỷ trọng theo danh mục</h3>
           <p className="text-xs text-slate-500 mb-4">Doanh thu 30 ngày gần nhất</p>
-          <div className="h-52">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={data.category_revenue}
-                  dataKey="revenue"
-                  nameKey="name"
-                  innerRadius={52}
-                  outerRadius={80}
-                  paddingAngle={2}
-                >
-                  {data.category_revenue.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color || "#0f766e"} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(val: number) => formatVND(val)} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 space-y-1.5 text-xs">
-            {data.category_revenue.map((c) => (
-              <div key={c.name} className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
-                  <span className="text-slate-700 truncate">{c.name}</span>
+          {(() => {
+            const PIE_PALETTE = [
+              "#0f766e",
+              "#2563eb",
+              "#d97706",
+              "#7c3aed",
+              "#e11d48",
+              "#059669",
+              "#0891b2",
+            ];
+            const coloredCategories = data.category_revenue.map((entry, idx) => ({
+              ...entry,
+              resolvedColor: PIE_PALETTE[idx % PIE_PALETTE.length],
+            }));
+            return (
+              <>
+                <div className="h-52">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={coloredCategories}
+                        dataKey="revenue"
+                        nameKey="name"
+                        innerRadius={52}
+                        outerRadius={80}
+                        paddingAngle={2}
+                        animationDuration={350}
+                      >
+                        {coloredCategories.map((entry, idx) => (
+                          <Cell key={idx} fill={entry.resolvedColor} />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(val: number) => formatVND(val)} />
+                    </PieChart>
+                  </ResponsiveContainer>
                 </div>
-                <span className="font-semibold text-slate-900 tabular-nums shrink-0">
-                  {formatVND(c.revenue)}
-                </span>
-              </div>
-            ))}
-          </div>
+                <div className="mt-2 space-y-1.5 text-xs">
+                  {coloredCategories.map((c) => (
+                    <div key={c.name} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: c.resolvedColor }}
+                        />
+                        <span className="text-slate-700 truncate">{c.name}</span>
+                      </div>
+                      <span className="font-semibold text-slate-900 tabular-nums shrink-0">
+                        {formatVND(c.revenue)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
         </div>
       </div>
 

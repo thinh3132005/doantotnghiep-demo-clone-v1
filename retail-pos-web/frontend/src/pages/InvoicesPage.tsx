@@ -279,7 +279,7 @@ export function InvoicesPage() {
                               {anom && (
                                 <span
                                   title={anom.reasons.join("\n")}
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  className={`inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                                     anom.risk_level === "HIGH"
                                       ? "bg-rose-100 text-rose-800 border-rose-200"
                                       : "bg-amber-100 text-amber-800 border-amber-200"
@@ -340,13 +340,20 @@ export function InvoicesPage() {
                   <th className="text-left px-4 py-3 font-semibold">Hóa đơn gốc</th>
                   <th className="text-left px-4 py-3 font-semibold">Khách hàng</th>
                   <th className="text-left px-4 py-3 font-semibold">Sản phẩm trả &amp; Tình trạng</th>
-                  <th className="text-left px-4 py-3 font-semibold">Hoàn tiền (FR-22)</th>
+                  <th className="text-left px-4 py-3 font-semibold">Hoàn tiền</th>
                   <th className="text-left px-4 py-3 font-semibold">Lý do</th>
                   <th className="text-right px-4 py-3 font-semibold">Tiền hoàn khách</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {returns.map((r) => {
+                {returns.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
+                      Chưa có phiếu trả hàng nào được ghi nhận.
+                    </td>
+                  </tr>
+                ) : (
+                  returns.map((r) => {
                   const rs = r.refund_status || "PENDING";
                   const meta = REFUND_STATUS_LABELS[rs] || REFUND_STATUS_LABELS.PENDING;
                   return (
@@ -398,7 +405,8 @@ export function InvoicesPage() {
                     </td>
                   </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>

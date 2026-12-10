@@ -674,7 +674,7 @@ export function PosPage() {
         } lg:flex lg:col-span-5 xl:col-span-4 flex-col bg-white overflow-hidden`}
       >
         {/* Multi-order tabs */}
-        <div className="flex items-center gap-1 px-3 pt-2.5 bg-slate-50 border-b border-slate-200 overflow-x-auto">
+        <div className="flex items-center gap-1 px-3 pt-2.5 bg-slate-50 border-b border-slate-200 overflow-x-auto overflow-y-hidden shrink-0">
           {tabs.map((tab) => (
             <div
               key={tab.id}
@@ -766,7 +766,7 @@ export function PosPage() {
                     ref={custInputRef}
                     type="text"
                     value={custDropdownOpen ? custQuery : displayCustomerText}
-                    placeholder="Khách lẻ (mặc định) — nhập tên hoặc SĐT..."
+                    placeholder="Khách lẻ — nhập tên hoặc SĐT..."
                     onFocus={() => {
                       setCustQuery("");
                       setCustHighlightIdx(0);

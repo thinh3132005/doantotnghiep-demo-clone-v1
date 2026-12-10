@@ -66,16 +66,23 @@ const NAV_ITEMS: Array<{
   key: PageKey;
   label: string;
   staffLabel?: string;
+  group: "sales" | "inventory" | "admin";
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { key: "dashboard", label: "Tổng quan", icon: LayoutDashboard },
-  { key: "pos", label: "Bán hàng (POS)", icon: ShoppingCart },
-  { key: "products", label: "Hàng hóa", icon: Package },
-  { key: "inventory", label: "Kho hàng", icon: Warehouse },
-  { key: "invoices", label: "Hóa đơn & Trả hàng", icon: Receipt },
-  { key: "partners", label: "Khách hàng & NCC", staffLabel: "Khách hàng", icon: Users },
-  { key: "reports", label: "Báo cáo", icon: BarChart3 },
-  { key: "staff", label: "Nhân viên", icon: UserCog },
+  { key: "dashboard", label: "Tổng quan", group: "sales", icon: LayoutDashboard },
+  { key: "pos", label: "Bán hàng (POS)", group: "sales", icon: ShoppingCart },
+  { key: "invoices", label: "Hóa đơn & Trả hàng", group: "sales", icon: Receipt },
+  { key: "products", label: "Hàng hóa", group: "inventory", icon: Package },
+  { key: "inventory", label: "Kho hàng", group: "inventory", icon: Warehouse },
+  { key: "partners", label: "Khách hàng & NCC", staffLabel: "Khách hàng", group: "inventory", icon: Users },
+  { key: "reports", label: "Báo cáo", group: "admin", icon: BarChart3 },
+  { key: "staff", label: "Nhân viên", group: "admin", icon: UserCog },
+];
+
+const NAV_GROUPS: Array<{ id: "sales" | "inventory" | "admin"; label: string }> = [
+  { id: "sales", label: "Bán hàng & Kinh doanh" },
+  { id: "inventory", label: "Kho & Đối tác" },
+  { id: "admin", label: "Báo cáo & Nhân sự" },
 ];
 
 interface AccountMenuProps {
@@ -351,45 +358,57 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
     <div className="min-h-screen flex bg-slate-50">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col sticky top-0 h-screen w-64 bg-slate-900 text-slate-200 shrink-0">
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-800">
-          <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center text-white shadow-sm">
+        <div className="min-h-16 px-4 py-3 flex items-center gap-3 border-b border-slate-800">
+          <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
             <Store className="w-5 h-5" />
           </div>
           <div className="min-w-0">
             <h1
-              className="font-bold text-white text-sm leading-tight tracking-tight truncate"
+              className="font-bold text-white text-[13px] leading-snug tracking-tight line-clamp-2"
               title={storeInfo.store_name}
               data-no-i18n="true"
             >
               {storeInfo.store_name}
             </h1>
-            <p className="text-[11px] text-slate-400 truncate">Quản lý bán hàng & kho</p>
+            <p className="text-[11px] text-slate-400 truncate mt-0.5">Quản lý bán hàng & kho</p>
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const active = activePage === item.key;
+        <nav className="flex-1 p-3 space-y-4 overflow-y-auto" aria-label="Điều hướng chính">
+          {NAV_GROUPS.map((grp) => {
+            const grpItems = visibleNav.filter((it) => it.group === grp.id);
+            if (grpItems.length === 0) return null;
             return (
-              <a
-                key={item.key}
-                href={PAGE_PATHS[item.key]}
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                    e.preventDefault();
-                    onNavigate(item.key);
-                  }
-                }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
-                  active
-                    ? "bg-teal-600 text-white shadow-sm"
-                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
-              </a>
+              <div key={grp.id} className="space-y-1">
+                <p className="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                  {grp.label}
+                </p>
+                {grpItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activePage === item.key;
+                  return (
+                    <a
+                      key={item.key}
+                      href={PAGE_PATHS[item.key]}
+                      aria-current={active ? "page" : undefined}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                          e.preventDefault();
+                          onNavigate(item.key);
+                        }
+                      }}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium ${
+                        active
+                          ? "bg-teal-600 text-white shadow-sm"
+                          : "text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </a>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>

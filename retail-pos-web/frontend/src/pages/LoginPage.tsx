@@ -297,7 +297,7 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
             <p className="text-sm text-slate-500 mt-1.5 leading-relaxed">
               {mode === "login"
                 ? "Nhập tài khoản của bạn để truy cập quầy bán hàng."
-                : "Nhập tên đăng nhập hoặc email để nhận mã OTP đặt lại mật khẩu."}
+                : "Nhập địa chỉ Gmail đã đăng ký để nhận mã OTP đặt lại mật khẩu."}
             </p>
           </div>
 

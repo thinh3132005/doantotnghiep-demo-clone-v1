@@ -334,8 +334,12 @@ export function PartnersPage() {
                           </td>
                           <td className="px-4 py-3 text-right font-semibold text-teal-700 tabular-nums">{c.points}</td>
                           <td className="px-4 py-3 text-right font-medium tabular-nums">{formatVND(c.total_spent)}</td>
-                          <td className="px-4 py-3 text-right font-bold tabular-nums text-rose-700">
-                            {c.debt > 0 ? formatVND(c.debt) : "0 ₫"}
+                          <td
+                            className={`px-4 py-3 text-right font-bold tabular-nums ${
+                              c.debt > 0 ? "text-rose-700" : "text-slate-500"
+                            }`}
+                          >
+                            {formatVND(c.debt || 0)}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1">
@@ -394,7 +398,14 @@ export function PartnersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {suppliers.map((s) => (
+                {suppliers.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-400">
+                      Chưa có nhà cung cấp nào. Nhấn &ldquo;Thêm nhà cung cấp&rdquo; để tạo mới.
+                    </td>
+                  </tr>
+                ) : (
+                  suppliers.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">{s.name}</div>
@@ -405,8 +416,12 @@ export function PartnersPage() {
                       <div className="text-slate-400">{s.address || ""}</div>
                     </td>
                     <td className="px-4 py-3 text-right font-medium tabular-nums">{formatVND(s.total_purchased)}</td>
-                    <td className="px-4 py-3 text-right font-bold tabular-nums text-rose-700">
-                      {s.debt > 0 ? formatVND(s.debt) : "0 ₫"}
+                    <td
+                      className={`px-4 py-3 text-right font-bold tabular-nums ${
+                        s.debt > 0 ? "text-rose-700" : "text-slate-500"
+                      }`}
+                    >
+                      {formatVND(s.debt || 0)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -443,7 +458,8 @@ export function PartnersPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>

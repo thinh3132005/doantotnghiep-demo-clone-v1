@@ -324,16 +324,6 @@ export function ProductsPage() {
             </div>
           );
         })}
-        {canEdit && (
-          <button
-            type="button"
-            onClick={() => setCatModalOpen(true)}
-            className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-dashed border-teal-500 text-xs font-semibold text-teal-700 hover:bg-teal-50 transition"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Thêm danh mục
-          </button>
-        )}
       </div>
 
       {/* Table */}

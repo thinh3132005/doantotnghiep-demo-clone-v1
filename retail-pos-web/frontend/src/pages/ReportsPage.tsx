@@ -92,7 +92,7 @@ export function ReportsPage() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Báo cáo Kinh doanh & Tồn kho</h1>
           <p className="text-sm text-slate-500">
-            Phân tích doanh thu thuần, giá vốn, lợi nhuận gộp, công nợ và xuất sổ liệu Excel nhiều sheet
+            Phân tích doanh thu thuần, giá vốn, lợi nhuận gộp, công nợ và xuất số liệu Excel nhiều sheet
           </p>
         </div>
 
@@ -162,7 +162,7 @@ export function ReportsPage() {
             <span>DOANH THU THUẦN</span>
             <TrendingUp className="w-4 h-4 text-teal-600" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatVND(s.actual_revenue)}</p>
+          <p className="mt-2 text-xl font-bold text-slate-900 tabular-nums whitespace-nowrap">{formatVND(s.actual_revenue)}</p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             {s.orders_count} hóa đơn · Giảm giá {formatVND(s.total_discount)}
           </p>
@@ -173,7 +173,7 @@ export function ReportsPage() {
             <span>LỢI NHUẬN GỘP</span>
             <DollarSign className="w-4 h-4 text-emerald-600" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">{formatVND(s.gross_profit)}</p>
+          <p className="mt-2 text-xl font-bold text-emerald-700 tabular-nums whitespace-nowrap">{formatVND(s.gross_profit)}</p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             Biên lãi gộp: <strong>{s.gross_margin}%</strong> · Giá vốn {formatVND(s.total_cogs)}
           </p>
@@ -184,7 +184,7 @@ export function ReportsPage() {
             <span>GIÁ TRỊ TỒN KHO</span>
             <Package className="w-4 h-4 text-indigo-600" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{formatVND(s.inventory_value)}</p>
+          <p className="mt-2 text-xl font-bold text-slate-900 tabular-nums whitespace-nowrap">{formatVND(s.inventory_value)}</p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             Giá trị bán ước tính: {formatVND(s.retail_value)}
           </p>
@@ -199,7 +199,10 @@ export function ReportsPage() {
             Phải thu KH: <span className="text-emerald-700">{formatVND(s.customer_debt)}</span>
           </p>
           <p className="mt-1 text-sm font-semibold text-slate-700 tabular-nums">
-            Phải trả NCC: <span className="text-rose-700">{formatVND(s.supplier_debt)}</span>
+            Phải trả NCC:{" "}
+            <span className={s.supplier_debt > 0 ? "text-rose-700" : "text-slate-600"}>
+              {formatVND(s.supplier_debt)}
+            </span>
           </p>
         </div>
       </div>
@@ -216,9 +219,9 @@ export function ReportsPage() {
                 <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
                 <Tooltip formatter={(val: number) => formatVND(val)} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="revenue" name="Doanh thu" fill="#0f766e" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="cogs" name="Giá vốn" fill="#94a3b8" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="profit" name="Lợi nhuận gộp" fill="#0284c7" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="revenue" name="Doanh thu" fill="#0f766e" radius={[4, 4, 0, 0]} animationDuration={350} />
+                <Bar dataKey="cogs" name="Giá vốn" fill="#94a3b8" radius={[4, 4, 0, 0]} animationDuration={350} />
+                <Bar dataKey="profit" name="Lợi nhuận gộp" fill="#0284c7" radius={[4, 4, 0, 0]} animationDuration={350} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -252,7 +255,7 @@ export function ReportsPage() {
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-semibold text-slate-900">Top hàng hóa bán chạy trong kỳ</h3>
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full sm:w-80">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
