@@ -11,6 +11,8 @@ import StocktakesPage from './StocktakesPage'
 import DemandForecastsPage from './DemandForecastsPage'
 import ReplenishmentPreviewPage from './ReplenishmentPreviewPage'
 import DeliveryReturnsPage from './DeliveryReturnsPage'
+import LocationCatalog from './catalog/LocationCatalog'
+import SupplierManagement from './SupplierManagement'
 
 type Area = 'admin' | 'warehouse' | 'sales'
 type Session = { authenticated: boolean; username: string | null; csrf_token: string; profiles: string[]; areas: Area[]; purchase_actions: string[]; qc_actions: string[]; stock_access: boolean; receiving_access: boolean; receipt_access: boolean; transfer_access: boolean; stocktake_access: boolean; delivery_return_access: boolean }
@@ -34,7 +36,7 @@ type StockSnapshot = {
   transfer_incoming: string
   lots: StockRow[]
 }
-type Page = 'overview' | 'access' | 'history' | 'stock' | 'ledger' | 'purchase' | 'receiving' | 'qc' | 'expiry' | 'transfers' | 'stocktakes' | 'deliveryReturns' | 'forecasts' | 'replenishment' | 'sales'
+type Page = 'overview' | 'access' | 'history' | 'stock' | 'ledger' | 'purchase' | 'receiving' | 'qc' | 'expiry' | 'transfers' | 'stocktakes' | 'deliveryReturns' | 'forecasts' | 'replenishment' | 'catalog' | 'sales'
 type IconName = 'grid' | 'warehouse' | 'sales' | 'users' | 'history' | 'search' | 'logout' | 'arrow' | 'shield' | 'box' | 'chevron'
 
 const iconPaths: Record<IconName, ReactNode> = {
@@ -56,6 +58,7 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 }
 
 function currentPage(pathname: string): Page {
+  if (pathname.startsWith('/warehouse/catalog')) return 'catalog'
   if (pathname.startsWith('/warehouse/replenishment')) return 'replenishment'
   if (pathname.startsWith('/warehouse/demand-forecasts')) return 'forecasts'
   if (pathname.startsWith('/warehouse/delivery-returns')) return 'deliveryReturns'
@@ -74,7 +77,7 @@ function currentPage(pathname: string): Page {
 }
 
 function areaForPage(page: Page): Area {
-  return page === 'stock' || page === 'ledger' || page === 'purchase' || page === 'receiving' || page === 'qc' || page === 'expiry' || page === 'transfers' || page === 'stocktakes' || page === 'deliveryReturns' || page === 'forecasts' || page === 'replenishment' ? 'warehouse' : page === 'sales' ? 'sales' : 'admin'
+  return page === 'stock' || page === 'ledger' || page === 'purchase' || page === 'receiving' || page === 'qc' || page === 'expiry' || page === 'transfers' || page === 'stocktakes' || page === 'deliveryReturns' || page === 'forecasts' || page === 'replenishment' || page === 'catalog' ? 'warehouse' : page === 'sales' ? 'sales' : 'admin'
 }
 
 function canOpenPage(session: Session, page: Page): boolean {
@@ -86,6 +89,7 @@ function canOpenPage(session: Session, page: Page): boolean {
   if (page === 'purchase' && !session.purchase_actions?.length) return false
   if (page === 'receiving' && !session.receipt_access) return false
   if (page === 'qc' && !session.qc_actions?.length) return false
+  if (page === 'catalog' && !session.stock_access && !session.purchase_actions?.length && !session.profiles.includes('ADMINISTRATION') && !session.profiles.includes('MANAGEMENT')) return false
   if ((page === 'stock' || page === 'ledger' || page === 'forecasts' || page === 'replenishment') && !session.stock_access) return false
   if (page === 'access' && !session.profiles.includes('ADMINISTRATION')) return false
   return session.areas.includes(areaForPage(page))
@@ -219,6 +223,9 @@ function Sidebar({ page, session }: { page: Page; session: Session }) {
                   <NavLink href="/warehouse/replenishment" icon="box" active={page === 'replenishment'}>Xem trước thiếu hụt</NavLink>
                 </>
               )}
+              {(session.stock_access || session.purchase_actions?.length > 0 || session.profiles.includes('ADMINISTRATION') || session.profiles.includes('MANAGEMENT')) && (
+                <NavLink href="/warehouse/catalog" icon="grid" active={page === 'catalog'}>Danh mục</NavLink>
+              )}
             </div>
           )}
         </div>
@@ -249,6 +256,7 @@ const pageLabels: Record<Page, { area: string; name: string }> = {
   forecasts: { area: 'Kho', name: 'Dự báo nhu cầu' },
   deliveryReturns: { area: 'Kho', name: 'Hàng giao thất bại' },
   stocktakes: { area: 'Kho', name: 'Kiểm kê' },
+  catalog: { area: 'Kho', name: 'Danh mục Kho & NCC' },
   sales: { area: 'Bán hàng', name: 'Không gian Bán hàng' },
 }
 
@@ -277,6 +285,7 @@ function WorkspaceLayout({ page, session, onSignOut, signingOut }: { page: Page;
         {page === 'stocktakes' && <StocktakesPage csrfToken={session.csrf_token} username={session.username || ''} />}
         {page === 'transfers' && <TransfersPage csrfToken={session.csrf_token} username={session.username || ''} />}
         {page === 'expiry' && <ExpiryAlertsPage csrfToken={session.csrf_token} />}
+        {page === 'catalog' && <CatalogPage csrfToken={session.csrf_token} />}
         {page === 'sales' && <ComingPage area="Bán hàng" title="Không gian Bán hàng" description="Các màn xử lý đơn, voucher và phê duyệt sẽ được bổ sung cùng từng nghiệp vụ BE/API của phân hệ Bán hàng." icon="sales" />}
       </main>
     </div>
@@ -363,6 +372,40 @@ function StockPage() {
     <section className="surface-panel filter-panel" aria-label="Tra cứu tồn kho"><div className="panel-title"><div><p className="section-kicker">BỘ LỌC</p><h2>Tra cứu tồn theo điểm</h2></div><span className="filter-icon"><Icon name="search" /></span></div><form className="stock-form" onSubmit={loadStock}><label>Mã điểm tồn<input value={location} onChange={event => setLocation(event.target.value)} placeholder="Ví dụ: POINT-A" required /></label><label>SKU<input value={sku} onChange={event => setSku(event.target.value)} placeholder="Nhập mã SKU" required /></label><button className="primary-button" type="submit" disabled={busy}><Icon name="search" size={17} />{busy ? 'Đang tra cứu…' : 'Xem tồn kho'}</button></form></section>
     {message && <p className="alert-message" role="alert">{message}</p>}
     {stock ? <section className="stock-result" aria-label="Kết quả tồn kho"><div className="result-heading"><div><p className="section-kicker">KẾT QUẢ TRA CỨU</p><h2>{stock.sku} <span>tại {stock.location_code}</span></h2></div><span className="result-tag">Dữ liệu hiện tại</span></div><div className="stock-summary"><div><span>Thực tế</span><strong>{stock.physical}</strong></div><div><span>Đã giữ</span><strong>{stock.reserved}</strong></div><div><span>Cách ly</span><strong>{stock.quarantined}</strong></div><div className="available"><span>Khả dụng</span><strong>{stock.available}</strong></div><div className="incoming"><span>PO đang về</span><strong>{stock.incoming}</strong></div><div className="incoming"><span>Điều chuyển đang vận chuyển đến</span><strong>{stock.transfer_incoming || '0'}</strong></div></div><p className="stock-incoming-note">Đang về là phần PO đã duyệt chưa thực nhận tại kho trung tâm; chưa nằm trong tồn thực tế hoặc khả dụng.</p><div className="surface-panel lot-panel"><div className="panel-title"><div><p className="section-kicker">CHI TIẾT</p><h2>Tồn theo lô</h2></div><span className="lot-count">{stock.lots.length} lô</span></div>{stock.lots.length === 0 ? <p className="lot-empty">Chưa có số dư tại điểm này.</p> : <div className="table-wrap"><table><thead><tr><th>Lô nội bộ</th><th>Mã lô nhà cung cấp</th><th>Hạn sử dụng</th><th>Thực tế</th><th>Đã giữ</th><th>Cách ly</th><th>Khả dụng</th></tr></thead><tbody>{stock.lots.map(row => <tr key={row.lot_id}><td><strong>#{row.lot_id}</strong></td><td>{row.supplier_lot_code || 'Chưa ghi nhận'}</td><td>{formatExpiry(row.expires_on)}</td><td>{row.physical}</td><td>{row.reserved}</td><td>{row.quarantined}</td><td className="available-cell">{row.available}</td></tr>)}</tbody></table></div>}</div></section> : <section className="stock-empty"><span className="stock-empty-icon"><Icon name="box" size={32} /></span><h2>Tra cứu tồn kho</h2><p>Nhập mã điểm tồn và SKU ở phía trên để xem số dư và các lô liên quan.</p></section>}
+  </>
+}
+
+function CatalogPage({ csrfToken }: { csrfToken: string }) {
+  const [tab, setTab] = useState<'locations' | 'suppliers'>(() =>
+    window.location.pathname.includes('/suppliers') ? 'suppliers' : 'locations'
+  )
+  return <>
+    <PageHeading
+      eyebrow="DANH MỤC WEB KHO · V0.74"
+      title="Danh mục Kho, Cửa hàng & Nhà cung cấp"
+      description="Quản lý danh mục điểm tồn, kho trung tâm, cửa hàng bán lẻ và nhà cung cấp dùng chung cho toàn chuỗi."
+    />
+    <div className="qcw-toolbar" role="tablist" aria-label="Phân loại danh mục" style={{ marginBottom: 14 }}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'locations'}
+        className={`qcw-button ${tab === 'locations' ? 'qcw-button--primary' : ''}`}
+        onClick={() => setTab('locations')}
+      >
+        Kho, Cửa hàng &amp; Điểm tồn
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'suppliers'}
+        className={`qcw-button ${tab === 'suppliers' ? 'qcw-button--primary' : ''}`}
+        onClick={() => setTab('suppliers')}
+      >
+        Nhà cung cấp
+      </button>
+    </div>
+    {tab === 'locations' ? <LocationCatalog csrfToken={csrfToken} /> : <SupplierManagement csrfToken={csrfToken} />}
   </>
 }
 
