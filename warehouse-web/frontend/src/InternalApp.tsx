@@ -642,15 +642,15 @@ export default function InternalApp() {
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!session) return
-    const cleanEmail = username.trim()
-    if (!cleanEmail.toLowerCase().endsWith('@gmail.com') || cleanEmail.toLowerCase() === '@gmail.com') {
-      setMessage('Vui lòng đăng nhập bằng tài khoản Gmail (@gmail.com).')
+    const cleanId = username.trim()
+    if (!cleanId) {
+      setMessage('Vui lòng nhập tên đăng nhập hoặc email.')
       return
     }
     setBusy(true)
     setMessage('')
     try {
-      const response = await fetch('/api/admin/login/', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': session.csrf_token }, body: JSON.stringify({ username: cleanEmail, password }) })
+      const response = await fetch('/api/admin/login/', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': session.csrf_token }, body: JSON.stringify({ username: cleanId, password }) })
       if (!response.ok) throw new Error(await readError(response))
       setSession(await response.json() as Session)
       setPassword('')

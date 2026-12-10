@@ -137,28 +137,24 @@ def admin_login(request):
 
     raw_id = credentials["username"].strip()
     password = credentials["password"]
-    ua = request.META.get("HTTP_USER_AGENT", "")
-    is_internal_sync = raw_id == "demo_admin" and ua.startswith("Python-urllib")
+    if not raw_id:
+        return JsonResponse({"detail": "Vui lòng nhập tên đăng nhập hoặc email."}, status=400)
 
-    if not is_internal_sync:
-        if not raw_id.lower().endswith("@gmail.com") or "@" not in raw_id or raw_id.lower() == "@gmail.com":
-            return JsonResponse(
-                {"detail": "Vui lòng đăng nhập bằng tài khoản Gmail (@gmail.com)."},
-                status=400,
-            )
-        UserModel = get_user_model()
+    UserModel = get_user_model()
+    if "@" in raw_id:
         matched = UserModel.objects.filter(email__iexact=raw_id, is_active=True).order_by("id").first()
         if matched is None:
-            return JsonResponse({"detail": "Tài khoản Gmail hoặc mật khẩu không hợp lệ."}, status=401)
+            return JsonResponse({"detail": "Tài khoản hoặc mật khẩu không hợp lệ."}, status=401)
         auth_data = {"username": matched.get_username(), "password": password}
     else:
-        auth_data = {"username": raw_id, "password": password}
+        matched = UserModel.objects.filter(username__iexact=raw_id, is_active=True).order_by("id").first()
+        auth_data = {"username": matched.get_username() if matched else raw_id, "password": password}
 
     form = AuthenticationForm(request, data=auth_data)
     if not form.is_valid() or not StaffProfileGrant.objects.filter(
         user=form.get_user()
     ).exists():
-        return JsonResponse({"detail": "Tài khoản Gmail hoặc mật khẩu không hợp lệ."}, status=401)
+        return JsonResponse({"detail": "Tài khoản hoặc mật khẩu không hợp lệ."}, status=401)
     login(request, form.get_user())
     profiles = _profiles(form.get_user())
     return JsonResponse(

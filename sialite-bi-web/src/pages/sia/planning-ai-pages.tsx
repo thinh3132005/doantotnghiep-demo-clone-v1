@@ -989,10 +989,10 @@ export function SIAReplenishmentPage() {
                         }
                         className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40"
                       >
-                        <td className="font-mono font-semibold whitespace-nowrap">
+                        <td className="font-mono text-[11px] font-semibold whitespace-nowrap">
                           {rp.location_code} · {rp.supplier_code}
                         </td>
-                        <td className="max-w-[220px]">
+                        <td className="max-w-[180px] text-[11.5px]">
                           <strong className="font-mono">{rp.sku}</strong> —{" "}
                           <span className="me-1">{rp.product_name}</span>
                           <Badge color="light" size="sm">
