@@ -2116,14 +2116,14 @@ export function SIAAdminSettingsPage() {
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
-                        <th className="px-2.5 py-2.5 text-start">
+                        <th className="px-2 py-2.5 text-start">
                           Nhân sự & Tài khoản
                         </th>
-                        <th className="px-2.5 py-2.5 text-start">
+                        <th className="px-2 py-2.5 text-start">
                           Vai trò & Cửa hàng (RLS)
                         </th>
-                        <th className="px-2.5 py-2.5 text-center">Trạng thái</th>
-                        <th className="px-2.5 py-2.5 text-end">Thao tác</th>
+                        <th className="px-2 py-2.5 text-center">Trạng thái</th>
+                        <th className="px-2 py-2.5 text-end">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -2143,8 +2143,8 @@ export function SIAAdminSettingsPage() {
                                 : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
                             }`}
                           >
-                            <td className="max-w-[205px] px-2.5 py-2.5">
-                              <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                            <td className="max-w-[165px] px-2 py-2.5">
+                              <div className="flex items-center gap-1 font-semibold text-slate-900 dark:text-white">
                                 <span className="truncate">
                                   {u.full_name || u.username}
                                 </span>
@@ -2162,7 +2162,7 @@ export function SIAAdminSettingsPage() {
                                 {u.email ? ` · ${u.email}` : ""}
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5">
+                            <td className="px-2 py-2.5">
                               <div className="font-medium text-slate-800 dark:text-slate-100">
                                 {u.role_label}
                               </div>
@@ -2194,7 +2194,7 @@ export function SIAAdminSettingsPage() {
                                 )}
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
+                            <td className="px-2 py-2.5 text-center whitespace-nowrap">
                               <Badge
                                 color={u.is_active ? "success" : "error"}
                                 size="sm"
@@ -2203,7 +2203,7 @@ export function SIAAdminSettingsPage() {
                               </Badge>
                             </td>
                             <td
-                              className="px-2.5 py-2.5 text-end whitespace-nowrap"
+                              className="px-2 py-2.5 text-end whitespace-nowrap"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center gap-1">
