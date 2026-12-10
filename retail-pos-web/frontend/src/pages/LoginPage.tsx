@@ -19,6 +19,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useI18n } from "../i18n/I18nContext";
 import { apiRequest } from "../api/client";
 import { APP_VERSION } from "../version";
 
@@ -54,6 +55,7 @@ const ROLE_OPTIONS: Array<{
 
 export function LoginPage({ onGoRegister }: LoginPageProps) {
   const { login, storeInfo } = useAuth();
+  const { locale, setLocale } = useI18n();
   const [mode, setMode] = useState<AuthMode>("login");
   const [loginRole, setLoginRole] = useState<LoginRole>("owner");
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
@@ -260,7 +262,27 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
 
       {/* Right half: Clean full-height white login workspace */}
       <main className="flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-16 bg-white">
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-between gap-3">
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold" data-no-i18n="true">
+            <button
+              type="button"
+              onClick={() => setLocale("vi")}
+              className={`px-2 py-1 rounded-md transition ${
+                locale === "vi" ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              VI
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale("en")}
+              className={`px-2 py-1 rounded-md transition ${
+                locale === "en" ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              EN
+            </button>
+          </div>
           <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span className="w-2 h-2 rounded-full bg-teal-600" />
             <span data-no-i18n="true">{storeInfo.store_name}</span>
@@ -564,8 +586,9 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
         </div>
 
         <footer className="text-center text-xs text-slate-400">
-          © RetailPro · Hệ thống Quản lý Bán hàng &amp; Kho ·{" "}
-          <span className="font-mono" data-no-i18n="true">v{APP_VERSION}</span>
+          <span data-no-i18n="true">© RetailPro · </span>
+          <span>Hệ thống Quản lý Bán hàng &amp; Kho</span>
+          <span className="font-mono" data-no-i18n="true"> · v{APP_VERSION}</span>
         </footer>
       </main>
     </div>

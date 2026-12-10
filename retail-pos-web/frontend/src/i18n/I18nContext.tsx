@@ -189,7 +189,7 @@ function syncTextNode(node: Text, locale: Locale) {
   } else {
     const orig = originalTextMap.get(node);
     if (orig !== undefined) {
-      if (orig !== current && !VI_DIACRITIC_RE.test(current)) {
+      if (orig !== current) {
         node.nodeValue = orig;
       }
       originalTextMap.delete(node);
@@ -233,7 +233,7 @@ function syncElementAttrs(el: Element, locale: Locale) {
         }
       }
     } else if (stored && attr in stored) {
-      if (stored[attr] !== val && !VI_DIACRITIC_RE.test(val)) {
+      if (stored[attr] !== val) {
         el.setAttribute(attr, stored[attr]);
       }
       delete stored[attr];
