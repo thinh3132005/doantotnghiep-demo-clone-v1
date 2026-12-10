@@ -103,9 +103,8 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
         <div className="login-form-emblem" aria-hidden="true">
           <span className="login-brand-mark"><span /><span /><span /><span /></span>
         </div>
-        <p className="login-form-eyebrow">DÀNH CHO NHÂN VIÊN</p>
-        <h2 id="login-title">Chào mừng trở lại</h2>
-        <p className="login-form-description">Đăng nhập để tiếp tục công việc trong khu vực được phân quyền của bạn.</p>
+        <h2 id="login-title">Đăng nhập hệ thống Kho</h2>
+        <p className="login-form-description">Sử dụng tài khoản Gmail (@gmail.com) được phân quyền để tiếp tục công việc.</p>
 
         {message && <div className="login-error" role="alert">
           <span className="login-error-icon" aria-hidden="true">!</span>
@@ -114,8 +113,8 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
 
         <form onSubmit={onSubmit} aria-busy={busy}>
           <div className="login-field">
-            <label htmlFor="staff-username">Tên đăng nhập</label>
-            <input id="staff-username" name="username" type="text" value={username} onChange={event => onUsername(event.target.value)} autoComplete="username" placeholder="Nhập tên đăng nhập" required />
+            <label htmlFor="staff-username">Email Gmail</label>
+            <input id="staff-username" name="username" type="email" value={username} onChange={event => onUsername(event.target.value)} autoComplete="email" placeholder="example@gmail.com" required />
           </div>
           <div className="login-field">
             <label htmlFor="staff-password">Mật khẩu</label>
