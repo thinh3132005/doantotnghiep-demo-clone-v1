@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app import warehouse_sync as wh
 from app.models import Category, Customer, Invoice, InvoiceItem, Product, ReturnOrder, User
 from app.security import require_store_owner
 
@@ -33,7 +34,7 @@ def get_dashboard_summary(
 
     today_returns = db.scalar(
         select(func.coalesce(func.sum(ReturnOrder.refund_amount), 0.0)).where(
-            ReturnOrder.owner_id == oid, ReturnOrder.created_at >= today_start
+            ReturnOrder.owner_id == oid, ReturnOrder.status == "COMPLETED", ReturnOrder.created_at >= today_start
         )
     ) or 0.0
 
@@ -53,6 +54,7 @@ def get_dashboard_summary(
         .options(joinedload(Product.category))
         .where(Product.owner_id == oid, Product.is_active.is_(True))
     ).all()
+    all_products = wh.with_stock(oid, all_products)
     low_stock_products = [
         {
             "id": p.id,

@@ -139,6 +139,8 @@ class Invoice(Base):
     customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
     cashier_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     subtotal: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    redeemed_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    earned_points: Mapped[int | None] = mapped_column(Integer, nullable=True)
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     total_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     paid_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)

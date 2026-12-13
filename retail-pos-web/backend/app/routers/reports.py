@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app import warehouse_sync as wh
 from app.models import Customer, Invoice, InvoiceItem, Product, ReturnOrder, Supplier, User
 from app.security import require_store_owner
 
@@ -45,7 +46,7 @@ def _build_report_data(db: Session, owner_id: int, dt_from: datetime, dt_to: dat
 
     returns = db.scalars(
         select(ReturnOrder).where(
-            ReturnOrder.owner_id == owner_id,
+            ReturnOrder.owner_id == owner_id, ReturnOrder.status == "COMPLETED",
             ReturnOrder.created_at >= dt_from,
             ReturnOrder.created_at <= dt_to,
         )
@@ -117,6 +118,7 @@ def _build_report_data(db: Session, owner_id: int, dt_from: datetime, dt_to: dat
         .where(Product.owner_id == owner_id)
         .order_by(Product.stock_qty.asc())
     ).all()
+    products = sorted(wh.with_stock(owner_id, products), key=lambda p:p.stock_qty)
     inventory_value = sum(p.stock_qty * p.cost_price for p in products)
     retail_value = sum(p.stock_qty * p.sale_price for p in products)
 

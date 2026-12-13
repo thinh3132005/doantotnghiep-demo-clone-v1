@@ -1,0 +1,104 @@
+﻿.invoice-board button:not(:disabled),
+.invoice-board select {
+  cursor: pointer;
+}
+.invoice-board td,
+.invoice-board th {
+  padding-inline: 0.8rem;
+}
+.invoice-board th {
+  white-space: nowrap;
+}
+.invoice-board td {
+  overflow-wrap: anywhere;
+}
+.invoice-board td:last-child button {
+  min-width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+}
+.invoice-board {
+  container-type: inline-size;
+}
+@container (max-width: 900px) {
+  .invoice-grid table,
+  .invoice-grid tbody {
+    display: block;
+  }
+  .invoice-grid thead {
+    display: none;
+  }
+  .invoice-grid tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 0.8rem;
+    gap: 0.5rem;
+    border-top: 1px solid #e2e8f0;
+  }
+  .invoice-grid td {
+    display: block;
+    padding: 0;
+    text-align: left;
+    font-size: 13px;
+  }
+  .invoice-grid td:nth-child(2),
+  .invoice-grid td:nth-child(4),
+  .invoice-grid td:nth-child(6) {
+    text-align: right;
+  }
+  .invoice-grid td:nth-child(6) > div {
+    align-items: flex-end;
+  }
+  .invoice-grid td:last-child {
+    grid-column: 1/-1;
+    text-align: right;
+  }
+  .invoice-grid td:last-child button {
+    min-width: 40px;
+    min-height: 38px;
+    background: white;
+    border: 1px solid #e2e8f0;
+  }
+  .invoice-grid td:nth-child(3)::before {
+    content: "Thu ngân · ";
+    color: #64748b;
+  }
+  .return-grid td:nth-child(3)::before {
+    content: "Khách · ";
+  }
+  .return-grid td:nth-child(4) {
+    grid-column: 1/-1;
+    text-align: left;
+  }
+  .return-grid td:last-child::before {
+    content: "Tiền hoàn · ";
+  }
+}
+
+@media screen and (max-width: 639px) {
+  .invoice-board > header { gap: 8px; }
+  .invoice-board > header h1 { display: none; }
+  .invoice-board > header p { font-size: 12px; }
+  .invoice-board .sale-stats { gap: 6px; }
+  .sale-stats > div { border-radius: 12px; padding: 8px; }
+  .sale-stats > div > div:first-child { gap: 5px; }
+  .sale-stats > div > div:first-child span { padding: 3px; }
+  .sale-stats > div > div:last-child { font-size: 15px; margin-top: 2px; line-height: 1.3; }
+  .invoice-board section nav { padding-inline: 10px; column-gap: 10px; }
+  .invoice-board section nav button { padding-block: 7px; font-size: 12px; }
+  .invoice-search { padding: 10px; }
+  .invoice-search label { flex: 1 1 0; min-width: 0; padding-block: 0; }
+  .invoice-search input { min-width: 0; }
+  .invoice-board .invoice-grid td:first-child { grid-column: 1/-1; text-align: left; }
+  .invoice-board .invoice-grid td:first-child button { text-align: left; min-height: 36px; }
+  .invoice-board .invoice-grid td:nth-child(2) { text-align: left; }
+  .invoice-board .invoice-grid td:nth-child(3) { text-align: right; }
+  .invoice-board .invoice-grid:not(.return-grid) td:nth-child(4) { text-align: left; }
+  .invoice-board .invoice-grid:not(.return-grid) td:nth-child(5) { text-align: right; font-size: 15px; }
+  .invoice-board .invoice-grid:not(.return-grid) td:nth-child(6) > div { align-items: flex-start; }
+  .invoice-board .invoice-grid:not(.return-grid) td:last-child button {
+    display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+    padding-inline: 12px; font-weight: 600; color: #115e59;
+  }
+}

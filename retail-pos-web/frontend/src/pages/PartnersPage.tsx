@@ -1,3 +1,5 @@
+import "./Members.css";
+import { MemberDetail, MemberSummary } from "../components/MemberRewards";
 import React, { useEffect, useState } from "react";
 import { Plus, Search, Users, Truck, Wallet, Pencil } from "lucide-react";
 import { apiRequest } from "../api/client";
@@ -42,26 +44,30 @@ export function PartnersPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<"CASH" | "TRANSFER" | "CARD">("CASH");
 
+  const [onlyEligible,setOnlyEligible]=useState(false);
+  const [detail,setDetail]=useState<number|null>(null);
+  const [loadError,setLoadError]=useState(false);
+  const version=React.useRef(0);
+  const selected=customers.find(c=>c.id===detail);
+  const candidates=customers.filter(c=>!onlyEligible||c.points>=10);
+  const segmentOf=(c:Customer)=>aiSegments?.segments_by_customer_id?.[String(c.id)];
+  const inGroup=(customer:Customer, group:CustomerSegmentKey)=>{
+    const entry=segmentOf(customer);
+    return group==="AT_RISK" ? entry?.segment==="AT_RISK" : entry?.tier===group;
+  };
+  const count=(group:CustomerSegmentKey)=>candidates.filter(c=>inGroup(c,group)).length;
   const load = async () => {
+    const id=++version.current;
     const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
-    if (staffMode) {
-      const [c, seg] = await Promise.all([
+    try {
+      const [c,s,seg]=await Promise.all([
         apiRequest<Customer[]>(`/api/customers${q}`),
-        apiRequest<AiCustomerSegmentsResponse>("/api/ai/customer-segments").catch(() => null),
+        staffMode ? [] : apiRequest<Supplier[]>(`/api/suppliers${q}`),
+        apiRequest<AiCustomerSegmentsResponse>("/api/ai/customer-segments").catch(()=>null),
       ]);
-      setCustomers(c);
-      setSuppliers([]);
-      setAiSegments(seg);
-      return;
-    }
-    const [c, s, seg] = await Promise.all([
-      apiRequest<Customer[]>(`/api/customers${q}`),
-      apiRequest<Supplier[]>(`/api/suppliers${q}`),
-      apiRequest<AiCustomerSegmentsResponse>("/api/ai/customer-segments").catch(() => null),
-    ]);
-    setCustomers(c);
-    setSuppliers(s);
-    setAiSegments(seg);
+      if(id!==version.current)return;
+      setCustomers(c);setSuppliers(s);setAiSegments(seg);setLoadError(false);
+    } catch { if(id===version.current)setLoadError(true); }
   };
 
   useEffect(() => {
@@ -71,7 +77,8 @@ export function PartnersPage() {
   }, [staffMode, tab]);
 
   useEffect(() => {
-    load();
+    const timer=setTimeout(load,200);
+    return ()=>{clearTimeout(timer);version.current++};
   }, [search]);
 
   useLiveSync(load, 8000);
@@ -211,16 +218,19 @@ export function PartnersPage() {
 
       {tab === "customers" && (
         <div className="space-y-3">
+          <MemberSummary customers={customers} only={onlyEligible} onFilter={()=>setOnlyEligible(v=>!v)} />
+          {selected && <MemberDetail key={selected.id} customer={selected} segment={segmentOf(selected)} close={()=>setDetail(null)} />}
+          {loadError && <p role="alert" className="text-rose-700">Chưa cập nhật được danh sách khách hàng.</p>}
           {aiSegments && (
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { key: "ALL", label: "Tất cả", count: customers.length },
-                  { key: "VIP", label: "Khách VIP", count: aiSegments.segment_counts.VIP || 0 },
-                  { key: "LOYAL", label: "Trung thành", count: aiSegments.segment_counts.LOYAL || 0 },
-                  { key: "POTENTIAL", label: "Tiềm năng", count: aiSegments.segment_counts.POTENTIAL || 0 },
-                  { key: "AT_RISK", label: "Cần chăm sóc", count: aiSegments.segment_counts.AT_RISK || 0 },
-                  { key: "NEW", label: "Khách mới", count: aiSegments.segment_counts.NEW || 0 },
+                  { key: "ALL", label: "Tất cả", count: candidates.length },
+                  { key: "VIP", label: "Khách VIP", count: count("VIP") },
+                  { key: "LOYAL", label: "Trung thành", count: count("LOYAL") },
+                  { key: "POTENTIAL", label: "Tiềm năng", count: count("POTENTIAL") },
+                  { key: "AT_RISK", label: "Cần chăm sóc", count: count("AT_RISK") },
+                  { key: "NEW", label: "Khách mới", count: count("NEW") },
                 ] as const
               ).map((pill) => {
                 const active = segFilter === pill.key;
@@ -245,26 +255,26 @@ export function PartnersPage() {
             </div>
           )}
 
+          {aiSegments && count("AT_RISK")>0 && <p className="text-xs text-slate-500">“Cần chăm sóc” gồm khách thuộc các hạng trên đã quá 45 ngày chưa quay lại.</p>}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto member-list">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
                     <th className="text-left px-4 py-3 font-semibold">Mã / Khách hàng</th>
                     <th className="text-left px-4 py-3 font-semibold">Liên hệ</th>
                     <th className="text-left px-4 py-3 font-semibold">Hạng khách</th>
-                    <th className="text-right px-4 py-3 font-semibold">Điểm</th>
-                    <th className="text-right px-4 py-3 font-semibold">Tổng mua</th>
+                    <th className="text-right px-4 py-3 font-semibold">Điểm &amp; quy đổi</th>
+                    <th className="text-right px-4 py-3 font-semibold">Mua sau trả</th>
                     <th className="text-right px-4 py-3 font-semibold">Công nợ</th>
                     <th className="text-right px-4 py-3 font-semibold">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {(() => {
-                    const filteredCustomers = customers.filter((c) => {
-                      if (segFilter === "ALL") return true;
-                      const seg = aiSegments?.segments_by_customer_id?.[String(c.id)]?.segment || "NEW";
-                      return seg === segFilter;
+                    const filteredCustomers = candidates.filter((c) => {
+                      if (!aiSegments || segFilter === "ALL") return true;
+                      return inGroup(c,segFilter);
                     });
                     if (filteredCustomers.length === 0) {
                       return (
@@ -277,8 +287,8 @@ export function PartnersPage() {
                     }
                     const badgeClasses: Record<CustomerSegmentKey, string> = {
                       VIP: "bg-teal-50 text-teal-800 border-teal-200",
-                      LOYAL: "bg-slate-100 text-slate-800 border-slate-200",
-                      POTENTIAL: "bg-slate-50 text-slate-700 border-slate-200",
+                      LOYAL: "bg-indigo-50 text-indigo-800 border-indigo-200",
+                      POTENTIAL: "bg-sky-50 text-sky-700 border-sky-200",
                       AT_RISK: "bg-amber-50 text-amber-800 border-amber-200",
                       NEW: "bg-slate-50 text-slate-600 border-slate-200",
                     };
@@ -291,16 +301,11 @@ export function PartnersPage() {
                     };
                     return filteredCustomers.map((c) => {
                       const seg = aiSegments?.segments_by_customer_id?.[String(c.id)];
-                      const tierLabel = seg
-                        ? seg.segment === "AT_RISK"
-                          ? "Cần chăm sóc"
-                          : seg.segment_label
-                        : c.group_name;
                       return (
                         <tr key={c.id} className="hover:bg-slate-50">
                           <td className="px-4 py-3">
-                            <div className="font-semibold text-slate-900">{c.name}</div>
-                            <div className="text-xs text-slate-400">{c.code} · {c.group_name}</div>
+                            <button className="text-left font-semibold text-teal-800 hover:underline" onClick={()=>setDetail(c.id)}>{c.name}</button>
+                            <div className="text-xs text-slate-400">{c.code}</div>
                           </td>
                           <td className="px-4 py-3 text-xs text-slate-600">
                             <div>{c.phone || "—"}</div>
@@ -312,12 +317,13 @@ export function PartnersPage() {
                                 <span
                                   title={seg.action_hint}
                                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium border ${
-                                    badgeClasses[seg.segment] || badgeClasses.NEW
+                                    badgeClasses[seg.tier] || badgeClasses.NEW
                                   }`}
                                 >
-                                  <span className={`w-1.5 h-1.5 rounded-full ${dotClasses[seg.segment] || dotClasses.NEW}`} />
-                                  {tierLabel}
+                                  <span className={`w-1.5 h-1.5 rounded-full ${dotClasses[seg.tier] || dotClasses.NEW}`} />
+                                  {seg.tier_label}
                                 </span>
+                                {seg.segment==="AT_RISK" && <div className="text-xs text-amber-700">Cần chăm sóc</div>}
                                 <p className="text-[11px] text-slate-500 tabular-nums">
                                   {seg.frequency > 0
                                     ? `${seg.frequency} đơn · ${
@@ -328,12 +334,18 @@ export function PartnersPage() {
                               </div>
                             ) : (
                               <span className="inline-flex px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700">
-                                {c.group_name}
+                                Chưa có phân loại
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-right font-semibold text-teal-700 tabular-nums">{c.points}</td>
-                          <td className="px-4 py-3 text-right font-medium tabular-nums">{formatVND(c.total_spent)}</td>
+                          <td className="px-4 py-3 text-right font-semibold text-teal-700 tabular-nums">
+                            <button onClick={()=>setDetail(c.id)} className="text-right hover:underline">
+                              {c.points} điểm
+                              <span className="block text-xs font-normal text-slate-500">{c.points<10?`Thiếu ${10-c.points} điểm`:`Tối đa ${formatVND(Math.floor(c.points/10)*1000)}`}</span>
+                              <span className="block text-xs">Xem chi tiết ›</span>
+                            </button>
+                          </td>
+                          <td className="px-4 py-3 text-right font-medium tabular-nums">{seg?formatVND(seg.monetary):"—"}</td>
                           <td
                             className={`px-4 py-3 text-right font-bold tabular-nums ${
                               c.debt > 0 ? "text-rose-700" : "text-slate-500"
@@ -479,7 +491,7 @@ export function PartnersPage() {
               <input value={custForm.phone} onChange={(e) => setCustForm({ ...custForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nhóm khách</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nhóm tự chọn (không ảnh hưởng hạng)</label>
               <select value={custForm.group_name} onChange={(e) => setCustForm({ ...custForm, group_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
                 <option>Khách lẻ</option>
                 <option>Khách thân thiết</option>

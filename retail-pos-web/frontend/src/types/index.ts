@@ -82,6 +82,8 @@ export interface InvoiceItem {
 }
 
 export interface Invoice {
+  redeemed_points?: number;
+  earned_points?: number | null;
   id: number;
   code: string;
   customer_id?: number | null;
@@ -111,7 +113,7 @@ export interface ReturnItem {
   quantity: number;
   unit_price: number;
   line_total: number;
-  condition?: "SELLABLE" | "QUARANTINED";
+  condition?: "SELLABLE" | "QUARANTINED" | "PENDING" | "MIXED";
 }
 
 export interface ReturnOrder {
@@ -298,6 +300,9 @@ export interface AiCustomerSegment {
   name: string;
   segment: CustomerSegmentKey;
   segment_label: string;
+  tier: CustomerSegmentKey;
+  tier_label: string;
+  peer_count: number | null;
   tone: "emerald" | "teal" | "sky" | "amber" | "slate";
   recency_days: number;
   frequency: number;

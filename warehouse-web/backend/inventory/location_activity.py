@@ -7,6 +7,16 @@ def require_active_locations(location_ids):
     ids = sorted(set(location_ids))
     if not ids:
         return
+    if connection.vendor == "sqlite":
+        # SQLite serializes writes for the whole database, without FOR KEY SHARE.
+        from .models import StockLocation
+        rows = list(StockLocation.objects.filter(pk__in=ids).values_list("code", "is_active"))
+        if len(rows) != len(ids):
+            raise ValidationError("Không tìm thấy điểm tồn.")
+        for code, active in rows:
+            if not active:
+                raise ValidationError(f"Điểm tồn {code} đã ngừng hoạt động.")
+        return
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT id, code, is_active FROM inventory_stocklocation "

@@ -45,6 +45,10 @@ def _ensure_extra_columns() -> None:
     if insp.has_table("invoices"):
         icols = {c["name"] for c in insp.get_columns("invoices")}
         with engine.begin() as conn:
+            if "redeemed_points" not in icols:
+                conn.execute(text("ALTER TABLE invoices ADD COLUMN redeemed_points INTEGER NOT NULL DEFAULT 0"))
+            if "earned_points" not in icols:
+                conn.execute(text("ALTER TABLE invoices ADD COLUMN earned_points INTEGER"))
             if "event_id" not in icols:
                 conn.execute(text("ALTER TABLE invoices ADD COLUMN event_id VARCHAR(128)"))
             if "transfer_verified" not in icols:
@@ -54,6 +58,10 @@ def _ensure_extra_columns() -> None:
         with engine.begin() as conn:
             if "event_id" not in rcols:
                 conn.execute(text("ALTER TABLE return_orders ADD COLUMN event_id VARCHAR(128)"))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_return_owner_event "
+                "ON return_orders(owner_id, event_id) WHERE event_id IS NOT NULL AND event_id <> ''"
+            ))
             if "refund_status" not in rcols:
                 conn.execute(text("ALTER TABLE return_orders ADD COLUMN refund_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'"))
             if "refund_ref" not in rcols:

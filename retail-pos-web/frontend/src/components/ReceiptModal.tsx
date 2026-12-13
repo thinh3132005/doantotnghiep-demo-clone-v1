@@ -70,9 +70,12 @@ export function ReceiptModal({ invoice, onClose }: ReceiptModalProps) {
             <span className="text-slate-500">Tổng tiền hàng:</span>
             <span>{formatVND(invoice.subtotal)}</span>
           </div>
+          {invoice.customer_id && invoice.earned_points != null && invoice.status === "COMPLETED" && (
+            <div className="flex justify-between"><span>Điểm tích khi mua</span><span>+{invoice.earned_points}</span></div>
+          )}
           {invoice.discount_amount > 0 && (
             <div className="flex justify-between text-amber-700">
-              <span>Giảm giá:</span>
+              <span>{invoice.redeemed_points ? `Đổi điểm · DIEM${invoice.redeemed_points}` : "Giảm giá:"}</span>
               <span>-{formatVND(invoice.discount_amount)}</span>
             </div>
           )}

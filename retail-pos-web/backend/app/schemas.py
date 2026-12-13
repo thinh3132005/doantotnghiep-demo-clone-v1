@@ -241,6 +241,7 @@ class InvoiceItemIn(BaseModel):
 
 
 class InvoiceCreate(BaseModel):
+    redeem_points: int = Field(default=0, ge=0, strict=True)
     customer_id: int | None = None
     items: list[InvoiceItemIn] = Field(min_length=1)
     discount_amount: float = Field(default=0, ge=0)
@@ -267,6 +268,8 @@ class InvoiceItemOut(BaseModel):
 
 
 class InvoiceOut(BaseModel):
+    redeemed_points: int = 0
+    earned_points: int | None = None
     id: int
     code: str
     customer_id: int | None = None
@@ -295,6 +298,7 @@ class ReturnItemIn(BaseModel):
 
 
 class ReturnOrderCreate(BaseModel):
+    expected_return_count: int = Field(default=0, ge=0)
     invoice_id: int
     items: list[ReturnItemIn] = Field(min_length=1)
     reason: str | None = None

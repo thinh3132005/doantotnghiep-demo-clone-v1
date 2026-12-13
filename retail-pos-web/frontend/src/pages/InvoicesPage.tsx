@@ -1,5 +1,20 @@
+﻿import "./InvoicesPage.css";
 import React, { useEffect, useState } from "react";
-import { Search, Printer, RotateCcw, Ban, Receipt, Undo2, ShieldAlert } from "lucide-react";
+import {
+  SlidersHorizontal,
+  CalendarDays,
+  Wallet,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Search,
+  Printer,
+  RotateCcw,
+  LockKeyhole,
+  Receipt,
+  Undo2,
+  ShieldAlert,
+} from "lucide-react";
 import { apiRequest } from "../api/client";
 import type { AiOrderAnomaliesResponse, Invoice, ReturnOrder } from "../types";
 import { formatDateTime, formatVND, PAYMENT_LABELS, REFUND_STATUS_LABELS } from "../utils/format";
@@ -7,17 +22,16 @@ import { useLiveSync } from "../utils/useLiveSync";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { Modal } from "../components/Modal";
 import { useToast } from "../components/Toast";
-import { useAuth } from "../context/AuthContext";
 
 export function InvoicesPage() {
-  const { user } = useAuth();
   const { showToast } = useToast();
-  const canCancel = user && ["ADMIN", "MANAGER"].includes(user.role);
 
   const [tab, setTab] = useState<"invoices" | "returns">("invoices");
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [point, setPoint] = useState("");
   const [returns, setReturns] = useState<ReturnOrder[]>([]);
   const [search, setSearch] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const [anomalies, setAnomalies] = useState<AiOrderAnomaliesResponse | null>(null);
   const [anomaliesOnly, setAnomaliesOnly] = useState(false);
@@ -26,42 +40,219 @@ export function InvoicesPage() {
   const [returnSource, setReturnSource] = useState<Invoice | null>(null);
   const [returnQtyMap, setReturnQtyMap] = useState<Record<number, number>>({});
   const [returnCondMap, setReturnCondMap] = useState<Record<number, "SELLABLE" | "QUARANTINED">>({});
-  const [returnRefundStatus, setReturnRefundStatus] = useState<"PENDING" | "REFUNDED" | "RECONCILE">("PENDING");
+  const [returnRefundStatus, setReturnRefundStatus] = useState<"PENDING" | "REFUNDED" | "RECONCILE">(
+    "PENDING",
+  );
   const [returnRefundRef, setReturnRefundRef] = useState("");
   const [returnReason, setReturnReason] = useState("");
 
+  const [period, setPeriod] = useState("all");
+  const [payment, setPayment] = useState("");
+  const [staff, setStaff] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
+  const [riskId, setRiskId] = useState<number | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<Set<number> | null>(null);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const version = React.useRef(0);
   const load = async () => {
-    const params = new URLSearchParams();
-    if (search.trim()) params.set("search", search.trim());
-    if (statusFilter) params.set("status", statusFilter);
-    const [invs, rets, anom] = await Promise.all([
-      apiRequest<Invoice[]>(`/api/invoices?${params.toString()}`),
-      apiRequest<ReturnOrder[]>("/api/returns"),
-      apiRequest<AiOrderAnomaliesResponse>("/api/ai/order-anomalies").catch(() => null),
-    ]);
-    setInvoices(invs);
-    setReturns(rets);
-    setAnomalies(anom);
-  };
-
-  useEffect(() => {
-    load();
-  }, [search, statusFilter]);
-
-  useLiveSync(load, 8000);
-
-  const handleCancel = async (inv: Invoice) => {
-    if (!confirm(`Hủy hóa đơn ${inv.code}? Tồn kho sẽ được hoàn lại tự động.`)) return;
+    const request = ++version.current;
     try {
-      await apiRequest(`/api/invoices/${inv.id}/cancel`, { method: "POST" });
-      showToast(`Đã hủy hóa đơn ${inv.code} và hoàn tồn kho`);
-      load();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Không thể hủy hóa đơn", "error");
+      const [sales, refunds, mode] = await Promise.all([
+        apiRequest<Invoice[]>("/api/invoices"),
+        apiRequest<ReturnOrder[]>("/api/returns"),
+        apiRequest<{ binding: { stock_location_code: string } | null }>("/api/integration/warehouse")
+          .catch((err: unknown) => {
+            // Local development may still be serving the previous standalone API.
+            if (import.meta.env.DEV && err instanceof Error && err.message === "Not Found")
+              return { binding: null };
+            throw err;
+          }),
+      ]);
+      if (request !== version.current) return;
+      setInvoices(sales);
+      setPoint(mode.binding?.stock_location_code || "");
+      setReturns(refunds);
+      setError(false);
+    } catch {
+      if (request === version.current) setError(true);
+    } finally {
+      if (request === version.current) setReady(true);
     }
   };
+  const loadRisk = async () => {
+    setAnomalies(await apiRequest<AiOrderAnomaliesResponse>("/api/ai/order-anomalies").catch(() => null));
+  };
+  useEffect(() => {
+    void load();
+    void loadRisk();
+  }, []);
+  useLiveSync(load, 15000);
+  useLiveSync(loadRisk, 60000);
+  const salesTab = tab === "invoices";
+  const needPhone = salesTab && /^\+?[\d -]{4,}$/.test(search.trim());
+  useEffect(() => {
+    if (!needPhone) return;
+    const controller = new AbortController();
+    const id = setTimeout(async () => {
+      try {
+        const data = await apiRequest<Invoice[]>(
+          "/api/invoices?search=" + encodeURIComponent(search.trim()),
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted) {
+          setMatches(new Set(data.map((i) => i.id)));
+          setQuery(search);
+          setSearchFailed(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearchFailed(true);
+          setMatches(null);
+          setQuery(search);
+        }
+      }
+    }, 300);
+    return () => {
+      clearTimeout(id);
+      controller.abort();
+    };
+  }, [search, needPhone, retry]);
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d");
+  const key = norm(search.trim());
+  const day = (d: Date) =>
+    [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join(
+      "-",
+    );
+  const now = new Date();
+  const start = new Date(now);
+  if (period === "week") start.setDate(now.getDate() - 6);
+  if (period === "month") start.setDate(1);
+  const min = period === "custom" ? from : period === "all" ? "" : day(start);
+  const max = period === "custom" ? to : period === "all" ? "" : day(now);
+  const invalid = !!(min && max && min > max);
+  const inPeriod = (s: string) => {
+    const d = day(new Date(s));
+    return (!min || d >= min) && (!max || d <= max);
+  };
+  const risk = (id: number) => anomalies?.anomalies_by_invoice_id?.[String(id)];
+  const selected = invoices.find((i) => i.id === riskId);
+  const sales = invoices.filter((i) => inPeriod(i.created_at));
+  const refunds = returns.filter((r) => inPeriod(r.created_at));
+  const byInvoice = new Map<number, ReturnOrder[]>();
+  for (const r of returns) {
+    const list = byInvoice.get(r.invoice_id) ?? [];
+    list.push(r);
+    byInvoice.set(r.invoice_id, list);
+  }
+  function remaining(inv: Invoice, it: Invoice["items"][number]) {
+    const items = (byInvoice.get(inv.id) ?? []).flatMap((r) => r.items);
+    return Math.max(
+      0,
+      it.quantity - items.reduce((n, r) => n + (r.product_id === it.product_id ? r.quantity : 0), 0),
+    );
+  }
+  const filtered = sales.filter(
+    (i) =>
+      (!payment || payment === i.payment_method) &&
+      (!staff || staff === i.cashier_name) &&
+      (!statusFilter || i.status === statusFilter) &&
+      (!anomaliesOnly || risk(i.id)) &&
+      (!key ||
+        norm(
+          [i.code, i.customer_name, ...i.items.map((it) => it.product_name + " " + it.sku)].join(" "),
+        ).includes(key) ||
+        (needPhone && search === query && matches?.has(i.id))),
+  );
+  const filteredReturns = refunds.filter(
+    (r) =>
+      (!statusFilter || statusFilter === (r.refund_status || "PENDING")) &&
+      (!key ||
+        norm(
+          [
+            r.code,
+            r.invoice_code,
+            r.customer_name,
+            r.refund_ref,
+            ...r.items.map((it) => it.product_name + " " + it.sku),
+          ].join(" "),
+        ).includes(key)),
+  );
+  const total = salesTab ? filtered.length : filteredReturns.length;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const current = Math.min(page, pages);
+  const offset = (current - 1) * size;
+  function clearFilters() {
+    setStaff("");
+    setSearch("");
+    setPayment("");
+    setStatusFilter("");
+    setAnomaliesOnly(false);
+    setPage(1);
+  }
+  function reset() {
+    clearFilters();
+    setPeriod("all");
+    setFrom("");
+    setTo("");
+  }
+  const alerts = sales.filter((i) => risk(i.id));
+  const completed = sales.filter((i) => i.status === "COMPLETED");
+  const money = (v: number) => v.toLocaleString("vi-VN") + " ₫";
+  const stats = [
+    {
+      label: "Hóa đơn hoàn thành",
+      value: completed.length,
+      icon: Receipt,
+      color: "bg-teal-50 text-teal-700",
+    },
+    {
+      label: "Giá trị trước trả hàng",
+      value: money(completed.reduce((v, i) => v + i.total_amount, 0)),
+      icon: Wallet,
+      color: "bg-blue-50 text-blue-700",
+    },
+    {
+      label: "Đã hoàn tiền",
+      value: money(refunds.reduce((v, r) => v + (r.refund_status === "REFUNDED" ? r.refund_amount : 0), 0)),
+      icon: Undo2,
+      color: "bg-violet-50 text-violet-700",
+    },
+    {
+      label: "Cảnh báo AI",
+      value: anomalies ? alerts.length : "—",
+      icon: ShieldAlert,
+      color: "bg-amber-50 text-amber-700",
+    },
+  ];
+  const field =
+    "min-w-0 rounded-lg border border-slate-200 bg-white px-3 h-10 text-sm text-slate-700 focus:outline-teal-600";
+  const empty = !ready
+    ? "Đang tải dữ liệu…"
+    : invalid
+      ? "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc."
+      : needPhone && query !== search
+        ? "Đang tìm kiếm…"
+        : error
+          ? "Không tải được dữ liệu."
+          : anomaliesOnly && !anomalies
+            ? "Chưa có dữ liệu phân tích."
+            : "Không tìm thấy kết quả phù hợp";
 
   const openReturnModal = (inv: Invoice) => {
+    setEventId(`ret-${inv.id}-${crypto.randomUUID()}`);
+    setReturnCount(byInvoice.get(inv.id)?.length ?? 0);
     setReturnSource(inv);
     const init: Record<number, number> = {};
     const condInit: Record<number, "SELLABLE" | "QUARANTINED"> = {};
@@ -78,43 +269,92 @@ export function InvoicesPage() {
     setReturnReason("");
   };
 
+  const changeReturnQty = (id: number, value: number, max: number) => {
+    setReturnQtyMap(prev => ({ ...prev, [id]: Math.max(0, Math.min(max, Math.trunc(value || 0))) }));
+  };
+
+  const items = Object.entries(returnQtyMap)
+    .filter(([, qty]) => qty > 0)
+    .map(([pid, qty]) => ({
+      product_id: Number(pid),
+      quantity: qty,
+      condition: returnCondMap[Number(pid)] || "SELLABLE",
+    }));
+  const [saving, setSaving] = useState(false);
+  const [returnCount, setReturnCount] = useState(0);
+  const stale = !!returnSource && (byInvoice.get(returnSource.id)?.length ?? 0) !== returnCount;
+  const [eventId, setEventId] = useState("");
+  const [preview, setPreview] = useState<{ key: string; amount?: number; points?: number; error?: string }>();
+  const previewKey =
+    returnSource && !stale && items.length
+      ? JSON.stringify({
+          invoice_id: returnSource.id,
+          items,
+          event_id: eventId,
+          expected_return_count: returnCount,
+        })
+      : "";
+  const quote = previewKey && preview?.key === previewKey ? preview : undefined;
+  useEffect(() => {
+    if (!previewKey) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await apiRequest<{ refund_amount: number; points_change: number }>(
+          "/api/returns/preview",
+          {
+            method: "POST",
+            body: previewKey,
+            signal: controller.signal,
+          },
+        );
+        if (!controller.signal.aborted)
+          setPreview({ key: previewKey, amount: result.refund_amount, points: result.points_change });
+      } catch (e) {
+        if (!controller.signal.aborted)
+          setPreview({
+            key: previewKey,
+            error: e instanceof Error ? e.message : "Không tính được tiền hoàn",
+          });
+      }
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [previewKey]);
   const handleCreateReturn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!returnSource) return;
-    const items = Object.entries(returnQtyMap)
-      .filter(([, qty]) => qty > 0)
-      .map(([pid, qty]) => ({
-        product_id: Number(pid),
-        quantity: qty,
-        condition: returnCondMap[Number(pid)] || "SELLABLE",
-      }));
-    if (items.length === 0) {
-      showToast("Vui lòng nhập số lượng cần trả ít nhất 1 sản phẩm", "error");
-      return;
-    }
+    if (!returnSource || saving || quote?.amount === undefined) return;
+    setSaving(true);
     try {
-      await apiRequest("/api/returns", {
+      await apiRequest(`/api/returns?expected_refund=${quote.amount}`, {
         method: "POST",
         body: JSON.stringify({
           invoice_id: returnSource.id,
           items,
           reason: returnReason || "Khách trả hàng tại quầy",
-          event_id: `ret-${returnSource.id}-${Date.now()}`,
-          refund_status: returnRefundStatus,
-          refund_ref: returnRefundRef.trim() || null,
+          event_id: eventId,
+          expected_return_count: returnCount,
+          refund_status: point ? "PENDING" : returnRefundStatus,
+          refund_ref: point ? null : returnRefundRef.trim() || null,
         }),
       });
-      showToast("Đã tạo hồ sơ trả hàng theo chuẩn v0.74 (hàng đạt nhập lại tồn, hàng cách ly tách riêng)");
+      showToast(point ? "Đã gửi phiếu cho Kho kiểm nhận" : "Đã tạo phiếu trả hàng");
       setReturnSource(null);
-      load();
+      void load();
+      void loadRisk();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Lỗi tạo phiếu trả hàng", "error");
+      void load();
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleUpdateRefundStatus = async (
     ret: ReturnOrder,
-    nextStatus: "PENDING" | "REFUNDED" | "RECONCILE"
+    nextStatus: "PENDING" | "REFUNDED" | "RECONCILE",
   ) => {
     try {
       await apiRequest(`/api/returns/${ret.id}/refund`, {
@@ -122,217 +362,341 @@ export function InvoicesPage() {
         body: JSON.stringify({ refund_status: nextStatus, refund_ref: ret.refund_ref || null }),
       });
       showToast(`Đã cập nhật trạng thái hoàn tiền cho ${ret.code}`);
-      load();
+      void load();
+      void loadRisk();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Lỗi cập nhật hoàn tiền", "error");
     }
   };
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">Hóa đơn & Trả hàng</h1>
-        <p className="text-sm text-slate-500">
-          Tra cứu lịch sử giao dịch bán hàng, in lại hóa đơn, hủy đơn hoặc xử lý trả hàng hoàn tiền
-        </p>
-      </div>
-
-      <div className="flex items-center gap-2 border-b border-slate-200">
-        <button
-          onClick={() => setTab("invoices")}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition ${
-            tab === "invoices" ? "border-teal-700 text-teal-800" : "border-transparent text-slate-500"
-          }`}
-        >
-          <Receipt className="w-4 h-4" />
-          Hóa đơn bán hàng ({invoices.length})
-        </button>
-        <button
-          onClick={() => setTab("returns")}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition ${
-            tab === "returns" ? "border-teal-700 text-teal-800" : "border-transparent text-slate-500"
-          }`}
-        >
-          <Undo2 className="w-4 h-4" />
-          Phiếu trả hàng ({returns.length})
-        </button>
-      </div>
-
-      {tab === "invoices" && (
-        <>
-          {anomalies && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                  <ShieldAlert className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
-                    <span>Giám sát hóa đơn bất thường</span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    Đã kiểm tra <strong>{anomalies.summary.total_checked}</strong> hóa đơn ·{" "}
-                    <strong className="text-rose-700">{anomalies.summary.high_risk_count} rủi ro cao</strong>,{" "}
-                    <strong className="text-amber-700">{anomalies.summary.medium_risk_count} cần kiểm tra</strong>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAnomaliesOnly((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                  anomaliesOnly
-                    ? "bg-rose-600 text-white border-rose-600 shadow-xs"
-                    : "bg-amber-50/80 text-amber-900 border-amber-200 hover:bg-amber-100"
-                }`}
-              >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                {anomaliesOnly
-                  ? `Đang lọc đơn bất thường (${anomalies.summary.flagged_count})`
-                  : `Chỉ xem đơn bất thường (${anomalies.summary.flagged_count})`}
-              </button>
-            </div>
-          )}
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap gap-3">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+    <div className="space-y-4 invoice-board">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Hóa đơn & Trả hàng</h1>
+          {ready && !error && <div className="text-xs font-medium text-teal-700 mt-1">{point ? "Kho liên kết · " + point : "Tồn kho tại POS"}</div>}
+          <p className="text-sm text-slate-600 mt-1 flex gap-1.5 items-center">
+            <LockKeyhole size={15} className="shrink-0 text-teal-700" />
+            Hóa đơn hoàn thành đã khóa. Khi khách trả hàng, chọn ↶ để lập phiếu trả.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 items-center">
+          {period === "custom" && (
+            <>
               <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm mã hóa đơn, tên hoặc SĐT khách hàng..."
-                className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-sm"
+                className={field}
+                aria-label="Từ ngày"
+                type="date"
+                value={from}
+                onChange={(e) => {
+                  setFrom(e.target.value);
+                  setPage(1);
+                }}
+              />{" "}
+              –{" "}
+              <input
+                className={field}
+                aria-label="Đến ngày"
+                type="date"
+                value={to}
+                onChange={(e) => {
+                  setTo(e.target.value);
+                  setPage(1);
+                }}
               />
-            </div>
+            </>
+          )}
+          <label className={field + " flex gap-2 items-center"}>
+            <CalendarDays size={16} className="text-teal-700" />
             <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+              aria-label="Thời gian"
+              value={period}
+              onChange={(e) => {
+                setPeriod(e.target.value);
+                setPage(1);
+              }}
             >
-              <option value="">Tất cả trạng thái</option>
-              <option value="COMPLETED">Hoàn thành</option>
-              <option value="CANCELLED">Đã hủy</option>
+              <option value="all">Tất cả thời gian</option>
+              <option value="today">Hôm nay</option>
+              <option value="week">7 ngày qua</option>
+              <option value="month">Tháng này</option>
+              <option value="custom">Tùy chọn</option>
             </select>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
-                    <th className="text-left px-4 py-3 font-semibold">Mã HĐ / Thời gian</th>
-                    <th className="text-left px-4 py-3 font-semibold">Khách hàng</th>
-                    <th className="text-left px-4 py-3 font-semibold">Thu ngân</th>
-                    <th className="text-left px-4 py-3 font-semibold">Thanh toán</th>
-                    <th className="text-right px-4 py-3 font-semibold">Tổng tiền</th>
-                    <th className="text-center px-4 py-3 font-semibold">Trạng thái &amp; AI</th>
-                    <th className="text-right px-4 py-3 font-semibold">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {invoices
-                    .filter((inv) => {
-                      if (!anomaliesOnly) return true;
-                      return Boolean(anomalies?.anomalies_by_invoice_id?.[String(inv.id)]);
-                    })
-                    .map((inv) => {
-                      const anom = anomalies?.anomalies_by_invoice_id?.[String(inv.id)];
-                      return (
-                        <tr
-                          key={inv.id}
-                          className={
-                            anom?.risk_level === "HIGH"
-                              ? "bg-rose-50/40 hover:bg-rose-50/70"
-                              : anom
-                              ? "bg-amber-50/30 hover:bg-amber-50/60"
-                              : "hover:bg-slate-50"
-                          }
-                        >
-                          <td className="px-4 py-3">
-                            <div className="font-semibold text-slate-900">{inv.code}</div>
-                            <div className="text-xs text-slate-400">{formatDateTime(inv.created_at)}</div>
-                            {anom && (
-                              <div className="mt-1 text-[11px] text-rose-700 font-medium max-w-[280px]">
-                                • {anom.reasons.join(" · ")}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-slate-800">{inv.customer_name}</td>
-                          <td className="px-4 py-3 text-slate-600 text-xs">{inv.cashier_name}</td>
-                          <td className="px-4 py-3 text-xs text-slate-600">
-                            {PAYMENT_LABELS[inv.payment_method] || inv.payment_method}
-                          </td>
-                          <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900">
-                            {formatVND(inv.total_amount)}
-                          </td>
-                          <td className="px-4 py-3 text-center">
-                            <div className="flex flex-col items-center gap-1">
-                              <span
-                                className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                                  inv.status === "COMPLETED"
-                                    ? "bg-emerald-50 text-emerald-700"
-                                    : "bg-rose-50 text-rose-700"
-                                }`}
-                              >
-                                {inv.status === "COMPLETED" ? "Hoàn thành" : "Đã hủy"}
-                              </span>
-                              {anom && (
-                                <span
-                                  title={anom.reasons.join("\n")}
-                                  className={`inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                    anom.risk_level === "HIGH"
-                                      ? "bg-rose-100 text-rose-800 border-rose-200"
-                                      : "bg-amber-100 text-amber-800 border-amber-200"
-                                  }`}
-                                >
-                                  <ShieldAlert className="w-3 h-3" />
-                                  {anom.risk_level === "HIGH" ? "AI: Rủi ro cao" : "AI: Cần kiểm tra"}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                onClick={() => setViewInvoice(inv)}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50"
-                                title="Xem & In hóa đơn"
-                              >
-                                <Printer className="w-4 h-4" />
-                              </button>
-                              {inv.status === "COMPLETED" && (
-                                <button
-                                  onClick={() => openReturnModal(inv)}
-                                  className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50"
-                                  title="Tạo phiếu trả hàng"
-                                >
-                                  <RotateCcw className="w-4 h-4" />
-                                </button>
-                              )}
-                              {inv.status === "COMPLETED" && canCancel && (
-                                <button
-                                  onClick={() => handleCancel(inv)}
-                                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50"
-                                  title="Hủy hóa đơn"
-                                >
-                                  <Ban className="w-4 h-4" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
+          </label>
+          <button
+            className={field + " hover:bg-teal-50"}
+            title="Làm mới"
+            aria-label="Làm mới"
+            onClick={() => {
+              void load();
+              void loadRisk();
+              setRetry((v) => v + 1);
+            }}
+          >
+            <RefreshCw size={16} />
+          </button>
+        </div>
+      </header>
+      {error && (
+        <p role="alert" className="text-rose-700">
+          Không thể cập nhật dữ liệu. Hãy thử làm mới.
+        </p>
+      )}
+      <div className="sale-stats grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {stats.map(({ label, value, color, icon: Icon }) => (
+          <div key={label} className="rounded-2xl border border-slate-200 bg-white shadow-xs p-3 sm:p-4">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-600">
+              <span className={"rounded-lg p-2 " + color}>
+                <Icon size={17} />
+              </span>
+              {label}
+            </div>
+            <div className="font-bold text-lg sm:text-2xl tracking-tight mt-2 tabular-nums wrap-anywhere">
+              {ready && !invalid ? value : "—"}
             </div>
           </div>
-        </>
-      )}
-
-      {tab === "returns" && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
+        ))}
+      </div>
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+        <nav className="flex flex-wrap items-center gap-x-4 px-4 border-b border-slate-200">
+          {(["invoices", "returns"] as const).map((t) => (
+            <button
+              key={t}
+              aria-pressed={tab === t}
+              className={
+                "flex gap-2 items-center py-4 border-b-2 text-sm font-semibold " +
+                (tab === t ? "text-teal-700 border-teal-600" : "border-transparent text-slate-500")
+              }
+              onClick={() => {
+                setTab(t);
+                clearFilters();
+              }}
+            >
+              {t === "invoices" ? "Hóa đơn" : "Phiếu trả"}
+              <span className="rounded-md px-2 text-xs py-0.5 bg-slate-100">
+                {t === "invoices" ? sales.length : refunds.length}
+              </span>
+            </button>
+          ))}
+          {salesTab && (
+            <button
+              aria-pressed={anomaliesOnly}
+              onClick={() => {
+                setAnomaliesOnly(!anomaliesOnly);
+                setPage(1);
+              }}
+              className={
+                "my-2 sm:ml-auto inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold " +
+                (anomaliesOnly ? "bg-amber-600 text-white" : "bg-amber-50 text-amber-800")
+              }
+            >
+              <ShieldAlert size={15} />
+              Chỉ xem cảnh báo {anomalies ? "(" + alerts.length + ")" : ""}
+            </button>
+          )}
+        </nav>
+        <div className="invoice-search flex flex-wrap items-center gap-2 p-4" onChange={() => setPage(1)}>
+          <label className={field + " flex items-center gap-2 grow basis-64"}>
+            <Search size={17} className="text-slate-400" />
+            <input
+              aria-label="Tìm kiếm"
+              className="w-full outline-none"
+              type="search"
+              placeholder={salesTab ? "Mã HĐ, khách, SĐT, sản phẩm…" : "Mã phiếu, hóa đơn, khách, sản phẩm…"}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <button className="sm:hidden inline-flex gap-1 items-center rounded-xl border border-slate-200 px-2 text-teal-800 text-xs font-semibold"
+            aria-expanded={filtersOpen} aria-controls="invoice-options" onClick={() => setFiltersOpen(!filtersOpen)}>
+            <SlidersHorizontal size={16}/> Lọc {[staff,payment,statusFilter].filter(Boolean).length || ""}
+          </button>
+          <div id="invoice-options" className={filtersOpen ? "contents" : "hidden sm:contents"}>
+          {salesTab && (
+            <>
+              <select
+                className={field + " grow"}
+                aria-label="Thu ngân"
+                value={staff}
+                onChange={(e) => setStaff(e.target.value)}
+              >
+                <option value="">Thu ngân</option>
+                {[...new Set(invoices.map((i) => i.cashier_name).filter(Boolean))].map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              <select
+                className={field + " grow"}
+                aria-label="Thanh toán"
+                value={payment}
+                onChange={(e) => setPayment(e.target.value)}
+              >
+                <option value="">Thanh toán</option>
+                {Object.entries(PAYMENT_LABELS).map(([k, v]) => (
+                  <option value={k} key={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <select
+            className={field + " grow"}
+            aria-label="Trạng thái"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="">Trạng thái</option>
+            {salesTab ? (
+              <>
+                <option value="COMPLETED">Hoàn thành</option>
+                <option value="CANCELLED">Đã hủy</option>
+              </>
+            ) : (
+              Object.entries(REFUND_STATUS_LABELS).map(([k, v]) => (
+                <option value={k} key={k}>
+                  {v.label}
+                </option>
+              ))
+            )}
+          </select>
+          <button onClick={reset} className="text-sm font-medium text-teal-700 px-2 py-2 hover:underline">
+            Đặt lại
+          </button>
+          </div>
+        </div>
+        {needPhone && searchFailed && (
+          <p className="text-rose-700 text-xs px-4 pb-2">Chưa tìm được theo số điện thoại.</p>
+        )}
+        {salesTab && ready && (
+          <p className="text-xs text-slate-500 px-4 pb-3">
+            {anomalies
+              ? "AI đã kiểm tra " +
+                anomalies.summary.total_checked +
+                " hóa đơn gần nhất của cửa hàng. Chọn nhãn cảnh báo để xem lý do."
+              : "Chưa có dữ liệu phân tích AI."}
+          </p>
+        )}
+        {total === 0 ? (
+          <div role="status" className="py-14 text-sm text-slate-500 text-center border-t border-slate-100">
+            <Receipt className="mx-auto mb-3 text-slate-400" size={32} />
+            {empty}
+          </div>
+        ) : salesTab ? (
+          <div className="overflow-x-auto invoice-grid">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+                  <th className="text-left px-4 py-3 font-semibold">Mã HĐ / Thời gian</th>
+                  <th className="text-left px-4 py-3 font-semibold">Khách hàng</th>
+                  <th className="text-left px-4 py-3 font-semibold">Thu ngân</th>
+                  <th className="text-left px-4 py-3 font-semibold">Thanh toán</th>
+                  <th className="text-right px-4 py-3 font-semibold">Tổng tiền</th>
+                  <th className="text-center px-4 py-3 font-semibold">Trạng thái &amp; AI</th>
+                  <th className="text-right px-4 py-3 font-semibold">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.slice(offset, offset + size).map((inv) => {
+                  const anom = anomalies?.anomalies_by_invoice_id?.[String(inv.id)];
+                  return (
+                    <tr
+                      key={inv.id}
+                      className={
+                        anom?.risk_level === "HIGH"
+                          ? "bg-rose-50/40 hover:bg-rose-50/70"
+                          : anom
+                            ? "bg-amber-50/30 hover:bg-amber-50/60"
+                            : "hover:bg-slate-50"
+                      }
+                    >
+                      <td className="px-4 py-3">
+                        <button
+                          className="font-semibold text-teal-700 hover:underline"
+                          onClick={() => setViewInvoice(inv)}
+                        >
+                          {inv.code}
+                        </button>
+                        <div className="text-xs text-slate-400">{formatDateTime(inv.created_at)}</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-800">{inv.customer_name}</td>
+                      <td className="px-4 py-3 text-slate-600 text-xs">{inv.cashier_name}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {PAYMENT_LABELS[inv.payment_method] || inv.payment_method}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900">
+                        {formatVND(inv.total_amount)}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <div className="flex flex-col items-center gap-1">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                              inv.status === "COMPLETED"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-rose-50 text-rose-700"
+                            }`}
+                          >
+                            {inv.status === "COMPLETED" ? (
+                              <>
+                                <LockKeyhole size={12} className="mr-1 self-center" />
+                                Hoàn thành
+                              </>
+                            ) : (
+                              "Đã hủy"
+                            )}
+                          </span>
+                          {byInvoice.has(inv.id) && (
+                            <span className="text-xs text-indigo-700">
+                              {inv.items.some((it) => remaining(inv, it) > 0)
+                                ? "Đã trả một phần"
+                                : "Đã trả toàn bộ"}
+                            </span>
+                          )}
+                          {anom && (
+                            <button
+                              onClick={() => setRiskId(inv.id)}
+                              title={anom.reasons.join("\n")}
+                              className={`inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                anom.risk_level === "HIGH"
+                                  ? "bg-rose-100 text-rose-800 border-rose-200"
+                                  : "bg-amber-100 text-amber-800 border-amber-200"
+                              }`}
+                            >
+                              <ShieldAlert className="w-3 h-3" />
+                              {anom.risk_level === "HIGH" ? "AI: Rủi ro cao" : "AI: Cần kiểm tra"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => setViewInvoice(inv)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50"
+                            title="Xem & In hóa đơn"
+                          >
+                            <Printer className="w-4 h-4" /><span className="sm:hidden">Xem & in</span>
+                          </button>
+                          {inv.status === "COMPLETED" &&
+                            inv.items.some((it) => it.product_id && remaining(inv, it) > 0) && (
+                              <button
+                                onClick={() => openReturnModal(inv)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50"
+                                title="Tạo phiếu trả hàng"
+                              >
+                                <RotateCcw className="w-4 h-4" /><span className="sm:hidden">Trả hàng</span>
+                              </button>
+                            )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto invoice-grid return-grid">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
@@ -346,99 +710,184 @@ export function InvoicesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {returns.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
-                      Chưa có phiếu trả hàng nào được ghi nhận.
-                    </td>
-                  </tr>
-                ) : (
-                  returns.map((r) => {
+                {filteredReturns.slice(offset, offset + size).map((r) => {
                   const rs = r.refund_status || "PENDING";
                   const meta = REFUND_STATUS_LABELS[rs] || REFUND_STATUS_LABELS.PENDING;
                   return (
-                  <tr key={r.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{r.code}</div>
-                      <div className="text-xs text-slate-400">{formatDateTime(r.created_at)}</div>
-                    </td>
-                    <td className="px-4 py-3 font-medium text-teal-700">{r.invoice_code}</td>
-                    <td className="px-4 py-3 text-slate-700">{r.customer_name}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600 space-y-1">
-                      {r.items.map((it) => (
-                        <div key={it.id} className="flex items-center gap-1.5">
-                          <span>{it.product_name} (×{it.quantity})</span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
-                              it.condition === "QUARANTINED"
-                                ? "bg-rose-50 text-rose-700 border-rose-200"
-                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            }`}
-                          >
-                            {it.condition === "QUARANTINED" ? "Cách ly" : "Nhập lại tồn"}
-                          </span>
-                        </div>
-                      ))}
-                    </td>
-                    <td className="px-4 py-3">
-                      <select
-                        value={rs}
-                        onChange={(e) =>
-                          void handleUpdateRefundStatus(
-                            r,
-                            e.target.value as "PENDING" | "REFUNDED" | "RECONCILE"
-                          )
-                        }
-                        className={`px-2 py-1 rounded-lg border text-xs font-semibold ${meta.color}`}
-                      >
-                        <option value="PENDING">Chưa xử lý</option>
-                        <option value="REFUNDED">Đã hoàn tiền</option>
-                        <option value="RECONCILE">Cần đối soát</option>
-                      </select>
-                      {r.refund_ref && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">Mã CT: {r.refund_ref}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{r.reason || "—"}</td>
-                    <td className="px-4 py-3 text-right font-bold text-rose-700 tabular-nums">
-                      {formatVND(r.refund_amount)}
-                    </td>
-                  </tr>
+                    <tr key={r.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{r.code}</div>
+                        <div className="text-xs text-slate-400">{formatDateTime(r.created_at)}</div>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-teal-700">{r.invoice_code}</td>
+                      <td className="px-4 py-3 text-slate-700">{r.customer_name}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600 space-y-1">
+                        {r.items.map((it) => (
+                          <div key={it.id} className="flex items-center gap-1.5">
+                            <span>
+                              {it.product_name} (×{it.quantity})
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                it.condition === "PENDING" ? "bg-amber-50 text-amber-800 border-amber-200" : it.condition === "QUARANTINED"
+                                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              }`}
+                            >
+                              {it.condition === "PENDING" ? "Chờ kiểm nhận" : it.condition === "MIXED" ? "Một phần cách ly" : it.condition === "QUARANTINED" ? "Cách ly" : "Nhập lại tồn"}
+                            </span>
+                          </div>
+                        ))}
+                      </td>
+                      <td className="px-4 py-3">
+                        {r.status === "PENDING_RECEIPT" ? (
+                          <button type="button" className="rounded-lg bg-amber-50 px-3 py-2 font-semibold text-amber-900 hover:bg-amber-100"
+                            onClick={async () => {
+                              try {
+                                await apiRequest("/api/returns/" + r.id + "/reconcile", {method:"POST"});
+                                showToast("Kho đã nhận đủ. Có thể ghi nhận hoàn tiền.");
+                                void load();
+                                void loadRisk();
+                              } catch (e) {
+                                showToast(e instanceof Error ? e.message : "Chưa nhận được kết quả Kho", "error");
+                              }
+                            }}>Kiểm tra với Kho</button>
+                        ) : <select
+                          value={rs}
+                          onChange={(e) =>
+                            void handleUpdateRefundStatus(
+                              r,
+                              e.target.value as "PENDING" | "REFUNDED" | "RECONCILE",
+                            )
+                          }
+                          className={`px-2 py-1 rounded-lg border text-xs font-semibold ${meta.color}`}
+                        >
+                          <option value="PENDING">Chưa xử lý</option>
+                          <option value="REFUNDED">Đã hoàn tiền</option>
+                          <option value="RECONCILE">Cần đối soát</option>
+                        </select>}
+                        {r.refund_ref && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">Mã CT: {r.refund_ref}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-500">{r.reason || "—"}</td>
+                      <td className="px-4 py-3 text-right font-bold text-rose-700 tabular-nums">
+                        {formatVND(r.refund_amount)}
+                      </td>
+                    </tr>
                   );
-                })
-                )}
+                })}
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
+        )}
+        <footer className="flex items-center flex-wrap justify-between p-4 gap-3 border-t border-slate-200 text-sm text-slate-600">
+          <span>
+            {total ? offset + 1 : 0}–{Math.min(offset + size, total)} / {total} kết quả
+          </span>
+          <div className="flex gap-2 items-center">
+            <select
+              aria-label="Số dòng"
+              className={field}
+              value={size}
+              onChange={(e) => {
+                setSize(Number(e.target.value));
+                setPage(1);
+              }}
+            >
+              {[10, 20, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n} dòng
+                </option>
+              ))}
+            </select>
+            <button
+              className={field + " disabled:opacity-40"}
+              aria-label="Trang trước"
+              disabled={current <= 1}
+              onClick={() => setPage(current - 1)}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            {current} / {pages}
+            <button
+              className={field + " disabled:opacity-40"}
+              aria-label="Trang sau"
+              disabled={current >= pages}
+              onClick={() => setPage(current + 1)}
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </footer>
+      </section>
+      <Modal
+        open={!!selected}
+        title={"Cảnh báo · " + selected?.code}
+        onClose={() => setRiskId(null)}
+        size="sm"
+      >
+        {selected && (
+          <div className="space-y-4">
+            <div className="flex justify-between text-sm">
+              <span>{selected.customer_name}</span>
+              <strong>{formatVND(selected.total_amount)}</strong>
+            </div>
+            <ul className="space-y-2">
+              {risk(selected.id)?.reasons.map((reason) => (
+                <li className="bg-amber-50 rounded-lg p-3 text-sm text-amber-900" key={reason}>
+                  {reason}
+                </li>
+              )) ?? <li>Cảnh báo đã thay đổi. Vui lòng tải lại.</li>}
+            </ul>
+            <p className="text-sm text-slate-500">
+              Kiểm tra chứng từ thanh toán và các phiếu trả liên quan trước khi kết luận.
+            </p>
+            <button
+              className="rounded-lg bg-teal-700 text-white p-3 text-sm"
+              onClick={() => {
+                setViewInvoice(selected);
+                setRiskId(null);
+              }}
+            >
+              Xem hóa đơn
+            </button>
+          </div>
+        )}
+      </Modal>
       <ReceiptModal invoice={viewInvoice} onClose={() => setViewInvoice(null)} />
 
       {/* Return Modal */}
       <Modal
         open={!!returnSource}
-        onClose={() => setReturnSource(null)}
+        onClose={() => !saving && setReturnSource(null)}
         title={`Tạo phiếu trả hàng từ ${returnSource?.code || ""}`}
         size="md"
       >
         {returnSource && (
           <form onSubmit={handleCreateReturn} className="space-y-4">
+            {stale && (
+              <p role="alert" className="text-amber-900 bg-amber-50 rounded-lg p-3 text-sm">
+                Hóa đơn đã có phiếu trả mới. Hãy đóng cửa sổ này và kiểm tra phiếu vừa ghi nhận trước khi tiếp
+                tục.
+              </p>
+            )}
             <div className="space-y-2">
               {returnSource.items.map((it) => (
                 <div
                   key={it.id}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50"
+                  className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50"
                 >
                   <div>
                     <p className="text-sm font-semibold text-slate-900">{it.product_name}</p>
                     <p className="text-xs text-slate-500 tabular-nums">
-                      Đã mua: {it.quantity} · Đơn giá: {formatVND(it.unit_price)}
+                      Đã mua: {it.quantity} · Đã trả: {it.quantity - remaining(returnSource, it)} · Còn được
+                      trả: {remaining(returnSource, it)} · Đơn giá: {formatVND(it.unit_price)}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={it.product_id ? returnCondMap[it.product_id] ?? "SELLABLE" : "SELLABLE"}
+                    {!point && <select
+                      value={it.product_id ? (returnCondMap[it.product_id] ?? "SELLABLE") : "SELLABLE"}
                       onChange={(e) =>
                         it.product_id &&
                         setReturnCondMap({
@@ -450,30 +899,62 @@ export function InvoicesPage() {
                     >
                       <option value="SELLABLE">Đạt → Nhập lại tồn</option>
                       <option value="QUARANTINED">Hư hỏng → Cách ly</option>
-                    </select>
-                    <span className="text-xs text-slate-500">SL trả:</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={it.quantity}
-                      value={it.product_id ? returnQtyMap[it.product_id] ?? 0 : 0}
-                      onChange={(e) =>
-                        it.product_id &&
-                        setReturnQtyMap({
-                          ...returnQtyMap,
-                          [it.product_id]: Math.min(it.quantity, Math.max(0, Number(e.target.value) || 0)),
-                        })
-                      }
-                      className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-right text-sm font-bold tabular-nums"
-                    />
+                    </select>}
+                    <span className="text-xs text-slate-500">SL trả</span>
+                    {it.product_id && (
+                      <div className="flex items-center gap-1">
+                        <button type="button" aria-label={"Giảm trả " + it.product_name}
+                          className="size-11 rounded-lg border border-slate-300 bg-white disabled:opacity-40 sm:hidden"
+                          disabled={stale || saving || !returnQtyMap[it.product_id]}
+                          onClick={() => changeReturnQty(it.product_id!, returnQtyMap[it.product_id!] - 1, remaining(returnSource,it))}>−</button>
+                        <input type="number" inputMode="numeric" aria-label={"Số lượng trả " + it.product_name}
+                          min={0} max={remaining(returnSource,it)} disabled={stale || saving || !remaining(returnSource,it)}
+                          value={returnQtyMap[it.product_id] ?? 0} onFocus={e => e.target.select()}
+                          onChange={e => changeReturnQty(it.product_id!, Number(e.target.value), remaining(returnSource,it))}
+                          className="w-16 px-1 py-2 rounded-lg border border-slate-300 bg-white text-center text-sm font-bold tabular-nums"/>
+                        <button type="button" aria-label={"Tăng trả " + it.product_name}
+                          className="size-11 rounded-lg bg-teal-700 text-white disabled:opacity-40 sm:hidden"
+                          disabled={stale || saving || returnQtyMap[it.product_id] >= remaining(returnSource,it)}
+                          onClick={() => changeReturnQty(it.product_id!, returnQtyMap[it.product_id!] + 1, remaining(returnSource,it))}>+</button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div aria-live="polite" className="rounded-xl bg-teal-50 p-4 text-sm text-teal-900">
+              <div className="flex items-center justify-between gap-2">
+                <strong>Tiền hoàn dự kiến</strong>
+                <strong className="text-lg">
+                  {quote?.amount !== undefined
+                    ? formatVND(quote.amount)
+                    : previewKey && !quote
+                      ? "Đang tính…"
+                      : "—"}
+                </strong>
+              </div>
+              {returnSource.customer_id && quote?.points !== undefined && (
+                <p className="mt-1">
+                  Thay đổi điểm khi lập phiếu: {quote.points > 0 ? "+" : ""}
+                  {quote.points}
+                </p>
+              )}
+              {stale ? null : quote?.error ? (
+                <p className="mt-1 text-rose-700">{quote.error}</p>
+              ) : (
+                <p className="mt-1 text-xs">
+                  {!previewKey
+                    ? "Nhập số lượng trả để xem số tiền."
+                    : "Đã tính giảm giá từng sản phẩm, phần giảm toàn hóa đơn và các lần trả trước."}
+                </p>
+              )}
+            </div>
+            {point ? <p className="rounded-lg p-3 bg-amber-50 text-sm text-amber-900">Kho kiểm nhận và phân loại hàng trả. Chỉ ghi nhận hoàn tiền sau khi Kho nhận đủ.</p> : <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Trạng thái hoàn tiền</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Trạng thái hoàn tiền
+                </label>
                 <select
                   value={returnRefundStatus}
                   onChange={(e) =>
@@ -487,7 +968,9 @@ export function InvoicesPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mã chứng từ hoàn (tùy chọn)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mã chứng từ hoàn (tùy chọn)
+                </label>
                 <input
                   value={returnRefundRef}
                   onChange={(e) => setReturnRefundRef(e.target.value)}
@@ -495,7 +978,7 @@ export function InvoicesPage() {
                   placeholder="VD: CK-HOAN-001"
                 />
               </div>
-            </div>
+            </div>}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Lý do trả hàng</label>
@@ -510,14 +993,15 @@ export function InvoicesPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setReturnSource(null)}
+                onClick={() => !saving && setReturnSource(null)}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-sm"
               >
                 Hủy
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-teal-700 text-white text-sm font-semibold"
+                disabled={saving || quote?.amount === undefined}
+                className="disabled:opacity-50 px-4 py-2 rounded-xl bg-teal-700 text-white text-sm font-semibold"
               >
                 Xác nhận trả hàng
               </button>

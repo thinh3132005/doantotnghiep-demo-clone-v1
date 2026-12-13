@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ShoppingCart,
   Search,
   Plus,
   Minus,
@@ -48,6 +49,7 @@ interface CartTab {
   items: CartLine[];
   customerId: number | null;
   discountAmount: number;
+  redeemPoints: number;
   paymentMethod: "CASH" | "TRANSFER";
   transferVerified: boolean;
   paidAmount: string;
@@ -66,6 +68,7 @@ function createEmptyTab(id: number): CartTab {
     items: [],
     customerId: null,
     discountAmount: 0,
+    redeemPoints: 0,
     paymentMethod: "CASH",
     transferVerified: false,
     paidAmount: "",
@@ -84,6 +87,7 @@ function normalizeSearch(s: string): string {
 
 export function PosPage() {
   const { showToast } = useToast();
+  const [point, setPoint] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -150,18 +154,24 @@ export function PosPage() {
   };
 
   const loadData = async (): Promise<Product[]> => {
-    const [p, c, cu, segs] = await Promise.all([
+    const [p, c, cu, segs, mode] = await Promise.all([
       apiRequest<Product[]>("/api/products?active_only=true"),
       apiRequest<Category[]>("/api/categories"),
       apiRequest<Customer[]>("/api/customers"),
       apiRequest<AiCustomerSegmentsResponse>("/api/ai/customer-segments").catch(() => null),
+        apiRequest<{ binding: { stock_location_code: string } | null }>("/api/integration/warehouse")
+          .catch((err: unknown) => {
+            // Local development may still be serving the previous standalone API.
+            if (import.meta.env.DEV && err instanceof Error && err.message === "Not Found")
+              return { binding: null };
+            throw err;
+          }),
     ]);
+    setPoint(mode.binding?.stock_location_code || "POS");
     setProducts(p);
     setCategories(c);
     setCustomers(cu);
-    if (segs?.segments_by_customer_id) {
-      setCustomerSegments(segs.segments_by_customer_id);
-    }
+    setCustomerSegments(segs?.segments_by_customer_id ?? {});
     // Keep stock_qty and sale_price fresh inside active cart tabs without dropping user's cart
     const prodMap = new Map(p.map((item) => [item.id, item]));
     setTabs((prev) =>
@@ -222,7 +232,14 @@ export function PosPage() {
   }, [cartIdsKey, activeTab.items.length]);
 
   const updateActiveTab = (updater: (tab: CartTab) => CartTab) => {
-    setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? updater(t) : t)));
+    setTabs((prev) => prev.map((t) => {
+      if (t.id !== activeTab.id) return t;
+      const next = updater(t);
+      if (next.customerId !== t.customerId || next.discountAmount !== t.discountAmount || next.items !== t.items) {
+        return { ...next, redeemPoints: 0 };
+      }
+      return next;
+    }));
   };
 
   const filteredProducts = useMemo(() => {
@@ -374,7 +391,38 @@ export function PosPage() {
     (sum, it) => sum + Math.max(0, it.product.sale_price * it.quantity - it.discount),
     0
   );
-  const totalAmount = Math.max(0, subtotal - (activeTab.discountAmount || 0));
+  const member = customers.find(c => c.id === activeTab.customerId);
+  const quoteBody = member && member.points >= 10 && subtotal > 0 && !activeTab.discountAmount
+    ? JSON.stringify({
+        customer_id: member.id,
+        items: activeTab.items.map(({product, quantity, discount}) => ({
+          product_id: product.id, quantity, unit_price: product.sale_price, discount,
+        })),
+      })
+    : "";
+  const quoteKey = quoteBody + ":" + member?.points + ":" + activeTab.items.map(it=>it.product.stock_qty).join(",");
+  const [reward, setReward] = useState<{key:string; max_points:number; reason:string}>();
+  useEffect(() => {
+    if (!quoteBody) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await apiRequest<{max_points:number; reason:string}>("/api/rewards/quote", {
+          method: "POST", body: quoteBody, signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setReward({...result, key: quoteKey});
+      } catch {
+        if (!controller.signal.aborted) setReward({key:quoteKey, max_points:0, reason:"Chưa kiểm tra được hạn mức."});
+      }
+    }, 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [quoteKey, quoteBody]);
+  const limit = reward?.key === quoteKey ? reward.max_points : 0;
+  const invalidReward = activeTab.redeemPoints > limit;
+  const choosePoints = (points:number) => updateActiveTab(t => ({
+    ...t, redeemPoints: points, transferVerified:false, paidAmount:"",
+  }));
+  const totalAmount = Math.max(0, subtotal - (activeTab.discountAmount || 0) - activeTab.redeemPoints * 100);
   const paidNum =
     activeTab.paidAmount === ""
       ? totalAmount
@@ -398,7 +446,7 @@ export function PosPage() {
       (sum, it) => sum + Math.max(0, it.product.sale_price * it.quantity - it.discount),
       0
     );
-    const targetTotal = Math.max(0, targetSubtotal - (targetTab.discountAmount || 0));
+    const targetTotal = Math.max(0, targetSubtotal - (targetTab.discountAmount || 0) - targetTab.redeemPoints * 100);
     const targetPaid =
       targetTab.paidAmount === "" ? targetTotal : Number(targetTab.paidAmount) || 0;
     const targetDebt = Math.max(0, targetTotal - targetPaid);
@@ -420,6 +468,7 @@ export function PosPage() {
             discount: it.discount,
           })),
           discount_amount: targetTab.discountAmount || 0,
+          redeem_points: targetTab.redeemPoints,
           paid_amount: targetPaid,
           payment_method: targetTab.paymentMethod,
           transfer_verified: targetTab.paymentMethod === "TRANSFER" ? targetTab.transferVerified : false,
@@ -429,6 +478,7 @@ export function PosPage() {
       });
       showToast(`Thanh toán thành công hóa đơn ${inv.code}`);
       setCompletedInvoice(inv);
+      setMobilePane("catalog");
       // Clear current tab and reload stock
       updateActiveTab((tab) => ({
         ...createEmptyTab(tab.id),
@@ -451,7 +501,14 @@ export function PosPage() {
   };
 
   const closeTab = (id: number) => {
-    if (tabs.length === 1) return;
+    const draft = tabs.find(t=>t.id===id);
+    if (!draft || submitting) return;
+    if (draft.items.length && !confirm(`Bỏ giỏ hàng chưa thanh toán của ${draft.label}? Thao tác này không thay đổi tồn kho.`)) return;
+    if (tabs.length === 1) {
+      setTabs([createEmptyTab(id)]);
+      setCustQuery("");
+      return;
+    }
     const remaining = tabs.filter((t) => t.id !== id);
     setTabs(remaining);
     if (activeTabId === id) setActiveTabId(remaining[0].id);
@@ -464,12 +521,12 @@ export function PosPage() {
   const totalQtyInCart = activeTab.items.reduce((sum, it) => sum + it.quantity, 0);
 
   return (
-    <div className="h-full flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
+    <div className="sale-view h-full flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
       {/* Mobile-only pane switcher (Products <-> Cart) */}
       <div className="lg:hidden grid grid-cols-2 bg-white border-b border-slate-200 shrink-0">
         <button
           type="button"
-          onClick={() => setMobilePane("catalog")}
+          aria-pressed={mobilePane === "catalog"} onClick={() => setMobilePane("catalog")}
           className={`py-2.5 text-xs font-bold border-b-2 transition ${
             mobilePane === "catalog"
               ? "border-teal-700 text-teal-800 bg-teal-50/40"
@@ -480,14 +537,14 @@ export function PosPage() {
         </button>
         <button
           type="button"
-          onClick={() => setMobilePane("cart")}
+          aria-pressed={mobilePane === "cart"} onClick={() => setMobilePane("cart")}
           className={`py-2.5 text-xs font-bold border-b-2 transition ${
             mobilePane === "cart"
               ? "border-teal-700 text-teal-800 bg-teal-50/40"
               : "border-transparent text-slate-500"
           }`}
         >
-          Giỏ hàng ({totalQtyInCart}){totalAmount > 0 ? ` · ${formatVND(totalAmount)}` : ""}
+          Giỏ hàng ({totalQtyInCart})
         </button>
       </div>
 
@@ -495,21 +552,22 @@ export function PosPage() {
       <div
         className={`${
           mobilePane === "catalog" ? "flex flex-1" : "hidden"
-        } lg:flex lg:col-span-7 xl:col-span-8 flex-col bg-slate-100 border-r border-slate-200 overflow-hidden`}
+        } sale-catalog min-h-0 lg:flex lg:col-span-7 xl:col-span-8 flex-col bg-slate-100 border-r border-slate-200 overflow-hidden`}
       >
         <div className="p-3 bg-white border-b border-slate-200 space-y-2.5">
+          {point && <div className="text-xs font-semibold text-teal-700">{point === "POS" ? "Tồn kho tại POS" : "Kho · " + point}</div>}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
-                ref={searchRef}
+                aria-label="Tìm sản phẩm" enterKeyHint="search" ref={searchRef}
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={handleBarcodeEnter}
                 placeholder={
                   nativeApp
-                    ? "Tìm tên hàng, mã SKU hoặc quét mã vạch..."
+                    ? "Tên, SKU, mã vạch"
                     : "Tìm tên hàng hoặc mã SKU (nhấn Enter để thêm nhanh)..."
                 }
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
@@ -564,14 +622,16 @@ export function PosPage() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3">
+        <div className="sale-cards flex-1 overflow-y-auto p-3">
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
             {filteredProducts.map((p) => {
               const outOfStock = p.stock_qty <= 0;
+              const inCart = activeTab.items.find(i => i.product.id === p.id)?.quantity;
               const low = p.stock_qty <= p.min_stock && p.stock_qty > 0;
               return (
                 <button
                   key={p.id}
+                  data-selected={!!inCart}
                   onClick={() => addToCart(p)}
                   disabled={outOfStock}
                   className={`text-left p-3 rounded-xl bg-white border transition flex flex-col justify-between min-h-[112px] ${
@@ -596,7 +656,7 @@ export function PosPage() {
                       </span>
                     </div>
                     <p className="text-xs font-semibold text-slate-900 line-clamp-2 leading-snug">
-                      {p.name}
+                      {inCart && <span className="mr-1 rounded bg-teal-700 text-white px-1.5">{inCart}×</span>}{p.name}
                     </p>
                   </div>
                   <div className="mt-2 pt-2 border-t border-slate-100 flex items-baseline justify-between">
@@ -618,7 +678,7 @@ export function PosPage() {
 
         {/* Cross-Sell Recommendations Bar (Market Basket Association Rules + TF-IDF) */}
         {aiRecs.length > 0 && (
-          <div className="px-3 py-2.5 bg-white border-t border-slate-200 shrink-0">
+          <div className="sale-recs px-3 py-2.5 bg-white border-t border-slate-200 shrink-0">
             <div className="flex items-center justify-between gap-2 mb-2">
               <span className="text-xs font-bold text-slate-800">
                 Gợi ý bán kèm cho {activeTab.label}
@@ -665,16 +725,31 @@ export function PosPage() {
             </div>
           </div>
         )}
+        {totalQtyInCart > 0 && (
+          <div className="lg:hidden shrink-0 bg-white border-t border-slate-200 px-3 py-2">
+            <button className="w-full rounded-xl px-4 min-h-12 flex items-center gap-2 bg-teal-700 text-white text-sm font-semibold"
+              onClick={() => setMobilePane("cart")}>
+              <ShoppingCart size={18}/> Xem giỏ ({totalQtyInCart})
+              <strong className="ml-auto tabular-nums">{formatVND(totalAmount)}</strong>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Right: Cart & Checkout */}
       <div
         className={`${
           mobilePane === "cart" ? "flex flex-1" : "hidden"
-        } lg:flex lg:col-span-5 xl:col-span-4 flex-col bg-white overflow-hidden`}
+        } sale-cart min-h-0 lg:flex lg:col-span-5 xl:col-span-4 flex-col bg-white overflow-y-auto`}
       >
         {/* Multi-order tabs */}
         <div className="flex items-center gap-1 px-3 pt-2.5 bg-slate-50 border-b border-slate-200 overflow-x-auto overflow-y-hidden shrink-0">
+          {nativeApp && (
+            <button type="button" aria-label="Quét mã vào đơn" onClick={() => setScannerOpen(true)}
+              className="sticky left-0 z-10 shrink-0 grid place-items-center size-11 bg-teal-700 rounded-xl text-white lg:hidden">
+              <ScanBarcode size={22} />
+            </button>
+          )}
           {tabs.map((tab) => (
             <div
               key={tab.id}
@@ -691,8 +766,11 @@ export function PosPage() {
                   {tab.items.reduce((s, i) => s + i.quantity, 0)}
                 </span>
               )}
-              {tabs.length > 1 && (
+              {(tabs.length > 1 || tab.items.length > 0) && (
                 <button
+                  title="Bỏ đơn nháp"
+                  aria-label={`Bỏ đơn nháp ${tab.label}`}
+                  disabled={submitting}
                   onClick={(e) => {
                     e.stopPropagation();
                     closeTab(tab.id);
@@ -757,7 +835,7 @@ export function PosPage() {
           };
 
           return (
-            <div className="border-b border-slate-200">
+            <div className="sale-customer border-b border-slate-200">
               <div className="p-3 flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-slate-400 shrink-0" />
               <div ref={custBoxRef} className="relative flex-1 min-w-0">
@@ -766,7 +844,7 @@ export function PosPage() {
                     ref={custInputRef}
                     type="text"
                     value={custDropdownOpen ? custQuery : displayCustomerText}
-                    placeholder="Khách lẻ — nhập tên hoặc SĐT..."
+                    aria-label="Tìm khách theo tên hoặc số điện thoại" placeholder="Tên hoặc SĐT"
                     onFocus={() => {
                       setCustQuery("");
                       setCustHighlightIdx(0);
@@ -915,11 +993,11 @@ export function PosPage() {
                   setCustForm({ name: "", phone: "", address: "" });
                   setCustModalOpen(true);
                 }}
-                title="Thêm khách hàng mới"
+                aria-label="Thêm khách hàng mới" title="Thêm khách hàng mới"
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-semibold shrink-0 transition"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>Thêm KH</span>
+                <span className="hidden sm:inline">Thêm KH</span>
               </button>
               </div>
               {selectedCustomer && customerSegments[String(selectedCustomer.id)] && (() => {
@@ -936,7 +1014,7 @@ export function PosPage() {
                     : seg.segment === "AT_RISK"
                     ? "bg-amber-500"
                     : "bg-slate-400";
-                const tierLabel = seg.segment === "AT_RISK" ? "Cần chăm sóc" : seg.segment_label;
+                const tierLabel = seg.segment === "AT_RISK" ? seg.tier_label+" · Cần chăm sóc" : seg.segment_label;
                 return (
                   <div className="px-3 pb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -950,19 +1028,6 @@ export function PosPage() {
                         {seg.action_hint}
                       </span>
                     </div>
-                    {seg.suggested_discount_pct > 0 && subtotal > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const disc = Math.round((subtotal * seg.suggested_discount_pct) / 100);
-                          updateActiveTab((t) => ({ ...t, discountAmount: disc }));
-                          showToast(`Đã áp dụng ưu đãi thành viên ${seg.suggested_discount_pct}% (${formatVND(disc)})`);
-                        }}
-                        className="px-2 py-0.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold shrink-0 transition"
-                      >
-                        Ưu đãi {seg.suggested_discount_pct}%
-                      </button>
-                    )}
                   </div>
                 );
               })()}
@@ -971,10 +1036,10 @@ export function PosPage() {
         })()}
 
         {/* Cart Items + APK floating barcode bubble right above Tổng tiền hàng */}
-        <div className="relative flex-1 min-h-0 flex flex-col">
+        <div className="sale-lines relative flex-1 min-h-24 flex flex-col">
           <div
             className={`flex-1 overflow-y-auto divide-y divide-slate-100 px-3 ${
-              nativeApp ? "pb-20" : ""
+              nativeApp ? "lg:pb-20" : ""
             }`}
           >
             {activeTab.items.length === 0 ? (
@@ -982,13 +1047,13 @@ export function PosPage() {
                 <p className="font-medium">Chưa có sản phẩm trong đơn</p>
                 <p className="text-xs mt-1">
                   {nativeApp
-                    ? `Chọn sản phẩm hoặc chạm bong bóng quét mã để thêm vào ${activeTab.label}`
-                    : "Chọn sản phẩm bên trái để thêm vào đơn"}
+                    ? `Chọn sản phẩm hoặc chạm nút quét mã để thêm vào ${activeTab.label}`
+                    : "Chọn sản phẩm trong danh mục để thêm vào đơn"}
                 </p>
               </div>
             ) : (
               activeTab.items.map((item) => (
-                <div key={item.product.id} className="py-2.5 flex items-center gap-2">
+                <div key={item.product.id} className="sale-item py-2.5 flex items-center gap-2">
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-semibold text-slate-900 truncate">{item.product.name}</p>
                     <p className="text-[11px] text-slate-500 tabular-nums">
@@ -997,14 +1062,14 @@ export function PosPage() {
                   </div>
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() => updateQty(item.product.id, -1)}
+                      aria-label={"Giảm " + item.product.name} onClick={() => updateQty(item.product.id, -1)}
                       className="w-6 h-6 rounded-md border border-slate-200 flex items-center justify-center hover:bg-slate-100"
                     >
                       <Minus className="w-3 h-3" />
                     </button>
                     <span className="w-7 text-center text-xs font-bold tabular-nums">{item.quantity}</span>
                     <button
-                      onClick={() => updateQty(item.product.id, 1)}
+                      aria-label={"Tăng " + item.product.name} onClick={() => updateQty(item.product.id, 1)}
                       className="w-6 h-6 rounded-md border border-slate-200 flex items-center justify-center hover:bg-slate-100"
                     >
                       <Plus className="w-3 h-3" />
@@ -1014,7 +1079,7 @@ export function PosPage() {
                     {formatVND(item.product.sale_price * item.quantity - item.discount)}
                   </div>
                   <button
-                    onClick={() => removeItem(item.product.id)}
+                    aria-label={"Xóa " + item.product.name} onClick={() => removeItem(item.product.id)}
                     className="p-1 text-slate-400 hover:text-rose-600"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1031,7 +1096,7 @@ export function PosPage() {
               onClick={() => setScannerOpen(true)}
               aria-label={`Quét mã vạch vào ${activeTab.label}`}
               title={`Quét mã vạch vào ${activeTab.label}`}
-              className="absolute right-4 bottom-3.5 z-20 w-14 h-14 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-lg shadow-teal-900/35 ring-4 ring-white flex items-center justify-center transition"
+              className="max-lg:hidden absolute right-4 bottom-3.5 z-20 w-14 h-14 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-lg shadow-teal-900/35 ring-4 ring-white flex items-center justify-center transition"
             >
               <ScanBarcode className="w-6 h-6" />
               <span
@@ -1045,7 +1110,7 @@ export function PosPage() {
         </div>
 
         {/* Summary & Payment */}
-        <div className="p-3.5 border-t border-slate-200 bg-slate-50 space-y-3">
+        <div className="sale-payment p-3.5 shrink-0 border-t border-slate-200 bg-slate-50 space-y-3">
           <div className="space-y-1.5 text-sm">
             <div className="flex justify-between text-slate-600 tabular-nums">
               <span>Tổng tiền hàng</span>
@@ -1061,6 +1126,33 @@ export function PosPage() {
                 className="w-28 text-right px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold tabular-nums"
               />
             </div>
+            {(member || activeTab.redeemPoints > 0) && (
+              <div className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2 font-semibold text-teal-900">
+                  <span>{member?.points ?? 0} điểm · Tích thêm {Math.floor(totalAmount / 10000)} · Còn {(member?.points ?? 0)-activeTab.redeemPoints+Math.floor(totalAmount / 10000)}</span>
+                  {activeTab.redeemPoints > 0 && <button type="button" className="underline" onClick={()=>choosePoints(0)}>Bỏ mã</button>}
+                </div>
+                <p className="mt-1 text-slate-600">10.000đ = 1 điểm · 10 điểm giảm 1.000đ · Tối đa 5%</p>
+                {activeTab.redeemPoints > 0 ? (
+                  <p className="mt-1 font-bold text-teal-800">{invalidReward ? "Hạn mức thay đổi. Hãy bỏ mã và chọn lại." :
+                    `Đã áp dụng DIEM${activeTab.redeemPoints} · −${formatVND(activeTab.redeemPoints*100)}`}</p>
+                ) : limit >= 10 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <select aria-label="Đổi điểm thưởng" value="" onChange={e=>choosePoints(Number(e.target.value))}
+                      className="bg-white text-teal-900 border border-teal-300 rounded-md px-2 py-2 font-semibold w-full">
+                      <option disabled value="">Chọn mã · tối đa {formatVND(limit*100)}</option>
+                      {Array.from({length:limit/10},(_,i)=>(i+1)*10).map(n=>(
+                        <option key={n} value={n}>DIEM{n} · Dùng {n} điểm giảm {formatVND(n*100)}</option>
+                      ))}
+                    </select>
+                  </div>
+                ) : <p className="mt-1 text-slate-600">{(member?.points ?? 0)<10
+                  ? `Còn thiếu ${10-(member?.points ?? 0)} điểm.`
+                  : activeTab.discountAmount ? "Không cộng dồn với giảm giá khác."
+                  : !subtotal ? "Thêm hàng để xem mã khả dụng."
+                  : reward?.key===quoteKey ? reward.reason : "Đang kiểm tra hạn mức…"}</p>}
+              </div>
+            )}
             <div className="flex justify-between items-baseline pt-1 border-t border-slate-200">
               <span className="font-bold text-slate-900">Khách cần trả</span>
               <span className="text-xl font-bold text-teal-700 tabular-nums">{formatVND(totalAmount)}</span>
@@ -1159,13 +1251,18 @@ export function PosPage() {
             )}
           </div>
 
+        </div>
+        <div className="sale-pay-bar shrink-0 px-3.5 pb-3.5 bg-slate-50">
+          {activeTab.paymentMethod === "TRANSFER" && !activeTab.transferVerified && (
+            <p className="lg:hidden text-center text-xs text-amber-800 mb-2">Xác nhận đã nhận chuyển khoản để thanh toán</p>
+          )}
           <button
             onClick={handleCheckout}
-            disabled={submitting || activeTab.items.length === 0}
+            disabled={submitting || invalidReward || activeTab.items.length === 0 || (activeTab.paymentMethod === "TRANSFER" && !activeTab.transferVerified)}
             className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition"
           >
             <CheckCircle2 className="w-5 h-5" />
-            <span>{submitting ? "Đang xử lý..." : `THANH TOÁN (${formatVND(totalAmount)})`}</span>
+            <span>{submitting ? "Đang xử lý..." : `Thanh toán (${formatVND(totalAmount)})`}</span>
           </button>
         </div>
       </div>

@@ -1,0 +1,82 @@
+/* Keep the cashier's primary action outside the scrolling order. */
+.pos-shell { height: 100dvh; }
+@media screen and (max-width: 1023px) {
+  :root {
+    --top-inset: env(safe-area-inset-top, 0px);
+    --bottom-inset: env(safe-area-inset-bottom, 0px);
+  }
+  .pos-shell {
+    padding: var(--top-inset) env(safe-area-inset-right) var(--bottom-inset) env(safe-area-inset-left);
+    background: #115e59;
+  }
+  .pos-shell > header { height: 48px; padding-inline: 10px; }
+  .pos-shell > header > :first-child,
+  .pos-shell > header > :first-child > div { min-width: 0; gap: 6px; }
+  .pos-shell header a, .pos-shell header svg { flex-shrink: 0; }
+  .pos-shell header [data-no-i18n] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pos-shell header button, .pos-shell header a { min-height: 42px; }
+  .sale-view { background: #f1f5f9; }
+  .sale-view button, .invoice-board button { touch-action: manipulation; }
+  .sale-view > div:first-child button { min-height: 44px; font-size: 14px; }
+  .sale-catalog > div:first-child { flex-shrink: 0; padding: 10px 12px 6px; }
+  .sale-catalog > div:first-child > div:last-child { scrollbar-width: none; }
+  .sale-catalog > div:first-child button { min-height: 38px; }
+  .sale-catalog > div:first-child input { min-width: 0; height: 44px; }
+  .sale-cards { overscroll-behavior: contain; min-height: 0; }
+  .sale-cards button { min-width: 0; overflow-wrap: anywhere; padding: 10px; }
+  .sale-cards button > div { width: 100%; }
+  .sale-cards button > div > div, .sale-cards button > div:last-child { flex-wrap: wrap; }
+  .sale-cards button p { font-size: 14px; }
+  .sale-cards button[data-selected="true"] { border-color: #0d9488; background: #f0fdfa; }
+  .sale-recs > .grid { display: flex; overflow-x: auto; scroll-snap-type: x proximity; }
+  .sale-recs button { flex: 0 0 min(85%, 290px); scroll-snap-align: start; }
+  .sale-cart { overscroll-behavior: contain; scroll-padding-bottom: 84px; }
+  .sale-customer > div:first-child > button { min-width: 44px; min-height: 44px; justify-content: center; }
+  .sale-catalog > div:first-child button[title] { min-height: 44px; min-width: 44px; justify-content: center; }
+  .sale-cart > * { flex-shrink: 0; }
+  .sale-cart:focus-within .sale-pay-bar { z-index: 10; }
+  .sale-cart > div:first-child > div { white-space: nowrap; }
+  .sale-cart > div:first-child { padding-top: 4px; align-items: stretch; }
+  .sale-cart > div:first-child button { min-width: 36px; min-height: 36px; }
+  .sale-cart .sale-lines { flex: 1 0 auto; }
+  .sale-lines > div { overflow: visible; flex: auto; }
+  .sale-item { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 8px; }
+  .sale-item > :first-child { grid-column: 1 / 3; }
+  .sale-item > :first-child p:first-child { white-space: normal; font-size: 14px; overflow-wrap: anywhere; }
+  .sale-item > :nth-child(2) { grid-column: 1; gap: 6px; }
+  .sale-item > :nth-child(3) { grid-column: 2 / 4; width: auto; font-size: 14px; }
+  .sale-item > :last-child { grid-row: 1; grid-column: 3; justify-self: end; }
+  .sale-item button { width: 44px; height: 44px; display: grid; place-items: center; background: #f8fafc; border-radius: 12px; }
+  .sale-item button svg { width: 18px; height: 18px; }
+  .sale-payment { scroll-margin-top: 10px; }
+  .sale-payment button, .sale-cart input:not([type="checkbox"]), .sale-cart select { min-height: 42px; }
+  .sale-payment input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
+  .sale-payment label { min-height: 46px; }
+  .sale-payment > div:last-child > .flex-wrap { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .sale-pay-bar { position: sticky; bottom: 0; z-index: 15; padding: 10px 12px; border-top: 1px solid #e2e8f0; background: white; }
+  .sale-pay-bar button { min-height: 50px; font-size: 15px; }
+  .app-dialog { padding: max(8px,var(--top-inset)) 8px max(8px,var(--bottom-inset)); }
+  .app-dialog > div { max-height: 100%; overflow-wrap: anywhere; }
+  .app-dialog h3 { min-width: 0; }
+  .app-dialog form button, .app-dialog form input { min-height: 44px; }
+  .app-dialog > div > div:first-child button { flex-shrink: 0; }
+  .app-dialog > div > div:first-child { padding: 6px 14px; flex-shrink: 0; }
+  .app-dialog > div > div:first-child button { min-width: 44px; min-height: 44px; }
+  .app-dialog > div > div:last-child { padding: 14px; overscroll-behavior: contain; }
+  .invoice-board { overflow-wrap: anywhere; padding-bottom: var(--bottom-inset); }
+  .invoice-board header h1 { font-size: 20px; }
+  .invoice-board input, .invoice-board select, .invoice-board button { min-height: 42px; max-width: 100%; }
+  .invoice-board .invoice-grid td:last-child button { min-height: 44px; min-width: 44px; }
+  .invoice-board .invoice-grid tr { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media screen and (max-width: 1023px) and (max-height: 590px) {
+  .sale-recs, .sale-catalog > div:first-child > .text-xs { display: none; }
+  .sale-catalog { overflow-y: auto; }
+  .sale-cards { min-height: 125px; }
+  .sale-catalog > div:last-child:not(.sale-cards) { position: sticky; bottom: 0; }
+
+}
+
+@media screen and (max-height: 440px) {
+  .sale-pay-bar { position: static; }
+}

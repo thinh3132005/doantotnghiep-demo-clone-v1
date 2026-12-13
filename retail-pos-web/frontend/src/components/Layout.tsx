@@ -313,7 +313,7 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
   // Full-screen mode for POS with slim topbar
   if (activePage === "pos") {
     return (
-      <div className="h-screen flex flex-col bg-slate-100 overflow-hidden">
+      <div className="pos-shell h-screen flex flex-col bg-slate-100 overflow-hidden">
         <header className="h-14 bg-teal-800 text-white px-4 flex items-center justify-between shrink-0 shadow-sm">
           <div className="flex items-center gap-3">
             {nonPosFallback && (
@@ -329,7 +329,7 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-teal-900/60 hover:bg-teal-900 text-xs font-medium transition"
                 >
                   <LayoutDashboard className="w-4 h-4" />
-                  {staffMode ? nonPosNavItem?.label || "Mục bán hàng" : "Về trang quản lý"}
+                  <span className="hidden sm:inline">{staffMode ? nonPosNavItem?.label || "Mục bán hàng" : "Về trang quản lý"}</span><span className="sm:hidden">Menu</span>
                 </a>
                 <div className="h-5 w-px bg-teal-600" />
               </>
@@ -349,7 +349,7 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
             onLogout={logout}
           />
         </header>
-        <main className="flex-1 overflow-hidden">{children}</main>
+        <main className="flex-1 min-h-0 overflow-hidden">{children}</main>
       </div>
     );
   }
@@ -483,7 +483,7 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
         <header className="h-16 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-30">
           <div className="flex items-center gap-3">
             <button
-              onClick={() => setMobileOpen(true)}
+              aria-label="Mở điều hướng" onClick={() => setMobileOpen(true)}
               className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
             >
               <Menu className="w-5 h-5" />
@@ -510,7 +510,7 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold shadow-sm transition"
             >
               <ShoppingCart className="w-4 h-4" />
-              <span>Mở quầy POS</span>
+              <span><span className="hidden sm:inline">Mở quầy </span>POS</span>
             </a>
           )}
         </header>

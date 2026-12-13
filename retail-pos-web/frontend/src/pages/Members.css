@@ -1,0 +1,42 @@
+@media (max-width: 840px) {
+  .member-list table,
+  .member-list tbody {
+    display: block;
+  }
+  .member-list thead {
+    display: none;
+  }
+  .member-list tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    padding: 16px;
+  }
+  .member-list td {
+    padding: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .member-list td:nth-child(even) {
+    text-align: right;
+  }
+  .member-list td:nth-child(5) {
+    text-align: left;
+  }
+  .member-list td:nth-child(5)::before,
+  .member-list td:nth-child(6)::before {
+    display: block;
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 400;
+  }
+  .member-list td:nth-child(5)::before {
+    content: "Mua sau trả";
+  }
+  .member-list td:nth-child(6)::before {
+    content: "Công nợ";
+  }
+  .member-list td:last-child {
+    grid-column: 1/-1;
+  }
+}

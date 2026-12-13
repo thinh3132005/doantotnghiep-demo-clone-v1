@@ -1,10 +1,14 @@
 from datetime import datetime, timedelta, timezone
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from app.services.refunds import calculate_return, allocate_net
+from app.services.rewards import validate_reward, reward_limit, points_delta, EARN_STEP, POINT_VALUE
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
+from app import warehouse_sync as wh
 from app.models import Customer, Invoice, InvoiceItem, Product, ReturnItem, ReturnOrder, StockLedger, User
 from app.schemas import (
     InvoiceCreate,
@@ -29,10 +33,17 @@ VN_TZ = timezone(timedelta(hours=7))
 
 
 def _store_code_for_user(user: User) -> str:
+    if pair := wh.binding(user.id):
+        return pair["store_code"]
     clean = re.sub(r"[^A-Za-z0-9]", "", (user.username or "STORE").upper())[:10]
     return f"POS_{clean or 'STORE'}"
 
 router = APIRouter(prefix="/api", tags=["Invoices & Returns"])
+
+
+@router.get("/integration/warehouse")
+def integration_mode(current_user: User = Depends(require_permission("pos", "invoices"))):
+    return {"binding": wh.binding(get_store_owner_id(current_user))}
 
 
 def _gen_doc_code(db: Session, model, owner_id: int, prefix: str) -> str:
@@ -63,6 +74,8 @@ def _serialize_invoice(inv: Invoice, mask_cost: bool = False) -> InvoiceOut:
         customer_name=inv.customer.name if inv.customer else "Khách lẻ",
         cashier_name=inv.cashier.full_name if inv.cashier else "",
         subtotal=inv.subtotal,
+        redeemed_points=inv.redeemed_points,
+        earned_points=inv.earned_points,
         discount_amount=inv.discount_amount,
         total_amount=inv.total_amount,
         paid_amount=inv.paid_amount,
@@ -154,6 +167,68 @@ def get_invoice(
     return _serialize_invoice(inv, mask_cost=mask_cost)
 
 
+@router.post("/rewards/quote")
+def quote_rewards(
+    body: InvoiceCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("pos")),
+):
+    oid = get_store_owner_id(current_user)
+    customer = db.scalar(select(Customer).where(Customer.id == body.customer_id, Customer.owner_id == oid))
+    if not customer:
+        raise HTTPException(404, "Không tìm thấy khách hàng")
+    ids = [i.product_id for i in body.items]
+    products = db.scalars(select(Product).where(Product.owner_id == oid, Product.id.in_(ids)))
+    if body.discount_amount or body.payment_method == "DEBT":
+        return {"max_points": 0, "reason": "Không cộng dồn giảm giá hoặc đổi điểm khi ghi nợ."}
+    products = wh.with_stock(oid, products)
+    return reward_limit(customer.points, {p.id: p for p in products}, body.items)
+
+
+@router.get("/rewards/{customer_id}/history")
+def reward_history(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("customers", "pos")),
+):
+    oid = get_store_owner_id(current_user)
+    balance = db.scalar(select(Customer.points).where(Customer.id == customer_id, Customer.owner_id == oid))
+    if balance is None:
+        raise HTTPException(404, "Không tìm thấy khách hàng")
+    # Only show documented awards. Legacy balances and cancelled sales have no reliable event dates.
+    sales = {i.id: i for i in db.scalars(select(Invoice).where(
+        Invoice.customer_id == customer_id, Invoice.owner_id == oid,
+        Invoice.status == "COMPLETED", Invoice.earned_points.is_not(None)))}
+    events = [dict(code=i.code, created_at=i.created_at, earned=i.earned_points,
+                   used=i.redeemed_points, change=i.earned_points-i.redeemed_points,
+                   amount=i.total_amount, kind="SALE") for i in sales.values()]
+    prior = {}
+    for r in db.scalars(select(ReturnOrder).join(Invoice, Invoice.id == ReturnOrder.invoice_id)
+                        .where(ReturnOrder.owner_id == oid, Invoice.owner_id == oid,
+                               Invoice.customer_id == customer_id, ReturnOrder.status == "COMPLETED")
+                        .order_by(ReturnOrder.id)):
+        inv = sales.get(r.invoice_id)
+        if not inv:
+            continue
+        prev = prior.get(inv.id, 0)
+        change = points_delta(inv, prev, round(r.refund_amount))
+        prior[inv.id] = prev + round(r.refund_amount)
+        events.append(dict(code=r.code, created_at=r.created_at, change=change,
+                           amount=r.refund_amount, kind="RETURN", invoice_code=inv.code))
+    events.sort(key=lambda e: e["created_at"], reverse=True)
+    return {"points": balance, "events": events[:30]}
+
+
+def _lock_balance(db, oid, customer_id):
+    if not customer_id:
+        return
+    scope = (Customer.id == customer_id, Customer.owner_id == oid)
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(Customer).where(*scope).values(points=Customer.points))
+    else:
+        db.scalar(select(Customer.id).where(*scope).with_for_update())
+
+
 @router.post("/invoices", response_model=InvoiceOut, status_code=201)
 def create_invoice(
     body: InvoiceCreate,
@@ -161,9 +236,18 @@ def create_invoice(
     current_user: User = Depends(require_permission("pos")),
 ):
     oid = get_store_owner_id(current_user)
+    if wh.binding(oid):
+        if len({it.product_id for it in body.items}) != len(body.items):
+            raise HTTPException(422, "Gộp số lượng của cùng một mã hàng vào một dòng.")
+        if db.get_bind().dialect.name == "sqlite":
+            db.execute(update(User).where(User.id == oid).values(username=User.username))
+        else:
+            db.scalar(select(User.id).where(User.id == oid).with_for_update())
+    _lock_balance(db, oid, body.customer_id)
     owner_user = get_store_owner(db, current_user)
     mask_cost = not is_store_owner(current_user)
     # v0.74 FR-07 / 8.2: Idempotency by event_id — never double-issue stock or duplicate sale
+    pair = wh.binding(oid)
     clean_event_id = (body.event_id or "").strip() or None
     if clean_event_id:
         dup_inv = db.scalar(
@@ -172,6 +256,16 @@ def create_invoice(
             .where(Invoice.owner_id == oid, Invoice.event_id == clean_event_id)
         )
         if dup_inv:
+            if pair and (dup_inv.customer_id != body.customer_id or dup_inv.payment_method != body.payment_method
+                         or dup_inv.redeemed_points != body.redeem_points
+                         or dup_inv.discount_amount != body.discount_amount + body.redeem_points * POINT_VALUE
+                         or dup_inv.paid_amount != (body.paid_amount or dup_inv.total_amount)
+                         or any(r.unit_price is not None and not any(
+                             x.product_id == r.product_id and x.unit_price == r.unit_price for x in dup_inv.items)
+                             for r in body.items)
+                         or sorted((r.product_id,r.quantity,r.discount) for r in dup_inv.items)
+                         != sorted((r.product_id,r.quantity,r.discount) for r in body.items)):
+                raise HTTPException(409, "Mã thao tác đã dùng cho giỏ hàng khác.")
             return _serialize_invoice(dup_inv, mask_cost=mask_cost)
 
     customer = (
@@ -191,7 +285,7 @@ def create_invoice(
             raise HTTPException(status_code=404, detail=f"Sản phẩm ID={item_in.product_id} không tồn tại")
         if not prod.is_active:
             raise HTTPException(status_code=400, detail=f"Sản phẩm '{prod.name}' đã ngừng kinh doanh")
-        if prod.stock_qty < item_in.quantity:
+        if not pair and prod.stock_qty < item_in.quantity:
             raise HTTPException(
                 status_code=400,
                 detail=f"Sản phẩm '{prod.name}' không đủ tồn kho (còn {prod.stock_qty}, cần {item_in.quantity})",
@@ -202,7 +296,11 @@ def create_invoice(
         cogs_total += round(prod.cost_price * item_in.quantity, 0)
         resolved_items.append((prod, item_in.quantity, price, item_in.discount))
 
-    total_amount = max(0.0, round(subtotal - body.discount_amount, 0))
+    if pair and body.redeem_points:
+        wh.with_stock(oid, [p for p, *_ in resolved_items])
+    reward = validate_reward(body, customer, {p.id: p for p, *_ in resolved_items})
+    discount = body.discount_amount + reward
+    total_amount = max(0.0, round(subtotal - discount, 0))
     if body.payment_method == "DEBT":
         if not customer:
             raise HTTPException(status_code=400, detail="Bán ghi nợ yêu cầu phải chọn khách hàng cụ thể")
@@ -212,17 +310,24 @@ def create_invoice(
 
     change_amount = max(0.0, round(paid_amount - total_amount, 0))
     debt_amount = max(0.0, round(total_amount - paid_amount, 0))
+    if reward and debt_amount > 0:
+        raise HTTPException(400, "Cần thanh toán đủ sau khi đổi điểm.")
     if debt_amount > 0 and not customer:
         raise HTTPException(status_code=400, detail="Khách lẻ cần thanh toán đủ tiền hóa đơn")
 
-    code = _gen_doc_code(db, Invoice, oid, "HD")
+    if pair and (debt_amount or body.payment_method == "DEBT" or
+                 (body.payment_method == "TRANSFER" and not body.transfer_verified)):
+        raise HTTPException(409, "Phải xác nhận thanh toán đủ trước khi xuất Kho.")
+    code = wh.reference(oid, "HD", clean_event_id) if pair else _gen_doc_code(db, Invoice, oid, "HD")
     inv = Invoice(
         owner_id=oid,
         code=code,
         customer_id=customer.id if customer else None,
         cashier_id=current_user.id,
         subtotal=subtotal,
-        discount_amount=body.discount_amount,
+        discount_amount=discount,
+        redeemed_points=body.redeem_points,
+        earned_points=int((total_amount - debt_amount) // EARN_STEP) if customer else 0,
         total_amount=total_amount,
         paid_amount=paid_amount,
         change_amount=change_amount,
@@ -253,6 +358,8 @@ def create_invoice(
                 line_total=line_total,
             )
         )
+        if pair:
+            continue
         prod.stock_qty -= qty
         db.add(
             StockLedger(
@@ -270,11 +377,33 @@ def create_invoice(
 
     if customer:
         customer.total_spent = round(customer.total_spent + total_amount, 0)
-        customer.points += int(total_amount // 10_000)
+        customer.points += inv.earned_points - inv.redeemed_points
         if debt_amount > 0:
             customer.debt = round(customer.debt + debt_amount, 0)
 
-    db.commit()
+    db.flush()
+    net = allocate_net(inv)
+    net_sales = [net[it.id] for it in sorted(inv.items, key=lambda it: it.id)]
+    try:
+        sync_sale_to_warehouse(
+            pair=pair,
+            sale_ref=inv.code,
+            lines=[
+                {"line_ref": f"{inv.code}-L{idx + 1}", "sku": prod.sku, "quantity": str(qty)}
+                for idx, (prod, qty, _price, _disc) in enumerate(resolved_items)
+            ],
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    stock_after = {}
+    if pair:
+        try:
+            stock_after = wh.available(pair, [p.sku for p, *_ in resolved_items])
+        except HTTPException:
+            # The sale is final. A failed BI snapshot must not trigger another payment.
+            pass
     sync_sale_to_sialite(
         owner_user,
         [
@@ -285,25 +414,16 @@ def create_invoice(
                 "category_name": prod.category.name if prod.category else "Hàng hóa POS",
                 "sale_price": price,
                 "cost_price": prod.cost_price,
-                "stock_qty": prod.stock_qty,
+                **({"stock_qty": stock_after[prod.sku.casefold()]} if stock_after else ({} if pair else {"stock_qty": prod.stock_qty})),
                 "qty_out_delta": qty,
                 "quantity_sold": qty,
                 "gross_revenue": round(price * qty, 0),
-                "discount_amount": disc,
-                "net_revenue": max(0.0, round(price * qty - disc, 0)),
+                "discount_amount": round(price * qty) - net_sales[idx],
+                "net_revenue": net_sales[idx],
                 "cogs": round(prod.cost_price * qty, 0),
                 "orders_delta": 1 if idx == 0 else 0,
             }
             for idx, (prod, qty, price, disc) in enumerate(resolved_items)
-        ],
-    )
-    sync_sale_to_warehouse(
-        store_code=_store_code_for_user(owner_user),
-        event_id=inv.event_id or f"pos-sale-{inv.code}",
-        sale_ref=inv.code,
-        lines=[
-            {"line_ref": f"{inv.code}-L{idx + 1}", "sku": prod.sku, "quantity": str(qty)}
-            for idx, (prod, qty, _price, _disc) in enumerate(resolved_items)
         ],
     )
     return get_invoice(inv.id, db, current_user)
@@ -316,48 +436,13 @@ def cancel_invoice(
     current_user: User = Depends(require_permission("invoices")),
 ):
     oid = get_store_owner_id(current_user)
-    mask_cost = not is_store_owner(current_user)
-    inv = db.scalar(
-        select(Invoice)
-        .options(joinedload(Invoice.customer), joinedload(Invoice.cashier), joinedload(Invoice.items))
-        .where(Invoice.id == invoice_id, Invoice.owner_id == oid)
-    )
-    if not inv:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hóa đơn")
-    if inv.status == "CANCELLED":
-        raise HTTPException(status_code=400, detail="Hóa đơn đã được hủy trước đó")
-
-    inv.status = "CANCELLED"
-    for item in inv.items:
-        if item.product_id:
-            prod = db.scalar(
-                select(Product).where(Product.id == item.product_id, Product.owner_id == oid)
-            )
-            if prod:
-                prod.stock_qty += item.quantity
-                db.add(
-                    StockLedger(
-                        owner_id=oid,
-                        product_id=prod.id,
-                        ref_type="SALE_CANCEL",
-                        ref_code=inv.code,
-                        qty_change=item.quantity,
-                        qty_after=prod.stock_qty,
-                        unit_cost=prod.cost_price,
-                        note=f"Hoàn tồn do hủy hóa đơn {inv.code}",
-                        staff_id=current_user.id,
-                    )
-                )
-
-    if inv.customer:
-        inv.customer.total_spent = max(0.0, round(inv.customer.total_spent - inv.total_amount, 0))
-        inv.customer.points = max(0, inv.customer.points - int(inv.total_amount // 10_000))
-        if inv.debt_amount > 0:
-            inv.customer.debt = max(0.0, round(inv.customer.debt - inv.debt_amount, 0))
-
-    db.commit()
-    db.refresh(inv)
-    return _serialize_invoice(inv, mask_cost=mask_cost)
+    # This API stores finalized invoices only. Unpaid cart tabs live on the POS client.
+    status = db.scalar(select(Invoice.status).where(Invoice.id == invoice_id, Invoice.owner_id == oid))
+    if status is None:
+        raise HTTPException(404, "Không tìm thấy hóa đơn")
+    if status == "CANCELLED":
+        raise HTTPException(409, "Hóa đơn đã hủy trước đó.")
+    raise HTTPException(409, "Không thể hủy hóa đơn đã hoàn thành. Hãy lập phiếu trả từ hóa đơn gốc.")
 
 
 # ---------- RETURNS ----------
@@ -381,14 +466,64 @@ def list_returns(
     return [_serialize_return(r) for r in rows]
 
 
+def _lock_invoice(db, oid, invoice_id):
+    # SQLite acquires the writer lock before reading previous requests.
+    scope = (Invoice.id == invoice_id, Invoice.owner_id == oid)
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(Invoice).where(*scope).values(status=Invoice.status))
+    else:
+        db.scalar(select(Invoice.id).where(*scope).with_for_update())
+    _lock_balance(db, oid, db.scalar(select(Invoice.customer_id).where(*scope)))
+
+
+def _quote_return(db, oid, body):
+    inv = db.scalar(
+        select(Invoice)
+        .options(joinedload(Invoice.items), joinedload(Invoice.customer))
+        .where(Invoice.id == body.invoice_id, Invoice.owner_id == oid)
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hóa đơn gốc")
+    if inv.status != "COMPLETED":
+        raise HTTPException(status_code=400, detail="Chỉ được trả hàng từ hóa đơn đã hoàn thành")
+
+    existing_returns = db.scalars(
+        select(ReturnOrder)
+        .options(joinedload(ReturnOrder.items))
+        .where(ReturnOrder.invoice_id == inv.id, ReturnOrder.owner_id == oid)
+    ).unique().all()
+    if any(r.status == "PENDING_RECEIPT" for r in existing_returns):
+        raise HTTPException(409, "Còn phiếu chờ Kho kiểm nhận cho hóa đơn này.")
+    # Two cashiers may both have seen the same remaining quantity. Only one may commit it.
+    if body.expected_return_count != len(existing_returns):
+        raise HTTPException(409, "Đã có phiếu trả khác. Hãy tải lại hóa đơn và kiểm tra số lượng trước khi lập phiếu mới.")
+    amount, lines = calculate_return(inv, existing_returns, body.items)
+    return inv, amount, lines, points_delta(inv, sum(round(r.refund_amount) for r in existing_returns), amount)
+
+
+@router.post("/returns/preview")
+def preview_return(
+    body: ReturnOrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("invoices")),
+):
+    _, amount, _, delta = _quote_return(db, get_store_owner_id(current_user), body)
+    return {"refund_amount": amount, "points_change": delta}
+
+
 @router.post("/returns", response_model=ReturnOrderOut, status_code=201)
 def create_return_order(
     body: ReturnOrderCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("invoices")),
+    expected_refund: int | None = None,
 ):
     oid = get_store_owner_id(current_user)
+    if not (body.event_id or "").strip():
+        raise HTTPException(422, "Thiếu mã thao tác trả hàng. Vui lòng tải lại hóa đơn.")
+    _lock_invoice(db, oid, body.invoice_id)
     owner_user = get_store_owner(db, current_user)
+    pair = wh.binding(oid)
     clean_event_id = (body.event_id or "").strip() or None
     if clean_event_id:
         dup_ret = db.scalar(
@@ -402,50 +537,19 @@ def create_return_order(
             .where(ReturnOrder.owner_id == oid, ReturnOrder.event_id == clean_event_id)
         )
         if dup_ret:
+            previous = sorted((it.product_id or 0, it.quantity, None if pair else it.condition) for it in dup_ret.items)
+            requested = sorted((it.product_id, it.quantity, None if pair else it.condition) for it in body.items)
+            if (dup_ret.invoice_id != body.invoice_id or previous != requested
+                    or (dup_ret.reason or "") != (body.reason or "")):
+                raise HTTPException(409, "Mã thao tác đã dùng cho một phiếu khác. Kiểm tra danh sách phiếu trả.")
             return _serialize_return(dup_ret)
 
-    inv = db.scalar(
-        select(Invoice)
-        .options(joinedload(Invoice.items), joinedload(Invoice.customer))
-        .where(Invoice.id == body.invoice_id, Invoice.owner_id == oid)
-    )
-    if not inv:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hóa đơn gốc")
-    if inv.status != "COMPLETED":
-        raise HTTPException(status_code=400, detail="Chỉ được trả hàng từ hóa đơn đã hoàn thành")
-
-    inv_item_map = {it.product_id: it for it in inv.items if it.product_id is not None}
-
-    existing_returns = db.scalars(
-        select(ReturnOrder)
-        .options(joinedload(ReturnOrder.items))
-        .where(ReturnOrder.invoice_id == inv.id, ReturnOrder.owner_id == oid)
-    ).unique().all()
-    returned_qty_map: dict[int, int] = {}
-    for er in existing_returns:
-        for ri in er.items:
-            if ri.product_id is not None:
-                returned_qty_map[ri.product_id] = returned_qty_map.get(ri.product_id, 0) + ri.quantity
-
-    code = _gen_doc_code(db, ReturnOrder, oid, "TH")
-    refund_amount = 0.0
-    return_items_data = []
-
-    for r_in in body.items:
-        orig = inv_item_map.get(r_in.product_id)
-        if not orig:
-            raise HTTPException(status_code=400, detail=f"Sản phẩm ID={r_in.product_id} không có trong hóa đơn {inv.code}")
-        already = returned_qty_map.get(r_in.product_id, 0)
-        if r_in.quantity + already > orig.quantity:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Sản phẩm '{orig.product_name}' chỉ còn có thể trả tối đa {orig.quantity - already}",
-            )
-        effective_unit_price = round(orig.line_total / orig.quantity, 0)
-        line_total = round(effective_unit_price * r_in.quantity, 0)
-        refund_amount += line_total
-        return_items_data.append((orig, r_in.quantity, effective_unit_price, line_total, r_in.condition))
-
+    inv, refund_amount, return_items_data, delta = _quote_return(db, oid, body)
+    if expected_refund is not None and expected_refund != refund_amount:
+        raise HTTPException(409, "Tiền hoàn đã thay đổi. Vui lòng mở lại phiếu để kiểm tra.")
+    if pair and (body.refund_status != "PENDING" or body.refund_ref):
+        raise HTTPException(409, "Chờ Kho kiểm nhận trước khi ghi nhận hoàn tiền.")
+    code = wh.reference(oid, "TH", clean_event_id) if pair else _gen_doc_code(db, ReturnOrder, oid, "TH")
     ret = ReturnOrder(
         owner_id=oid,
         code=code,
@@ -457,10 +561,14 @@ def create_return_order(
         refund_ref=(body.refund_ref or "").strip() or None,
         event_id=clean_event_id,
         reason=body.reason,
-        status="COMPLETED",
+        status="PENDING_RECEIPT" if pair else "COMPLETED",
     )
     db.add(ret)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Trùng mã phiếu hoặc mã thao tác. Kiểm tra lại danh sách phiếu trả.")
 
     sync_ret_items: list[dict] = []
     for orig, qty, price, line_total, cond in return_items_data:
@@ -473,9 +581,11 @@ def create_return_order(
                 quantity=qty,
                 unit_price=price,
                 line_total=line_total,
-                condition=cond,
+                condition="PENDING" if pair else cond,
             )
         )
+        if pair:
+            continue
         prod = db.scalar(select(Product).where(Product.id == orig.product_id, Product.owner_id == oid))
         if prod:
             if cond == "SELLABLE":
@@ -523,21 +633,20 @@ def create_return_order(
                 }
             )
 
-    if inv.customer:
+    if inv.customer and not pair:
+        inv.customer.points += delta
         inv.customer.total_spent = max(0.0, round(inv.customer.total_spent - refund_amount, 0))
 
-    db.commit()
-    sync_return_to_sialite(owner_user, sync_ret_items)
-    sync_return_to_warehouse(
-        store_code=_store_code_for_user(owner_user),
-        event_id=ret.event_id or f"pos-ret-{ret.code}",
-        return_ref=ret.code,
-        sale_ref=inv.code,
-        lines=[
-            {"line_ref": f"{ret.code}-L{idx + 1}", "sku": orig.sku, "quantity": str(qty)}
-            for idx, (orig, qty, _price, _lt, _cond) in enumerate(return_items_data)
-        ],
-    )
+    try:
+        db.flush()
+        sync_return_to_warehouse(pair=pair, return_ref=code, sale_ref=inv.code,
+            lines=wh.original_lines(pair, inv, return_items_data) if pair else [])
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    if not pair:
+        sync_return_to_sialite(owner_user, sync_ret_items)
     ret_full = db.scalar(
         select(ReturnOrder)
         .options(
@@ -549,6 +658,47 @@ def create_return_order(
         .where(ReturnOrder.id == ret.id)
     )
     return _serialize_return(ret_full)
+
+
+@router.post("/returns/{return_id}/reconcile", response_model=ReturnOrderOut)
+def reconcile_return(return_id: int, db: Session = Depends(get_db),
+                     current_user: User = Depends(require_permission("invoices"))):
+    oid = get_store_owner_id(current_user)
+    scope = (ReturnOrder.owner_id == oid, ReturnOrder.id == return_id)
+    invoice_id = db.scalar(select(ReturnOrder.invoice_id).where(*scope))
+    if not invoice_id:
+        raise HTTPException(404, "Không tìm thấy phiếu trả.")
+    _lock_invoice(db, oid, invoice_id)
+    ret = db.scalar(select(ReturnOrder).where(*scope).execution_options(populate_existing=True))
+    if ret.status == "COMPLETED":
+        return _serialize_return(ret)
+    pair = wh.binding(oid)
+    if not pair or ret.status != "PENDING_RECEIPT":
+        raise HTTPException(409, "Kiểm tra lại trạng thái và điểm tồn của phiếu.")
+    actual = wh.receipt(pair, ret)
+    stocks = wh.available(pair, actual.keys())
+    rows = []
+    for item in ret.items:
+        good, bad = actual[item.sku]
+        item.condition = "MIXED" if good and bad else ("SELLABLE" if good else "QUARANTINED")
+        p = db.scalar(select(Product).where(Product.owner_id == oid, Product.id == item.product_id))
+        if p:
+            rows.append(dict(sku=item.sku, name=p.name, unit=p.unit, sale_price=p.sale_price,
+                category_name=p.category.name if p.category else "Hàng hóa POS", cost_price=p.cost_price,
+                stock_qty=stocks[item.sku.casefold()], qty_in_delta=good,
+                return_quantity=item.quantity, condition=item.condition))
+    if ret.customer_id:
+        _lock_balance(db, oid, ret.customer_id)
+        previous = sum(round(x) for x in db.scalars(select(ReturnOrder.refund_amount).where(
+            ReturnOrder.invoice_id == invoice_id, ReturnOrder.owner_id == oid, ReturnOrder.status == "COMPLETED")))
+        customer = ret.customer
+        db.refresh(customer)
+        customer.points += points_delta(ret.invoice, previous, round(ret.refund_amount))
+        customer.total_spent = max(0, round(customer.total_spent - ret.refund_amount))
+    ret.status = "COMPLETED"
+    db.commit()
+    sync_return_to_sialite(get_store_owner(db, current_user), rows)
+    return _serialize_return(ret)
 
 
 @router.put("/returns/{return_id}/refund", response_model=ReturnOrderOut)
@@ -572,6 +722,8 @@ def update_return_refund(
     )
     if not ret:
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu trả hàng")
+    if ret.status != "COMPLETED":
+        raise HTTPException(409, "Chưa có xác nhận thực nhận đủ từ Kho.")
     ret.refund_status = body.refund_status
     if body.refund_ref is not None:
         ret.refund_ref = body.refund_ref.strip() or None
@@ -612,14 +764,14 @@ def export_v074_completed_sales(
     pair_set: set[tuple[str, str]] = set()
     for inv in invs:
         completed_iso = inv.created_at.replace(tzinfo=VN_TZ).isoformat()
-        for idx, it in enumerate(inv.items, start=1):
+        for idx, it in enumerate(sorted(inv.items, key=lambda x:x.id), start=1):
             pair_set.add((it.sku, store_code))
             rows.append(
                 {
                     "kind": "sale",
                     "status": "COMPLETED",
                     "sale_ref": inv.code,
-                    "line_ref": str(idx),
+                    "line_ref": f"{inv.code}-L{idx}" if inv.code.startswith("HD-") else str(idx),
                     "sku": it.sku,
                     "store_code": store_code,
                     "quantity": str(it.quantity),
@@ -652,7 +804,7 @@ def export_v074_returns(
     rets = db.scalars(
         select(ReturnOrder)
         .options(joinedload(ReturnOrder.invoice), joinedload(ReturnOrder.items))
-        .where(ReturnOrder.owner_id == oid)
+        .where(ReturnOrder.owner_id == oid, ReturnOrder.status == "COMPLETED")
         .order_by(ReturnOrder.created_at.desc(), ReturnOrder.id.desc())
     ).unique().all()
     return {
