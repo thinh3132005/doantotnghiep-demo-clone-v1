@@ -12,7 +12,7 @@ Ngày 13/12/2026 · Bản demo · Mốc đối chiếu `3c9a9d2`
 
 ## Kết quả kiểm tra
 
-- 49 kiểm thử backend đạt, 0 bỏ qua. Có cảnh báo thư viện Starlette TestClient. Tích hợp Kho chạy qua HTTP với Django và SQLite tạm.
+- 52 kiểm thử backend đạt, gồm ba ca kiểm tra quyền riêng pos, invoices và customers, 0 bỏ qua. Có cảnh báo thư viện Starlette TestClient. Tích hợp Kho chạy qua HTTP với Django và SQLite tạm.
 - TypeScript và Vite build thành công, có cảnh báo dung lượng JavaScript. Chrome mô phỏng 320×568, 360×740, 412×915, 740×360, khung thu nhỏ 360×420 và máy tính 1366×768. Kiểm tra giỏ hàng, xác nhận chuyển khoản, bộ lọc, giới hạn trả và báo giá hoàn bằng dữ liệu giả lập.
 - Gradle assembleDebug thành công. Đã kiểm tra chữ ký APK, căn chỉnh và đối chiếu đủ 3 tệp giao diện với bản build. Chưa kiểm thử camera, máy in và thiết bị Android thật.
 

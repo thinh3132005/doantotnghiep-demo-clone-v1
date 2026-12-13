@@ -149,3 +149,21 @@ def test_two_cashiers_http(counter, same_key):
     assert sorted(r.status_code for r in results) == ([201,201] if same_key else [201,409])
     assert len({r.json()["id"] for r in results if r.status_code==201}) == 1
     check(engine, 1, 93, 7, 30000)
+
+
+@pytest.mark.parametrize("permission,can_sell,can_read,can_return", [
+    ("pos", True, True, False),
+    ("invoices", False, True, True),
+    ("customers", False, False, False),
+])
+def test_staff_sales_permissions(counter, permission, can_sell, can_read, can_return):
+    import json
+    client, engine = counter
+    with Session(engine) as db:
+        db.get(User, 2).permissions_json = json.dumps([permission])
+        db.commit()
+    result = client.post("/api/invoices", json={"items": [item(1, 1)], "event_id": "check-role"})
+    assert result.status_code == (201 if can_sell else 403)
+    assert client.get("/api/invoices").status_code == (200 if can_read else 403)
+    assert client.get("/api/returns").status_code == (200 if can_return else 403)
+    assert client.get("/api/integration/v074/completed-sales").status_code == 403
