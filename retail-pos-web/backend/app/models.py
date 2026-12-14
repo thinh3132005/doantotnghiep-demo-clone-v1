@@ -372,3 +372,18 @@ class SalesShift(Base):
     staff_name: Mapped[str] = mapped_column(String(120))
     registered_by: Mapped[str] = mapped_column(String(50))
     registered_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class AttendanceEvent(Base):
+    __tablename__ = "shift_attendance_events"
+    __table_args__ = (UniqueConstraint("shift_id", "revision", name="uq_attendance_revision"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shift_id: Mapped[int] = mapped_column(ForeignKey("sales_shifts.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    actor_id: Mapped[int] = mapped_column(Integer)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(16))
+    start: Mapped[int | None] = mapped_column(Integer)
+    end: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(250))

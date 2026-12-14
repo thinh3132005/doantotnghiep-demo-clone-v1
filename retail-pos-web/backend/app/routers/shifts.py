@@ -2,13 +2,14 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import SalesShift, User
+from app.models import SalesShift, User, AttendanceEvent
+from app.security import require_store_owner
 from app.security import get_store_owner_id, get_user_permissions, is_store_owner, require_permission
 
 router = APIRouter(prefix="/api/shifts", tags=["Sales shifts"])
@@ -55,10 +56,23 @@ def schedule(work_date: date | None = None, db: Session = Depends(get_db),
     if not owner:
         stmt = stmt.where(SalesShift.staff_id == user.id)
     rows = db.scalars(stmt.order_by(SalesShift.id)).all()
+    history = {r.id: [] for r in rows}
+    if rows:
+        events = db.scalars(select(AttendanceEvent).where(
+            AttendanceEvent.shift_id.in_(history.keys())).order_by(AttendanceEvent.revision))
+        for event in events:
+            history[event.shift_id].append(serialize_event(event, owner))
     slots = []
     for key, (label, start, end) in SLOTS.items():
-        people = [dict(id=r.id, staff_id=r.staff_id, name=r.staff_name,
-                       available=r.staff_id in eligible) for r in rows if r.slot == key]
+        people = []
+        for r in rows:
+            if r.slot != key:
+                continue
+            records = history[r.id]
+            people.append(dict(id=r.id, staff_id=r.staff_id, name=r.staff_name,
+                               available=r.staff_id in eligible,
+                               attendance=records[-1] if records else None,
+                               history=records if owner else []))
         slots.append(dict(key=key, label=label, start=f"{start:02}:00", end=f"{end:02}:00",
                           hours=end-start, phase=phase(day, key, now), registrations=people))
     return dict(work_date=day, today=now.date(), slots=slots,
@@ -102,3 +116,75 @@ def cancel(entry_id: int, db: Session = Depends(get_db), user: User = Depends(ac
     check_open(entry.work_date, entry.slot)
     db.delete(entry)
     db.commit()
+
+
+
+class AttendanceInput(BaseModel):
+    revision: int = Field(ge=0)
+    action: Literal["in", "out", "absent", "manual", "clear"]
+    start: int | None = Field(default=None, ge=0, lt=1440)
+    end: int | None = Field(default=None, ge=0, lt=1440)
+    note: str = Field(default="", max_length=250)
+
+
+def serialize_event(event, owner):
+    return dict(revision=event.revision, status=event.status, start=event.start, end=event.end,
+                minutes=event.end - event.start if event.end is not None else 0,
+                recorded_at=event.recorded_at, note=event.note if owner else "")
+
+
+@router.post("/{entry_id}/attendance")
+def mark(entry_id: int, body: AttendanceInput, db: Session = Depends(get_db),
+         user: User = Depends(require_store_owner)):
+    shift = db.scalar(select(SalesShift).where(
+        SalesShift.id == entry_id, SalesShift.owner_id == user.id).with_for_update())
+    if not shift:
+        raise HTTPException(404, "Không tìm thấy ca của nhân viên trong cửa hàng.")
+    now = now_vn()
+    current = phase(shift.work_date, shift.slot, now)
+    if current == "open":
+        raise HTTPException(409, "Chưa đến giờ bắt đầu ca.")
+    prev = db.scalar(select(AttendanceEvent).where(AttendanceEvent.shift_id == entry_id)
+                     .order_by(AttendanceEvent.revision.desc()).limit(1))
+    revision = prev.revision if prev else 0
+    stale = "Bảng công đã thay đổi. Vui lòng kiểm tra lại."
+    if body.revision != revision:
+        raise HTTPException(409, stale)
+    _, first, last = SLOTS[shift.slot]
+    clock = now.hour * 60 + now.minute
+    ceiling = last * 60 if current == "ended" else clock
+    status = prev.status if prev else "unmarked"
+    note = body.note.strip()
+    start = end = None
+    if body.action == "in":
+        if current != "running" or status != "unmarked":
+            raise HTTPException(409, "Không thể chấm vào. Hãy kiểm tra ca hoặc nhập giờ thực tế.")
+        status, start = "working", clock
+    elif body.action == "out":
+        if current != "running" or status != "working":
+            raise HTTPException(409, "Hãy kiểm tra giờ vào và nhập giờ ra thực tế.")
+        status, start, end = "done", prev.start, clock
+    elif body.action == "manual":
+        start, end = body.start, body.end
+        if start is None or (end is None and current == "ended"):
+            raise HTTPException(422, "Cần giờ vào và giờ ra cho ca đã kết thúc.")
+        status = "done" if end is not None else "working"
+    else:
+        status = "absent" if body.action == "absent" else "unmarked"
+    if body.action == "clear" or (prev and prev.status != "unmarked" and body.action != "out"):
+        if not note:
+            raise HTTPException(422, "Vui lòng ghi lý do điều chỉnh.")
+    if start is not None and not first * 60 <= start <= ceiling:
+        raise HTTPException(422, "Giờ vào phải thuộc ca và không ở tương lai.")
+    if end is not None and not start < end <= ceiling:
+        raise HTTPException(422, "Giờ ra phải sau giờ vào, trong ca và không ở tương lai.")
+    event = AttendanceEvent(shift_id=shift.id, revision=revision+1, actor_id=user.id,
+                            recorded_at=now.replace(tzinfo=None), status=status,
+                            start=start, end=end, note=note)
+    db.add(event)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, stale)
+    return serialize_event(event, True)

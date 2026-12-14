@@ -6,11 +6,34 @@ import { useToast } from "../components/Toast";
 import { isStaffUser } from "../utils/format";
 import { useLiveSync } from "../utils/useLiveSync";
 
+import { Modal } from "../components/Modal";
+
+type Mark = {
+  revision: number; status: "working" | "done" | "absent" | "unmarked";
+  start: number | null; end: number | null; minutes: number; note: string; recorded_at: string;
+};
+type Entry = {
+  id: number; staff_id: number | null; name: string; available: boolean;
+  attendance?: Mark | null; history?: Mark[];
+};
+const labels = { working:"Đang làm", done:"Đã ra ca", absent:"Vắng", unmarked:"Chưa chấm" };
+function time(m?: number | null) {
+  return m == null ? "" : String(Math.floor(m/60)).padStart(2,"0") + ":" + String(m%60).padStart(2,"0");
+}
+function minutes(t: string) {
+  if (!t) return null;
+  const [h,m] = t.split(":").map(Number);
+  return h*60+m;
+}
+function duration(n: number) {
+  return Math.floor(n/60) + " giờ" + (n%60 ? " " + n%60 + " phút" : "");
+}
+
 type Slot = {
   key: "morning" | "afternoon" | "evening";
   label: string; start: string; end: string; hours: number;
   phase: "open" | "running" | "ended";
-  registrations: { id: number; staff_id: number | null; name: string; available: boolean }[];
+  registrations: Entry[];
 };
 type Schedule = {
   work_date: string; today: string; slots: Slot[];
@@ -56,7 +79,7 @@ export function ShiftsPage() {
     }
   };
   useEffect(() => {
-    setSelected({});
+    setSelected({}); setFilter("all"); setSearch("");
     void load();
     return () => { request.current++; };
   }, [date]);
@@ -82,12 +105,55 @@ export function ShiftsPage() {
       setBusy(false);
     }
   };
-  const hours = data?.slots.reduce((sum, slot) => sum + slot.hours * slot.registrations.length, 0);
+  const [filter,setFilter] = useState("all");
+  const [search,setSearch] = useState("");
+  const [edit,setEdit] = useState<{entry:Entry;slot:Slot;day:string}>();
+  const [start,setStart] = useState("");
+  const [end,setEnd] = useState("");
+  const [note,setNote] = useState("");
+  const [mode,setMode] = useState("manual");
+  const [issue,setIssue] = useState("");
+  const openEditor = (entry:Entry,slot:Slot,action = "manual") => {
+    setEdit({entry,slot,day});
+    setStart(time(entry.attendance?.start));
+    setEnd(time(entry.attendance?.end));
+    setNote(""); setIssue(""); setMode(action);
+  };
+  const mark = async (entry:Entry,action:string) => {
+    if (busy) return;
+    setBusy(true);
+    setIssue("");
+    try {
+      await apiRequest("/api/shifts/" + entry.id + "/attendance", {
+        method:"POST", body:JSON.stringify({
+          action, revision: entry.attendance?.revision ?? 0,
+          ...(edit ? {note:note.trim(), start:minutes(start), end:minutes(end)} : {})
+        })
+      });
+      setEdit(undefined);
+      showToast("Đã cập nhật công của " + entry.name);
+    } catch(e) {
+      const message = e instanceof Error ? e.message : "Không thể lưu bảng công";
+      if (edit) setIssue(message); else showToast(message,"error");
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  };
+  const rows = (data?.slots ?? []).flatMap(slot=>slot.registrations.map(entry=>({slot,entry})));
+  const hours = rows.reduce((sum,r)=>sum+r.slot.hours,0);
+  const worked = rows.reduce((sum,r)=>sum+(r.entry.attendance?.minutes ?? 0),0);
+  const needsMark = (r:typeof rows[number]) => r.slot.phase !== "open" &&
+    (!r.entry.attendance || r.entry.attendance.status==="unmarked" ||
+      (r.entry.attendance.status==="working" && r.slot.phase==="ended"));
+  const visible = rows.filter(r=> (filter==="all" || filter===r.slot.key || (filter==="pending" && needsMark(r)))
+    && r.entry.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const primary = "rounded-lg bg-teal-700 text-white font-semibold px-3 py-2 text-sm disabled:opacity-50 hover:bg-teal-800";
   return <div className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-bold">{owner ? "Lịch ca bán hàng" : "Ca làm của tôi"}</h1>
-        <p className="text-sm text-slate-600 mt-1">Giờ Việt Nam · Có thể đăng ký và hủy trước khi ca bắt đầu.</p>
+        <h1 className="text-2xl font-bold">{owner ? "Lịch ca và chấm công" : "Ca làm của tôi"}</h1>
+        <p className="text-sm text-slate-600 mt-1">Giờ Việt Nam · Xếp và hủy ca trước giờ bắt đầu.</p>
       </div>
       <div className="flex flex-wrap gap-1.5 items-center">
         <button className={btn} aria-label="Ngày trước" disabled={busy || !day} onClick={()=>setDate(move(day,-1))}><ChevronLeft size={18}/></button>
@@ -104,7 +170,18 @@ export function ShiftsPage() {
         <span>{owner ? "Tổng giờ đã xếp" : "Thời gian đã đăng ký"} · <b>{hours} giờ</b></span>
       </div>
       {owner && !data.staff.length && <p className="text-amber-800">Chưa có nhân viên đang hoạt động được cấp quyền bán hàng.</p>}
-      <div className="grid gap-4 lg:grid-cols-3">
+      {owner && <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {[
+          ["Nhân viên đã xếp", new Set(rows.map(r=>r.entry.staff_id ?? "deleted"+r.entry.id)).size],
+          ["Ca cần chấm", rows.filter(needsMark).length],
+          ["Lượt vắng", rows.filter(r=>r.entry.attendance?.status==="absent").length],
+          ["Giờ đã chốt", duration(worked)]
+        ].map(([title,value])=><div key={title} className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">{title}</p>
+          <strong className="block text-xl mt-1 text-slate-900">{value}</strong>
+        </div>)}
+      </div>}
+      <div className="grid gap-3 lg:grid-cols-3">
         {data.slots.map(slot => {
           const Icon = icons[slot.key];
           const choices = data.staff.filter(s => !slot.registrations.some(r=>r.staff_id === s.id));
@@ -116,12 +193,12 @@ export function ShiftsPage() {
               <p className="text-xl font-semibold mt-2 tabular-nums">{slot.start} – {slot.end}</p>
               <p className="text-xs mt-1">{slot.hours} giờ {owner && "· " + slot.registrations.length + " người"}</p>
             </div>
-            {!slot.registrations.length && <p className="text-sm text-slate-500">{owner ? "Chưa có nhân viên" : "Chưa đăng ký"}</p>}
-            {slot.registrations.map(r => <div key={r.id} className="flex justify-between items-center gap-2 text-sm">
-              <span className="font-medium break-words min-w-0">{owner ? r.name : "Đã đăng ký"}
-                {!r.available && <small className="block text-amber-800">Tài khoản không còn hoạt động hoặc đã thu hồi quyền</small>}</span>
-              {slot.phase === "open" && <button className="text-rose-700 shrink-0 py-2" disabled={busy}
-                onClick={()=>change(slot,r)}>Hủy đăng ký</button>}
+            {owner && !slot.registrations.length && <p className="text-sm text-amber-800">Chưa xếp nhân viên</p>}
+            {!owner && !slot.registrations.length && <p className="text-sm text-slate-500">Chưa đăng ký</p>}
+            {!owner && slot.registrations.map(r=><div key={r.id} className="space-y-1 text-sm">
+              <strong>Đã đăng ký</strong>
+              {slot.phase === "open" ? <button className="block text-rose-700 py-2" disabled={busy} onClick={()=>change(slot,r)}>Hủy đăng ký</button>
+                : <p>{labels[r.attendance?.status ?? "unmarked"]} {time(r.attendance?.start)} {r.attendance?.end ? " – " + time(r.attendance.end) + " · " + duration(r.attendance.minutes) : ""}</p>}
             </div>)}
             {slot.phase === "open" && (owner ? choices.length > 0 : !slot.registrations.length) &&
               <div className="space-y-2 mt-auto">
@@ -136,6 +213,69 @@ export function ShiftsPage() {
           </section>;
         })}
       </div>
+      {owner && <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+        <header className="flex flex-wrap items-center gap-3 p-4">
+          <h2 className="font-bold mr-auto">Bảng chấm công · {visible.length} lượt</h2>
+          <input type="search" aria-label="Tìm nhân viên" placeholder="Tìm nhân viên…" className={btn+" w-44"} value={search} onChange={e=>setSearch(e.target.value)}/>
+          <select className={btn} value={filter} aria-label="Lọc bảng công" onChange={e=>setFilter(e.target.value)}>
+            <option value="all">Tất cả ca</option><option value="pending">Cần chấm</option>
+            {data.slots.map(slot=><option key={slot.key} value={slot.key}>{slot.label}</option>)}
+          </select>
+        </header>
+        <div className="hidden xl:grid grid-cols-[1.4fr_1fr_1fr_1fr_2fr] px-4 py-3 text-xs font-semibold bg-slate-50 text-slate-500">
+          <span>Nhân viên / Ca</span><span>Trạng thái</span><span>Vào – Ra</span><span>Thực làm</span><span className="text-right">Thao tác</span>
+        </div>
+        {!visible.length && <p className="py-8 text-center text-sm text-slate-500">Không có ca phù hợp.</p>}
+        {visible.map(({slot,entry})=>{
+          const att = entry.attendance;
+          const state = att?.status ?? "unmarked";
+          const upcoming = slot.phase==="open";
+          const missing = state==="working" && slot.phase==="ended";
+          const late = att?.start != null ? att.start - (minutes(slot.start) ?? 0) : 0;
+          return <div key={entry.id} className="grid grid-cols-2 gap-y-3 xl:grid-cols-[1.4fr_1fr_1fr_1fr_2fr] p-4 items-center text-sm border-t border-slate-100">
+            <div className="break-words pr-2"><strong>{entry.name}</strong>
+              <p className="text-xs text-slate-500">{slot.label} · {entry.staff_id ? "NV" + entry.staff_id : "Đã xóa"}</p>
+              {!entry.available && <small className="text-amber-800">Tài khoản ngừng hoạt động</small>}
+            </div>
+            <div><span className={"inline-block rounded-lg px-2 py-1 text-xs font-medium "+(upcoming?"bg-slate-100 text-slate-600":state==="absent"?"bg-rose-50 text-rose-700":missing||state==="unmarked"?"bg-amber-50 text-amber-800":"bg-teal-50 text-teal-800")}>
+              {upcoming?"Sắp tới":missing?"Thiếu giờ ra":labels[state]}</span>
+              {late>0 && <p className="text-xs text-amber-700 mt-1">Muộn {late} phút</p>}</div>
+            <div className="tabular-nums"><small className="xl:hidden block text-slate-500">Vào – Ra</small>{time(att?.start)||"—"} – {time(att?.end)||"—"}</div>
+            <div><small className="xl:hidden block text-slate-500">Thực làm</small>{state==="done" ? duration(att!.minutes) : "—"}</div>
+            <div className="col-span-2 xl:col-span-1 flex gap-2 flex-wrap xl:justify-end">
+              {upcoming ? <button disabled={busy} className={btn+" text-rose-700"} onClick={()=>change(slot,entry)}>Hủy đăng ký</button> : <>
+                {slot.phase==="running" && state==="unmarked" && <button className={primary} disabled={busy} onClick={()=>mark(entry,"in")}>Chấm vào</button>}
+                {slot.phase==="running" && state==="working" && <button className={primary} disabled={busy} onClick={()=>mark(entry,"out")}>Chấm ra</button>}
+                {state==="unmarked" && <button className={btn+" text-rose-700"} disabled={busy} onClick={()=>openEditor(entry,slot,"absent")}>Vắng</button>}
+                <button className={btn} disabled={busy} onClick={()=>openEditor(entry,slot)}>{state==="unmarked" || missing ? "Nhập giờ" : "Chi tiết"}</button>
+              </>}
+            </div>
+          </div>;
+        })}
+        <p className="p-4 text-xs text-slate-500 border-t border-slate-100">Giờ đã chốt chỉ tính ca có đủ giờ vào và ra. Ca thiếu giờ ra cần nhập giờ thực tế.</p>
+      </section>}
     </>}
+    {edit && <Modal open title={"Chấm công · "+edit.entry.name} onClose={()=>{if(!busy)setEdit(undefined);}}>
+      <form className="space-y-4 text-sm" onSubmit={e=>{e.preventDefault();void mark(edit.entry,mode);}}>
+        <p className="text-teal-800 font-semibold">{edit.day.split("-").reverse().join("/")} · {edit.slot.label} · {edit.slot.start} – {edit.slot.end}</p>
+        <select className={btn+" w-full"} aria-label="Hình thức chấm" value={mode} onChange={e=>setMode(e.target.value)}>
+          <option value="manual">Nhập giờ thực tế</option><option value="absent">Xác nhận vắng</option>
+          {edit.entry.attendance && <option value="clear">Đưa về chưa chấm</option>}
+        </select>
+        {mode==="manual" && <div className="grid grid-cols-2 gap-3">
+          <label>Giờ vào<input className={btn+" mt-1 w-full"} type="time" required min={edit.slot.start} max={edit.slot.end} value={start} onChange={e=>setStart(e.target.value)}/></label>
+          <label>Giờ ra<input className={btn+" mt-1 w-full"} type="time" required={edit.slot.phase==="ended"} min={edit.slot.start} max={edit.slot.end} value={end} onChange={e=>setEnd(e.target.value)}/></label>
+        </div>}
+        <label className="block">Ghi chú nội bộ<textarea className={btn+" mt-1 w-full"} maxLength={250} value={note} placeholder="Ghi lý do khi điều chỉnh công" onChange={e=>setNote(e.target.value)}/></label>
+        {issue && <p role="alert" className="text-rose-700">{issue}</p>}
+        <button className={primary+" w-full"} disabled={busy}>{mode==="absent"?"Xác nhận vắng":"Lưu chấm công"}</button>
+        {!!edit.entry.history?.length && <div className="space-y-2">
+          <strong>Lịch sử chấm công</strong>
+          {[...edit.entry.history].reverse().map(e=><div key={e.revision} className="border-t pt-2 text-xs break-words">
+            {new Date(e.recorded_at).toLocaleString("vi-VN")} · {labels[e.status]} {time(e.start)} {time(e.end)}
+            <p>{e.note}</p></div>)}
+        </div>}
+      </form>
+    </Modal>}
   </div>;
 }

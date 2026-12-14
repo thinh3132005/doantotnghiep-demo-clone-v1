@@ -78,3 +78,28 @@ def test_signups(tmp_path, monkeypatch):
         assert send("DELETE",1,"/"+str(read(1)[2]["registrations"][0]["id"])).status_code==204
         assert book(2,day="2026-12-15").status_code==201
         assert len(send("GET",2,"?work_date=2026-12-15").json()["slots"][0]["registrations"])==1
+
+        attendance = "/"+str(read(2)[0]["registrations"][0]["id"])+"/attendance"
+        def mark(action, rev, uid=1, **kwargs):
+            return send("POST", uid, attendance, action=action, revision=rev, **kwargs)
+
+        assert mark("in",0,2).status_code == 403
+        assert mark("in",0,4).status_code == 404
+        assert mark("out",0).status_code == 409
+        assert mark("in",0).json()["start"] == 420
+        assert mark("in",0).status_code == 409
+        assert mark("manual",1,start=420,end=500,note="test").status_code == 422
+        monkeypatch.setattr(shifts,"now_vn",lambda:datetime(2026,12,14,11,30))
+        assert mark("out",1).json()["minutes"] == 270
+        assert mark("absent",2).status_code == 422
+        assert mark("absent",2,note="correction").json()["minutes"] == 0
+        assert mark("clear",3,note="verify").status_code == 200
+        monkeypatch.setattr(shifts,"now_vn",lambda:datetime(2026,12,14,12))
+        assert mark("manual",4,start=419,end=720).status_code == 422
+        assert mark("manual",4,start=430,end=721).status_code == 422
+        assert mark("manual",4,start=430,end=720,note="private").json()["minutes"] == 290
+        row = read(2)[0]["registrations"][0]
+        assert row["history"] == [] and row["attendance"]["note"] == ""
+        assert len(next(r for r in read(1)[0]["registrations"] if r["staff_id"]==2)["history"]) == 5
+        future=send("GET",2,"?work_date=2026-12-15").json()["slots"][0]["registrations"][0]
+        assert send("POST",1,f"/{future['id']}/attendance",action="in",revision=0).status_code==409
