@@ -33,6 +33,7 @@ type Slot = {
   key: "morning" | "afternoon" | "evening";
   label: string; start: string; end: string; hours: number;
   phase: "open" | "running" | "ended";
+  roster?: {name:string; is_me:boolean}[];
   self_registration_blocked?: boolean; capacity?: number; registered_count?: number; registrations: Entry[];
 };
 type Schedule = {
@@ -90,8 +91,8 @@ export function ShiftsPage() {
   const change = async (slot: Slot, entry?: Slot["registrations"][number]) => {
     if (busy || !data || data.work_date !== day) return;
     const text = slot.label + " ngày " + day.split("-").reverse().join("/");
-    if (!entry && !window.confirm("??ng k? " + text + " (" + slot.start + " ? " + slot.end + ")?" )) return;
-    if (entry && !window.confirm("Hủy đăng ký " + text + " của " + entry.name + "? Sau khi h?y, nh?n vi?n kh?ng th? t? ??ng k? l?i ca n?y. Ch? ch? c?a h?ng c? th? x?p l?i.")) return;
+    if (!entry && !window.confirm("Đăng ký " + text + " (" + slot.start + " – " + slot.end + ")?" )) return;
+    if (entry && !window.confirm("Hủy đăng ký " + text + " của " + entry.name + "? Sau khi hủy, nhân viên không thể tự đăng ký lại ca này. Chỉ chủ cửa hàng có thể xếp lại.")) return;
     setBusy(true);
     try {
       if (entry) await apiRequest("/api/shifts/" + entry.id, { method: "DELETE" });
@@ -166,7 +167,7 @@ export function ShiftsPage() {
         <button className={btn} disabled={busy} onClick={()=>date ? setDate("") : void load()}>Hôm nay</button>
       </div>
     </header>
-    {!!day && <nav aria-label="Ch?n ng?y trong tu?n" className="grid grid-cols-7 gap-1">
+    {!!day && <nav aria-label="Chọn ngày trong tuần" className="grid grid-cols-7 gap-1">
       {Array.from({length:7},(_,i)=>{
         const value=move(weekStart,i);
         return <button key={value} disabled={busy} aria-pressed={value===day}
@@ -181,11 +182,11 @@ export function ShiftsPage() {
       : !data || data.work_date !== day ? <p>Đang tải lịch…</p> : <>
       {!owner && data.summary && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {Object.entries(data.summary).map(([key,total])=><section key={key} className="bg-white border rounded-xl p-4 text-sm">
-          <h2 className="font-bold">{key==="week"?"Tu?n ?ang ch?n":"Th?ng ?ang ch?n"}</h2>
-          <p className="text-xs text-slate-500">{total.start.split("-").reverse().join("/")} ? {total.end.split("-").reverse().join("/")}</p>
-          <p className="mt-2">?? ??ng k? ? {duration(total.scheduled_minutes)}</p>
-          <p className="font-semibold text-teal-700">Th?c l?m ?? ch?t ? {duration(total.worked_minutes)}</p>
-          {!!total.pending && <p className="text-amber-700">{total.pending} ca ch?a ?? ch?m c?ng</p>}
+          <h2 className="font-bold">{key==="week"?"Tuần đang chọn":"Tháng đang chọn"}</h2>
+          <p className="text-xs text-slate-500">{total.start.split("-").reverse().join("/")} – {total.end.split("-").reverse().join("/")}</p>
+          <p className="mt-2">Đã đăng ký · {duration(total.scheduled_minutes)}</p>
+          <p className="font-semibold text-teal-700">Thực làm đã chốt · {duration(total.worked_minutes)}</p>
+          {!!total.pending && <p className="text-amber-700">{total.pending} ca chưa đủ chấm công</p>}
         </section>)}
       </div>}
       <div className="shift-day bg-teal-800 text-white rounded-2xl px-5 py-4 flex gap-3 justify-between flex-wrap">
@@ -216,16 +217,20 @@ export function ShiftsPage() {
               <div className="flex items-center gap-2"><Icon size={20}/><h2 className="font-bold">{slot.label}</h2>
                 <span className="ml-auto text-xs">{phases[slot.phase]}</span></div>
               <p className="text-xl font-semibold mt-2 tabular-nums">{slot.start} – {slot.end}</p>
-              <p className="text-xs mt-1">{slot.hours} giờ {owner && "· " + slot.registrations.length + " người"}</p>
+              <p className="text-xs mt-1">{slot.hours} giờ · {slot.registered_count ?? slot.registrations.length}/{slot.capacity ?? 2} người</p>
             </div>
-            {owner && !slot.registrations.length && <p className="text-sm text-amber-800">Chưa xếp nhân viên</p>}
-            {!owner && !slot.registrations.length && <p className="text-sm text-slate-500">Chưa đăng ký</p>}
+            <div className="text-sm space-y-1">
+              {slot.roster?.length ? slot.roster.map((person,index)=>
+                <p key={index} className={person.is_me ? "text-teal-700 font-semibold break-words" : "text-slate-700 break-words"}>
+                  {person.name}{person.is_me ? " (Bạn)" : ""}
+                </p>) : <p className="text-slate-500">Chưa có nhân viên đăng ký</p>}
+            </div>
             {!owner && slot.registrations.map(r=><div key={r.id} className="shift-booked space-y-1 text-sm">
               <strong>Đã đăng ký</strong>
               {slot.phase === "open" ? <button className="block text-rose-700 py-2" disabled={busy} onClick={()=>change(slot,r)}>Hủy đăng ký</button>
                 : <p>{labels[r.attendance?.status ?? "unmarked"]} {time(r.attendance?.start)} {r.attendance?.end ? " – " + time(r.attendance.end) + " · " + duration(r.attendance.minutes) : ""}</p>}
             </div>)}
-            {blocked && !slot.registrations.length && <p className="text-sm text-amber-800">B?n ?? h?y ca n?y. Li?n h? ch? c?a h?ng ?? ???c x?p l?i.</p>}
+            {blocked && !slot.registrations.length && <p className="text-sm text-amber-800">Bạn đã hủy ca này. Liên hệ chủ cửa hàng để được xếp lại.</p>}
             {slot.phase === "open" && (owner ? choices.length > 0 : !slot.registrations.length) &&
               <div className="space-y-2 mt-auto">
                 {owner && <select aria-label={"Nhân viên " + slot.label} className={btn + " w-full"} disabled={busy}

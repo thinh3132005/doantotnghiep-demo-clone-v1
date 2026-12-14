@@ -62,8 +62,10 @@ def schedule(work_date: date | None = None, db: Session = Depends(get_db),
             AttendanceEvent.shift_id.in_(history.keys())).order_by(AttendanceEvent.revision))
         for event in events:
             history[event.shift_id].append(serialize_event(event, owner))
-    counts = dict(db.execute(select(SalesShift.slot, func.count(SalesShift.id)).where(
-        SalesShift.owner_id == oid, SalesShift.work_date == day).group_by(SalesShift.slot)).all())
+    roster = {key: [] for key in SLOTS}
+    for slot, name, uid in db.execute(select(SalesShift.slot, SalesShift.staff_name, SalesShift.staff_id)
+            .where(SalesShift.owner_id == oid, SalesShift.work_date == day).order_by(SalesShift.id)):
+        roster[slot].append(dict(name=name, is_me=uid == user.id))
     summary = {}
     if not owner:
         week = day - timedelta(days=day.weekday())
@@ -97,7 +99,7 @@ def schedule(work_date: date | None = None, db: Session = Depends(get_db),
                                attendance=records[-1] if records else None,
                                history=records if owner else []))
         slots.append(dict(key=key, label=label, start=f"{start:02}:00", end=f"{end:02}:00",
-                          self_registration_blocked=key in blocked, capacity=2, registered_count=counts.get(key, 0), hours=end-start, phase=phase(day, key, now), registrations=people))
+                          self_registration_blocked=key in blocked, capacity=2, registered_count=len(roster[key]), roster=roster[key], hours=end-start, phase=phase(day, key, now), registrations=people))
     return dict(work_date=day, today=now.date(), slots=slots, summary=summary,
                 staff=[dict(id=u.id, name=u.full_name, username=u.username)
                        for u in eligible.values()] if owner else [])
@@ -119,11 +121,11 @@ def register(body: Registration, db: Session = Depends(get_db), user: User = Dep
     if not is_store_owner(user) and db.scalar(select(ShiftCancellation.id).where(
             ShiftCancellation.owner_id == oid, ShiftCancellation.staff_id == uid,
             ShiftCancellation.work_date == body.work_date, ShiftCancellation.slot == body.slot).limit(1)):
-        raise HTTPException(403, "B?n ?? h?y ca n?y. Vui l?ng li?n h? ch? c?a h?ng ?? ???c x?p l?i.")
+        raise HTTPException(403, "Bạn đã hủy ca này. Vui lòng liên hệ chủ cửa hàng để được xếp lại.")
     count = db.scalar(select(func.count(SalesShift.id)).where(
         SalesShift.owner_id == oid, SalesShift.work_date == body.work_date, SalesShift.slot == body.slot))
     if count >= 2:
-        raise HTTPException(409, "Ca ?? ?? 2 nh?n vi?n. Vui l?ng ch?n ca kh?c.")
+        raise HTTPException(409, "Ca đã đủ 2 nhân viên. Vui lòng chọn ca khác.")
     entry = SalesShift(owner_id=oid, work_date=body.work_date, slot=body.slot,
                        staff_id=uid, staff_name=staff.full_name, registered_by=user.username)
     db.add(entry)

@@ -77,6 +77,11 @@ def test_signups(tmp_path, monkeypatch):
         assert [len(x["registrations"]) for x in read(1)]==[2,0,1]
         assert [len(x["registrations"]) for x in read(2)]==[1,0,1]
         assert read(4)[0]["registrations"]==[]
+        assert read(4)[0]["roster"] == []
+        assert read(2)[0]["roster"] == [
+            {"name": "2", "is_me": True}, {"name": "3", "is_me": False}]
+        assert read(8)[0]["registrations"] == []
+        assert len(read(8)[0]["roster"]) == 2
         assert send("DELETE",4,path).status_code==404
         assert send("DELETE",3,path).status_code==404
         assert send("DELETE",2,path).status_code==204
