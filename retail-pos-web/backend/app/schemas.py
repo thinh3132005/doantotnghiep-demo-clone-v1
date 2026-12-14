@@ -45,6 +45,7 @@ class StaffCreate(BaseModel):
 
 
 class StaffUpdate(BaseModel):
+    expected_permissions: list[str] | None = None
     full_name: str | None = None
     email: str | None = None
     phone: str | None = None
@@ -308,6 +309,9 @@ class ReturnOrderCreate(BaseModel):
 
 
 class ReturnRefundUpdate(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+    expected_status: str | None = None
+
     refund_status: str = Field(pattern="^(PENDING|REFUNDED|RECONCILE)$")
     refund_ref: str | None = Field(default=None, max_length=80)
 
@@ -325,7 +329,21 @@ class ReturnItemOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class RefundEventOut(BaseModel):
+    model_config = {"from_attributes": True}
+    actor_id: int
+    actor_name: str
+    previous_status: str
+    refund_status: str
+    refund_ref: str | None
+    note: str | None
+    amount: float
+    created_at: datetime
+
+
 class ReturnOrderOut(BaseModel):
+    completed_at: datetime | None = None
+    refund_history: list[RefundEventOut] = Field(default_factory=list)
     id: int
     code: str
     invoice_id: int

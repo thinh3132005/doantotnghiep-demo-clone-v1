@@ -30,7 +30,7 @@ from sklearn.ensemble import IsolationForest
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import StandardScaler
-from sqlalchemy import select, func
+from sqlalchemy import select, func, case
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
@@ -682,14 +682,38 @@ SEGMENT_META = {
 }
 
 
+TIER_TARGETS = {"LOYAL": (2, 500_000), "VIP": (5, 2_000_000)}
+CARE_AFTER_DAYS = 45
+
+
 def customer_tier(frequency, monetary):
-    if frequency == 0:
+    if not frequency:
         return "NEW"
-    if frequency >= 5 or monetary >= 2_000_000:
-        return "VIP"
-    if frequency >= 2 or monetary >= 500_000:
-        return "LOYAL"
+    for tier in ("VIP", "LOYAL"):
+        orders, amount = TIER_TARGETS[tier]
+        if frequency >= orders or monetary >= amount:
+            return tier
     return "POTENTIAL"
+
+
+def tier_details(frequency, monetary):
+    tier = customer_tier(frequency, monetary)
+    target = {"POTENTIAL": "LOYAL", "LOYAL": "VIP"}.get(tier)
+    reason = "Chưa có đơn còn giá trị sau trả hàng." if not frequency else "Có một đơn hợp lệ, chưa đạt ngưỡng Trung thành."
+    if tier in TIER_TARGETS:
+        orders, amount = TIER_TARGETS[tier]
+        criteria = []
+        if frequency >= orders:
+            criteria.append(f"{orders} đơn")
+        if monetary >= amount:
+            criteria.append(f"{amount:,}đ".replace(",", "."))
+        reason = "Đạt mốc " + " và ".join(criteria) + "."
+    progress = None
+    if target:
+        orders, amount = TIER_TARGETS[target]
+        progress = dict(label=SEGMENT_META[target][0], orders_left=orders-frequency,
+                        amount_left=amount-monetary)
+    return dict(tier=tier, tier_reason=reason, next_tier=progress)
 
 
 def segment_customers_rfm_kmeans(db: Session, owner_id: int) -> dict[str, Any]:
@@ -701,16 +725,19 @@ def segment_customers_rfm_kmeans(db: Session, owner_id: int) -> dict[str, Any]:
     )
     net = Invoice.total_amount - func.coalesce(returned.c.refund, 0)
     purchases = (
-        select(Invoice.customer_id, func.count(Invoice.id).label("orders"),
-               func.sum(net).label("value"), func.max(Invoice.created_at).label("latest"))
+        select(Invoice.customer_id, func.count(case((net > 0, Invoice.id))).label("orders"),
+               func.count(Invoice.id).label("completed"),
+               func.sum(Invoice.total_amount).label("gross"),
+               func.sum(case((net > 0, net), else_=0)).label("value"),
+               func.max(case((net > 0, Invoice.created_at))).label("latest"))
         .outerjoin(returned, returned.c.invoice_id == Invoice.id)
         .where(Invoice.owner_id == owner_id, Invoice.status == "COMPLETED",
-               Invoice.customer_id.is_not(None), net > 0)
+               Invoice.customer_id.is_not(None), Invoice.total_amount > 0)
         .group_by(Invoice.customer_id).subquery()
     )
     rows = db.execute(
         select(Customer.id, Customer.name, Customer.code, purchases.c.orders,
-               purchases.c.value, purchases.c.latest)
+               purchases.c.value, purchases.c.latest, purchases.c.completed, purchases.c.gross)
         .outerjoin(purchases, Customer.id == purchases.c.customer_id)
         .where(Customer.owner_id == owner_id).order_by(Customer.id)
     )
@@ -718,17 +745,21 @@ def segment_customers_rfm_kmeans(db: Session, owner_id: int) -> dict[str, Any]:
     segments = {}
     counts = Counter()
     active = []
-    for cid, name, code, orders, value, latest in rows:
+    for cid, name, code, orders, value, latest, completed, gross in rows:
         frequency, monetary = orders or 0, round(value or 0)
         days = max(0, (today - latest.date()).days) if latest else 0
-        tier = customer_tier(frequency, monetary)
-        group = "AT_RISK" if days > 45 else tier
+        details = tier_details(frequency, monetary)
+        tier = details["tier"]
+        group = "AT_RISK" if days > CARE_AFTER_DAYS else tier
         label, tone, hint = SEGMENT_META[group]
         counts[tier] += 1
         if group == "AT_RISK":
             counts[group] += 1
         row = dict(customer_id=cid, code=code, name=name, segment=group, segment_label=label,
-                   tier=tier, tier_label=SEGMENT_META[tier][0], tone=tone, action_hint=hint,
+                   **details, gross_amount=round(gross or 0),
+                   returned_amount=round(gross or 0) - monetary,
+                   fully_returned=(completed or 0) - frequency,
+                   tier_label=SEGMENT_META[tier][0], tone=tone, action_hint=hint,
                    recency_days=days, frequency=frequency, monetary=monetary,
                    suggested_discount_pct=0, rfm_score=0, peer_count=None)
         segments[cid] = row
@@ -746,7 +777,7 @@ def segment_customers_rfm_kmeans(db: Session, owner_id: int) -> dict[str, Any]:
             row["peer_count"] = sizes[cluster] - 1
     if profiles:
         max_freq = max(p[1] for p in profiles)
-        max_value = max(p[2] for p in profiles)
+        max_value = max(p[2] for p in profiles) or 1
         for row, (days, freq, log_value) in zip(active, profiles):
             row["rfm_score"] = round(30 * max(0, 1 - days / 90)
                                      + 35 * freq / max_freq + 35 * log_value / max_value)

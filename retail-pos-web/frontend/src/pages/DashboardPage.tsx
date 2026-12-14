@@ -255,7 +255,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col">
           <h3 className="font-semibold text-slate-900 mb-1">Tỷ trọng theo danh mục</h3>
-          <p className="text-xs text-slate-500 mb-4">Doanh thu 30 ngày gần nhất</p>
+          <p className="text-xs text-slate-500 mb-4">Giá trị 30 ngày trước giảm giá toàn đơn và trả hàng</p>
           {(() => {
             const PIE_PALETTE = [
               "#0f766e",

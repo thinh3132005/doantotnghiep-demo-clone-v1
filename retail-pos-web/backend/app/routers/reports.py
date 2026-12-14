@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app import warehouse_sync as wh
 from app.models import Customer, Invoice, InvoiceItem, Product, ReturnOrder, Supplier, User
+from app.services.sales_ledger import sales_ledger
 from app.security import require_store_owner
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
@@ -18,11 +19,11 @@ router = APIRouter(prefix="/api/reports", tags=["Reports"])
 def _parse_range(date_from: str | None, date_to: str | None) -> tuple[datetime, datetime]:
     now = datetime.now()
     try:
-        dt_to = datetime.fromisoformat(f"{date_to}T23:59:59") if date_to else now.replace(hour=23, minute=59, second=59)
+        dt_to = datetime.fromisoformat(f"{date_to}T23:59:59.999999") if date_to else now.replace(hour=23, minute=59, second=59, microsecond=999999)
         dt_from = (
             datetime.fromisoformat(f"{date_from}T00:00:00")
             if date_from
-            else (dt_to - timedelta(days=29)).replace(hour=0, minute=0, second=0)
+            else (dt_to - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
         )
     except ValueError:
         raise HTTPException(status_code=400, detail="Định dạng ngày không hợp lệ (YYYY-MM-DD)")
@@ -32,85 +33,16 @@ def _parse_range(date_from: str | None, date_to: str | None) -> tuple[datetime, 
 
 
 def _build_report_data(db: Session, owner_id: int, dt_from: datetime, dt_to: datetime) -> dict:
-    invoices = db.scalars(
-        select(Invoice)
-        .options(joinedload(Invoice.items))
-        .where(
-            Invoice.owner_id == owner_id,
-            Invoice.status == "COMPLETED",
-            Invoice.created_at >= dt_from,
-            Invoice.created_at <= dt_to,
-        )
-        .order_by(Invoice.created_at.asc())
-    ).unique().all()
-
-    returns = db.scalars(
-        select(ReturnOrder).where(
-            ReturnOrder.owner_id == owner_id, ReturnOrder.status == "COMPLETED",
-            ReturnOrder.created_at >= dt_from,
-            ReturnOrder.created_at <= dt_to,
-        )
-    ).all()
-
-    gross_revenue = sum(i.subtotal for i in invoices)
-    total_discount = sum(i.discount_amount for i in invoices)
-    net_revenue = sum(i.total_amount for i in invoices)
-    total_refunds = sum(r.refund_amount for r in returns)
-    actual_revenue = max(0.0, net_revenue - total_refunds)
-    total_cogs = sum(i.cogs_total for i in invoices)
+    ledger = sales_ledger(db, owner_id, dt_from, dt_to)
+    invoices, returns = ledger["invoices"], ledger["returns"]
+    daily = ledger["daily"]
+    gross_revenue = sum(i.subtotal + sum(line.discount for line in i.items) for i in invoices)
+    total_discount = gross_revenue - sum(i.total_amount for i in invoices)
+    total_refunds = sum(r["refunds"] for r in daily)
+    actual_revenue = sum(r["revenue"] for r in daily)
+    total_cogs = sum(r["cogs"] for r in daily)
     gross_profit = actual_revenue - total_cogs
-    gross_margin = round((gross_profit / actual_revenue) * 100, 1) if actual_revenue > 0 else 0.0
-
-    payment_map: dict[str, float] = {"CASH": 0.0, "TRANSFER": 0.0, "CARD": 0.0, "DEBT": 0.0}
-    daily_map: dict[str, dict] = {}
-    for inv in invoices:
-        payment_map[inv.payment_method] = payment_map.get(inv.payment_method, 0.0) + inv.total_amount
-        day_key = inv.created_at.strftime("%Y-%m-%d")
-        if day_key not in daily_map:
-            daily_map[day_key] = {
-                "date": day_key,
-                "label": inv.created_at.strftime("%d/%m"),
-                "orders": 0,
-                "revenue": 0.0,
-                "cogs": 0.0,
-                "profit": 0.0,
-            }
-        daily_map[day_key]["orders"] += 1
-        daily_map[day_key]["revenue"] += inv.total_amount
-        daily_map[day_key]["cogs"] += inv.cogs_total
-        daily_map[day_key]["profit"] += inv.total_amount - inv.cogs_total
-
-    prod_rows = db.execute(
-        select(
-            InvoiceItem.sku,
-            InvoiceItem.product_name,
-            func.sum(InvoiceItem.quantity).label("qty"),
-            func.sum(InvoiceItem.line_total).label("rev"),
-            func.sum(InvoiceItem.cost_price * InvoiceItem.quantity).label("cogs"),
-        )
-        .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
-        .where(
-            Invoice.owner_id == owner_id,
-            Invoice.status == "COMPLETED",
-            Invoice.created_at >= dt_from,
-            Invoice.created_at <= dt_to,
-        )
-        .group_by(InvoiceItem.sku, InvoiceItem.product_name)
-        .order_by(func.sum(InvoiceItem.line_total).desc())
-        .limit(15)
-    ).all()
-
-    top_products = [
-        {
-            "sku": r.sku,
-            "name": r.product_name,
-            "quantity": int(r.qty),
-            "revenue": float(r.rev),
-            "cogs": float(r.cogs),
-            "profit": float(r.rev) - float(r.cogs),
-        }
-        for r in prod_rows
-    ]
+    gross_margin = round(gross_profit * 100 / actual_revenue, 1) if actual_revenue > 0 else None
 
     products = db.scalars(
         select(Product)
@@ -136,6 +68,12 @@ def _build_report_data(db: Session, owner_id: int, dt_from: datetime, dt_to: dat
             "returns_count": len(returns),
             "gross_revenue": round(gross_revenue, 0),
             "total_discount": round(total_discount, 0),
+            "returned_value": sum(r["returned"] for r in daily),
+            "recovered_cost": sum(r["recovered_cost"] for r in daily),
+            "pending_refunds": sum(r.refund_amount for r in returns if r.refund_status == "PENDING"),
+            "reconcile_refunds": sum(r.refund_amount for r in returns if r.refund_status == "RECONCILE"),
+            "estimated_refund_dates": ledger["estimated_dates"],
+            "missing_return_cost": ledger["missing_cost"],
             "total_refunds": round(total_refunds, 0),
             "actual_revenue": round(actual_revenue, 0),
             "total_cogs": round(total_cogs, 0),
@@ -147,10 +85,10 @@ def _build_report_data(db: Session, owner_id: int, dt_from: datetime, dt_to: dat
             "supplier_debt": round(supplier_debt, 0),
         },
         "payment_breakdown": [
-            {"method": k, "amount": round(v, 0)} for k, v in payment_map.items() if v > 0
+            {"method": k, "amount": round(v, 0)} for k, v in ledger["payments"].items() if v > 0
         ],
-        "daily": list(daily_map.values()),
-        "top_products": top_products,
+        "daily": daily,
+        "top_products": ledger["products"][:15],
         "inventory_items": [
             {
                 "sku": p.sku,
@@ -209,32 +147,38 @@ def export_report_excel(
         ("Tổng số phiếu trả hàng", s["returns_count"]),
         ("Doanh thu gộp (VND)", s["gross_revenue"]),
         ("Tổng chiết khấu (VND)", s["total_discount"]),
-        ("Tổng tiền hoàn trả hàng (VND)", s["total_refunds"]),
+        ("Giá trị hàng nhận trả trong kỳ (VND)", s["returned_value"]),
+        ("Giá vốn nhập lại hàng bán được (VND)", s["recovered_cost"]),
+        ("Tiền đã hoàn theo ngày xác nhận (VND)", s["total_refunds"]),
+        ("Còn chờ hoàn từ phiếu nhận trong kỳ (VND)", s["pending_refunds"]),
+        ("Cần đối soát từ phiếu nhận trong kỳ (VND)", s["reconcile_refunds"]),
+        ("Số phiếu cũ ước tính ngày chi", s["estimated_refund_dates"]),
+        ("Số mục thiếu dữ liệu hoàn nhập giá vốn", s["missing_return_cost"]),
         ("Doanh thu thuần thực tế (VND)", s["actual_revenue"]),
         ("Giá vốn hàng bán - COGS (VND)", s["total_cogs"]),
         ("Lợi nhuận gộp (VND)", s["gross_profit"]),
-        ("Biên lợi nhuận gộp (%)", s["gross_margin"]),
+        ("Biên lợi nhuận gộp (%)", s["gross_margin"] if s["gross_margin"] is not None else "—"),
         ("Giá trị tồn kho theo giá vốn (VND)", s["inventory_value"]),
         ("Công nợ khách hàng phải thu (VND)", s["customer_debt"]),
         ("Công nợ nhà cung cấp phải trả (VND)", s["supplier_debt"]),
     ]
     for label, val in rows_summary:
         ws1.append([label, val])
-    ws1.column_dimensions["A"].width = 38
+    ws1.column_dimensions["A"].width = 52
     ws1.column_dimensions["B"].width = 22
 
     ws2 = wb.create_sheet("DoanhThuNgay")
-    ws2.append(["Ngày", "Số hóa đơn", "Doanh thu (VND)", "Giá vốn (VND)", "Lợi nhuận gộp (VND)"])
+    ws2.append(["Ngày", "Số hóa đơn", "Doanh thu (VND)", "Giá vốn (VND)", "Lợi nhuận gộp (VND)", "Hàng nhận trả", "Đã hoàn tiền", "Giá vốn nhập lại"])
     for cell in ws2[1]:
         cell.fill = header_fill
         cell.font = header_font
     for d in data["daily"]:
-        ws2.append([d["date"], d["orders"], d["revenue"], d["cogs"], d["profit"]])
-    for col in ("A", "B", "C", "D", "E"):
+        ws2.append([d["date"], d["orders"], d["revenue"], d["cogs"], d["profit"], d["returned"], d["refunds"], d["recovered_cost"]])
+    for col in ("A", "B", "C", "D", "E", "F", "G", "H"):
         ws2.column_dimensions[col].width = 20
 
     ws3 = wb.create_sheet("TopSanPham")
-    ws3.append(["SKU", "Tên sản phẩm", "SL bán", "Doanh thu (VND)", "Giá vốn (VND)", "Lợi nhuận (VND)"])
+    ws3.append(["SKU", "Tên sản phẩm", "SL sau trả", "Doanh thu (VND)", "Giá vốn (VND)", "Lợi nhuận (VND)"])
     for cell in ws3[1]:
         cell.fill = header_fill
         cell.font = header_font

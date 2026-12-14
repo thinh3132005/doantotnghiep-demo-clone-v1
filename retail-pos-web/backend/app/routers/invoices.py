@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app import warehouse_sync as wh
-from app.models import Customer, Invoice, InvoiceItem, Product, ReturnItem, ReturnOrder, StockLedger, User
+from app.models import RefundEvent, Customer, Invoice, InvoiceItem, Product, ReturnItem, ReturnOrder, StockLedger, User
 from app.schemas import (
     InvoiceCreate,
     InvoiceItemOut,
@@ -24,6 +24,7 @@ from app.security import (
     get_store_owner_id,
     is_store_owner,
     require_permission,
+    get_user_permissions,
     require_store_owner,
 )
 from app.sialite_sync import sync_return_to_sialite, sync_sale_to_sialite
@@ -100,7 +101,9 @@ def _serialize_return(ret: ReturnOrder) -> ReturnOrderOut:
         invoice_code=ret.invoice.code if ret.invoice else "",
         customer_name=ret.customer.name if ret.customer else "Khách lẻ",
         staff_name=ret.staff.full_name if ret.staff else "",
+        completed_at=ret.completed_at,
         refund_amount=ret.refund_amount,
+        refund_history=ret.refund_history,
         refund_status=getattr(ret, "refund_status", "PENDING") or "PENDING",
         refund_ref=getattr(ret, "refund_ref", None),
         event_id=getattr(ret, "event_id", None),
@@ -129,6 +132,8 @@ def list_invoices(
         .where(Invoice.owner_id == oid)
         .order_by(Invoice.created_at.desc(), Invoice.id.desc())
     )
+    if "invoices" not in get_user_permissions(current_user):
+        stmt = stmt.where(Invoice.cashier_id == current_user.id)
     if search:
         q = f"%{search.strip()}%"
         stmt = stmt.outerjoin(Customer, Invoice.customer_id == Customer.id).where(
@@ -162,7 +167,7 @@ def get_invoice(
         .options(joinedload(Invoice.customer), joinedload(Invoice.cashier), joinedload(Invoice.items))
         .where(Invoice.id == invoice_id, Invoice.owner_id == oid)
     )
-    if not inv:
+    if not inv or ("invoices" not in get_user_permissions(current_user) and inv.cashier_id != current_user.id):
         raise HTTPException(status_code=404, detail="Không tìm thấy hóa đơn")
     return _serialize_invoice(inv, mask_cost=mask_cost)
 
@@ -256,6 +261,8 @@ def create_invoice(
             .where(Invoice.owner_id == oid, Invoice.event_id == clean_event_id)
         )
         if dup_inv:
+            if dup_inv.cashier_id != current_user.id and "invoices" not in get_user_permissions(current_user):
+                raise HTTPException(409, "Mã giao dịch đã được sử dụng.")
             if pair and (dup_inv.customer_id != body.customer_id or dup_inv.payment_method != body.payment_method
                          or dup_inv.redeemed_points != body.redeem_points
                          or dup_inv.discount_amount != body.discount_amount + body.redeem_points * POINT_VALUE
@@ -547,8 +554,8 @@ def create_return_order(
     inv, refund_amount, return_items_data, delta = _quote_return(db, oid, body)
     if expected_refund is not None and expected_refund != refund_amount:
         raise HTTPException(409, "Tiền hoàn đã thay đổi. Vui lòng mở lại phiếu để kiểm tra.")
-    if pair and (body.refund_status != "PENDING" or body.refund_ref):
-        raise HTTPException(409, "Chờ Kho kiểm nhận trước khi ghi nhận hoàn tiền.")
+    if body.refund_status != "PENDING" or body.refund_ref:
+        raise HTTPException(409, "Tạo phiếu trước, sau đó xác nhận hoàn tiền riêng.")
     code = wh.reference(oid, "TH", clean_event_id) if pair else _gen_doc_code(db, ReturnOrder, oid, "TH")
     ret = ReturnOrder(
         owner_id=oid,
@@ -680,6 +687,7 @@ def reconcile_return(return_id: int, db: Session = Depends(get_db),
     rows = []
     for item in ret.items:
         good, bad = actual[item.sku]
+        item.sellable_qty = int(good)
         item.condition = "MIXED" if good and bad else ("SELLABLE" if good else "QUARANTINED")
         p = db.scalar(select(Product).where(Product.owner_id == oid, Product.id == item.product_id))
         if p:
@@ -695,6 +703,7 @@ def reconcile_return(return_id: int, db: Session = Depends(get_db),
         db.refresh(customer)
         customer.points += points_delta(ret.invoice, previous, round(ret.refund_amount))
         customer.total_spent = max(0, round(customer.total_spent - ret.refund_amount))
+    ret.completed_at = datetime.now()
     ret.status = "COMPLETED"
     db.commit()
     sync_return_to_sialite(get_store_owner(db, current_user), rows)
@@ -706,10 +715,15 @@ def update_return_refund(
     return_id: int,
     body: ReturnRefundUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("invoices")),
+    current_user: User = Depends(require_permission("refunds")),
 ):
-    """v0.74 FR-22: Manual refund tracking (PENDING / REFUNDED / RECONCILE) + optional reference."""
+    """Record a manual payout only. Serialize against other returns on the same sale."""
     oid = get_store_owner_id(current_user)
+    invoice_id = db.scalar(select(ReturnOrder.invoice_id).where(
+        ReturnOrder.id == return_id, ReturnOrder.owner_id == oid))
+    if invoice_id is None:
+        raise HTTPException(404, "Không tìm thấy phiếu trả hàng")
+    _lock_invoice(db, oid, invoice_id)
     ret = db.scalar(
         select(ReturnOrder)
         .options(
@@ -724,9 +738,31 @@ def update_return_refund(
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu trả hàng")
     if ret.status != "COMPLETED":
         raise HTTPException(409, "Chưa có xác nhận thực nhận đủ từ Kho.")
+    previous = ret.refund_status
+    if body.expected_status is not None and previous != body.expected_status:
+        raise HTTPException(409, "Trạng thái đã thay đổi. Hãy tải lại phiếu.")
+    if previous == "REFUNDED":
+        raise HTTPException(409, "Phiếu đã hoàn tiền và đã khóa.")
+    if previous not in ("PENDING", "RECONCILE") or body.refund_status == previous:
+        raise HTTPException(409, "Trạng thái hoàn tiền không thay đổi hoặc không hợp lệ.")
+    if body.refund_status == "REFUNDED":
+        invoice = ret.invoice
+        paid = min(invoice.total_amount, invoice.paid_amount - invoice.change_amount)
+        amounts = db.scalars(select(ReturnOrder.refund_amount).where(
+            ReturnOrder.owner_id == oid, ReturnOrder.invoice_id == invoice_id,
+            ReturnOrder.refund_status == "REFUNDED")).all()
+        if (invoice.owner_id != oid or ret.refund_amount < 0 or any(x < 0 for x in amounts)
+                or sum(amounts) + ret.refund_amount > paid):
+            raise HTTPException(409, "Số tiền hoàn không hợp lệ hoặc vượt thực thu. Cần đối soát.")
     ret.refund_status = body.refund_status
     if body.refund_ref is not None:
         ret.refund_ref = body.refund_ref.strip() or None
+    ret.refund_history.append(RefundEvent(
+        actor_id=current_user.id, actor_name=current_user.full_name or current_user.username,
+        previous_status=previous, refund_status=ret.refund_status,
+        refund_ref=ret.refund_ref, note=(body.note or "").strip() or None,
+        amount=ret.refund_amount,
+    ))
     db.commit()
     db.refresh(ret)
     return _serialize_return(ret)

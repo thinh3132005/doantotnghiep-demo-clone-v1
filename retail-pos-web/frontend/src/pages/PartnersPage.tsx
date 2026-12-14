@@ -44,18 +44,32 @@ export function PartnersPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<"CASH" | "TRANSFER" | "CARD">("CASH");
 
+  const [careOnly, setCareOnly] = useState(false);
+  const [sortBy, setSortBy] = useState("default");
   const [onlyEligible,setOnlyEligible]=useState(false);
   const [detail,setDetail]=useState<number|null>(null);
+  const [segmentFailed,setSegmentFailed]=useState(false);
   const [loadError,setLoadError]=useState(false);
   const version=React.useRef(0);
   const selected=customers.find(c=>c.id===detail);
   const candidates=customers.filter(c=>!onlyEligible||c.points>=10);
   const segmentOf=(c:Customer)=>aiSegments?.segments_by_customer_id?.[String(c.id)];
-  const inGroup=(customer:Customer, group:CustomerSegmentKey)=>{
-    const entry=segmentOf(customer);
-    return group==="AT_RISK" ? entry?.segment==="AT_RISK" : entry?.tier===group;
-  };
-  const count=(group:CustomerSegmentKey)=>candidates.filter(c=>inGroup(c,group)).length;
+  const tierMatches = (c: Customer) => segFilter === "ALL" || segmentOf(c)?.tier === segFilter;
+  const needsCare = (c: Customer) => segmentOf(c)?.segment === "AT_RISK";
+  const careCount = candidates.filter(c => tierMatches(c) && needsCare(c)).length;
+  const pool = careOnly && aiSegments ? candidates.filter(needsCare) : candidates;
+  const count = (tier: CustomerSegmentKey) => pool.filter(c => segmentOf(c)?.tier === tier).length;
+  const filteredCustomers = pool.filter(c => !aiSegments || tierMatches(c));
+  if (aiSegments && sortBy !== "default") {
+    const score = (c: Customer) => {
+      const row = segmentOf(c);
+      if (!row?.frequency) return -1;
+      if (sortBy === "days") return row.recency_days;
+      if (sortBy === "orders") return row.frequency;
+      return row.monetary;
+    };
+    filteredCustomers.sort((a,b) => score(b) - score(a) || a.id - b.id);
+  }
   const load = async () => {
     const id=++version.current;
     const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
@@ -66,6 +80,7 @@ export function PartnersPage() {
         apiRequest<AiCustomerSegmentsResponse>("/api/ai/customer-segments").catch(()=>null),
       ]);
       if(id!==version.current)return;
+      setSegmentFailed(!seg);
       setCustomers(c);setSuppliers(s);setAiSegments(seg);setLoadError(false);
     } catch { if(id===version.current)setLoadError(true); }
   };
@@ -221,15 +236,16 @@ export function PartnersPage() {
           <MemberSummary customers={customers} only={onlyEligible} onFilter={()=>setOnlyEligible(v=>!v)} />
           {selected && <MemberDetail key={selected.id} customer={selected} segment={segmentOf(selected)} close={()=>setDetail(null)} />}
           {loadError && <p role="alert" className="text-rose-700">Chưa cập nhật được danh sách khách hàng.</p>}
+          {segmentFailed && <p role="alert" className="text-sm text-amber-800">Không tải được hạng. Đang hiển thị khách không lọc theo hạng hoặc tình trạng chăm sóc. <button onClick={load} className="underline">Thử lại</button></p>}
           {aiSegments && (
+            <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { key: "ALL", label: "Tất cả", count: candidates.length },
+                  { key: "ALL", label: "Tất cả hạng", count: pool.length },
                   { key: "VIP", label: "Khách VIP", count: count("VIP") },
                   { key: "LOYAL", label: "Trung thành", count: count("LOYAL") },
                   { key: "POTENTIAL", label: "Tiềm năng", count: count("POTENTIAL") },
-                  { key: "AT_RISK", label: "Cần chăm sóc", count: count("AT_RISK") },
                   { key: "NEW", label: "Khách mới", count: count("NEW") },
                 ] as const
               ).map((pill) => {
@@ -237,6 +253,7 @@ export function PartnersPage() {
                 return (
                   <button
                     key={pill.key}
+                    aria-pressed={active}
                     type="button"
                     onClick={() => setSegFilter(pill.key)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
@@ -253,9 +270,26 @@ export function PartnersPage() {
                 );
               })}
             </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <label className="flex items-center gap-2 cursor-pointer rounded-lg bg-amber-50 text-amber-900 px-3 py-2">
+                <input type="checkbox" className="accent-amber-700" checked={careOnly} onChange={e=>setCareOnly(e.target.checked)} />
+                Cần chăm sóc ({careCount}) · quá 45 ngày chưa mua
+              </label>
+              <select aria-label="Sắp xếp khách hàng" className="rounded-lg border border-slate-200 bg-white px-3 py-2"
+                value={sortBy} onChange={e=>setSortBy(e.target.value)}>
+                <option value="default">Thứ tự mặc định</option>
+                <option value="days">Lâu chưa quay lại nhất</option>
+                <option value="orders">Nhiều đơn nhất</option>
+                <option value="amount">Giá trị mua cao nhất</option>
+              </select>
+              <span aria-live="polite">{filteredCustomers.length} khách</span>
+              {(careOnly || onlyEligible || segFilter !== "ALL" || sortBy !== "default" || search) &&
+                <button className="text-teal-700 font-semibold hover:underline" onClick={()=>{
+                  setCareOnly(false); setOnlyEligible(false); setSegFilter("ALL"); setSortBy("default"); setSearch("");
+                }}>Xóa bộ lọc</button>}
+            </div>
+            </div>
           )}
-
-          {aiSegments && count("AT_RISK")>0 && <p className="text-xs text-slate-500">“Cần chăm sóc” gồm khách thuộc các hạng trên đã quá 45 ngày chưa quay lại.</p>}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto member-list">
               <table className="w-full text-sm">
@@ -272,10 +306,6 @@ export function PartnersPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {(() => {
-                    const filteredCustomers = candidates.filter((c) => {
-                      if (!aiSegments || segFilter === "ALL") return true;
-                      return inGroup(c,segFilter);
-                    });
                     if (filteredCustomers.length === 0) {
                       return (
                         <tr>
@@ -321,7 +351,7 @@ export function PartnersPage() {
                                   }`}
                                 >
                                   <span className={`w-1.5 h-1.5 rounded-full ${dotClasses[seg.tier] || dotClasses.NEW}`} />
-                                  {seg.tier_label}
+                                  <button title={seg.tier_reason} onClick={()=>setDetail(c.id)}>{seg.tier_label} ›</button>
                                 </span>
                                 {seg.segment==="AT_RISK" && <div className="text-xs text-amber-700">Cần chăm sóc</div>}
                                 <p className="text-[11px] text-slate-500 tabular-nums">
@@ -329,7 +359,7 @@ export function PartnersPage() {
                                     ? `${seg.frequency} đơn · ${
                                         seg.recency_days <= 0 ? "mua hôm nay" : `${seg.recency_days} ngày trước`
                                       }`
-                                    : "Chưa phát sinh đơn"}
+                                    : seg.fully_returned ? "Đã trả hết hàng" : "Chưa có đơn hợp lệ"}
                                 </p>
                               </div>
                             ) : (

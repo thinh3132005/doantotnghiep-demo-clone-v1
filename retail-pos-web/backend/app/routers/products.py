@@ -33,7 +33,7 @@ def _serialize_product(p: Product, mask_cost: bool = False) -> ProductOut:
 @router.get("/categories", response_model=list[CategoryOut])
 def list_categories(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("pos", "invoices", "customers")),
+    current_user: User = Depends(require_permission("pos")),
 ):
     oid = get_store_owner_id(current_user)
     rows = db.execute(
@@ -102,7 +102,7 @@ def list_products(
     low_stock: bool = Query(default=False),
     active_only: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("pos", "invoices", "customers")),
+    current_user: User = Depends(require_permission("pos")),
 ):
     oid = get_store_owner_id(current_user)
     mask_cost = not is_store_owner(current_user)

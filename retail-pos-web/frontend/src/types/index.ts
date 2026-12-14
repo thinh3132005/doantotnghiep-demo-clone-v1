@@ -123,7 +123,17 @@ export interface ReturnOrder {
   invoice_code: string;
   customer_name: string;
   staff_name: string;
+  completed_at?: string | null;
   refund_amount: number;
+  refund_history?: Array<{
+    actor_name: string;
+    previous_status: string;
+    refund_status: string;
+    refund_ref?: string | null;
+    note?: string | null;
+    amount: number;
+    created_at: string;
+  }>;
   refund_status?: "PENDING" | "REFUNDED" | "RECONCILE";
   refund_ref?: string | null;
   event_id?: string | null;
@@ -248,7 +258,13 @@ export interface ReportOverview {
     actual_revenue: number;
     total_cogs: number;
     gross_profit: number;
-    gross_margin: number;
+    gross_margin: number | null;
+    returned_value: number;
+    recovered_cost: number;
+    pending_refunds: number;
+    reconcile_refunds: number;
+    estimated_refund_dates: number;
+    missing_return_cost: number;
     inventory_value: number;
     retail_value: number;
     customer_debt: number;
@@ -302,6 +318,11 @@ export interface AiCustomerSegment {
   segment_label: string;
   tier: CustomerSegmentKey;
   tier_label: string;
+  tier_reason?: string;
+  gross_amount?: number;
+  returned_amount?: number;
+  fully_returned?: number;
+  next_tier?: { label: string; orders_left: number; amount_left: number } | null;
   peer_count: number | null;
   tone: "emerald" | "teal" | "sky" | "amber" | "slate";
   recency_days: number;

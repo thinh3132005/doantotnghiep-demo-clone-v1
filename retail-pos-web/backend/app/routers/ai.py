@@ -41,7 +41,7 @@ def api_customer_segments(
 @router.get("/order-anomalies")
 def api_order_anomalies(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("invoices", "pos")),
+    current_user: User = Depends(require_permission("invoices")),
 ):
     oid = get_store_owner_id(current_user)
     return detect_order_anomalies(db, oid)

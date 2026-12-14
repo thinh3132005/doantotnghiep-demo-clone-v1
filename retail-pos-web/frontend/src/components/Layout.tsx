@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  CalendarDays,
   LayoutDashboard,
   ShoppingCart,
   Package,
@@ -30,6 +31,7 @@ export type PageKey =
   | "invoices"
   | "partners"
   | "reports"
+  | "shifts"
   | "staff";
 
 export const PAGE_PATHS: Record<PageKey, string> = {
@@ -41,19 +43,21 @@ export const PAGE_PATHS: Record<PageKey, string> = {
   partners: "/partners",
   reports: "/reports",
   staff: "/staff",
+  shifts: "/shifts",
 };
 
 export function getAllowedPages(user: { role?: string; parent_owner_id?: number | null; permissions?: string[] } | null | undefined): PageKey[] {
   if (!user) return [];
   if (!isStaffUser(user)) {
-    return ["dashboard", "pos", "products", "inventory", "invoices", "partners", "reports", "staff"];
+    return ["dashboard", "pos", "products", "inventory", "invoices", "partners", "reports", "staff", "shifts"];
   }
-  const perms = new Set(user.permissions && user.permissions.length > 0 ? user.permissions : ["pos"]);
+  const perms = new Set(user.permissions ?? []);
   const pages: PageKey[] = [];
   if (perms.has("pos")) pages.push("pos");
   if (perms.has("invoices")) pages.push("invoices");
   if (perms.has("customers")) pages.push("partners");
-  return pages.length > 0 ? pages : ["pos"];
+  if (pages.length && user.parent_owner_id) pages.push("shifts");
+  return pages;
 }
 
 interface LayoutProps {
@@ -76,6 +80,7 @@ const NAV_ITEMS: Array<{
   { key: "inventory", label: "Kho hàng", group: "inventory", icon: Warehouse },
   { key: "partners", label: "Khách hàng & NCC", staffLabel: "Khách hàng", group: "inventory", icon: Users },
   { key: "reports", label: "Báo cáo", group: "admin", icon: BarChart3 },
+  { key: "shifts", label: "Ca bán hàng", staffLabel: "Ca làm của tôi", group: "admin", icon: CalendarDays },
   { key: "staff", label: "Nhân viên", group: "admin", icon: UserCog },
 ];
 

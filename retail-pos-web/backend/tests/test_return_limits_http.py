@@ -167,3 +167,54 @@ def test_staff_sales_permissions(counter, permission, can_sell, can_read, can_re
     assert client.get("/api/invoices").status_code == (200 if can_read else 403)
     assert client.get("/api/returns").status_code == (200 if can_return else 403)
     assert client.get("/api/integration/v074/completed-sales").status_code == 403
+
+
+def test_manual_refund_permissions_and_history(counter):
+    client, engine = counter
+    inv = sell(client, [item(1, 2)])
+    data = payload(inv, 0, "return", [item(1, 1)])
+    assert client.post("/api/returns", json={**data, "refund_status": "REFUNDED"}).status_code == 409
+    ticket = client.post("/api/returns", json=data).json()
+    url = f"/api/returns/{ticket['id']}/refund"
+    paid = {"refund_status": "REFUNDED"}
+    assert client.put(url, json=paid).status_code == 403
+    with Session(engine) as db:
+        db.get(User, 3).permissions_json = '["invoices","refunds"]'
+        db.add(User(id=4, username="other", full_name="Other", password_hash="unused"))
+        db.commit()
+    assert client.put(url, json=paid, headers={"x-test-user":"4"}).status_code == 404
+    result = client.put(url, headers={"x-test-user":"3"},
+                        json={"refund_status":"RECONCILE","note":"Check","refund_ref":" TX "})
+    assert result.status_code == 200, result.text
+    owner = {"x-test-user":"1"}
+    assert client.put(url, headers=owner, json={**paid, "expected_status":"PENDING"}).status_code == 409
+    result = client.put(url, headers=owner, json=paid)
+    assert result.status_code == 200, result.text
+    assert client.put(url, headers=owner, json={"refund_status":"PENDING"}).status_code == 409
+    history = client.get("/api/returns").json()[0]["refund_history"]
+    assert [e["actor_id"] for e in history] == [3, 1]
+    assert history[0]["note"] == "Check" and history[1]["refund_ref"] == "TX"
+
+
+def test_racing_refund_and_cap(counter):
+    client, engine = counter
+    inv = sell(client, [item(1, 2)])
+    urls = []
+    for i in range(2):
+        ticket = client.post("/api/returns", json=payload(inv, i, f"ret{i}", [item(1,1)])).json()
+        urls.append(f"/api/returns/{ticket['id']}/refund")
+    def pay(url):
+        return client.put(url, headers={"x-test-user":"1"}, json={"refund_status":"REFUNDED"})
+    barrier = Barrier(2)
+
+    def submit(_):
+        barrier.wait()
+        return pay(urls[0]).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(submit, range(2))) == [200, 409]
+    with Session(engine) as db:
+        db.get(ReturnOrder, ticket["id"]).refund_amount += 1
+        db.commit()
+    assert pay(urls[1]).status_code == 409
+    assert len(client.get("/api/returns").json()[1]["refund_history"]) == 1

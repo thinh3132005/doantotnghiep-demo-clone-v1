@@ -21,6 +21,7 @@ import { formatDateTime, formatVND, PAYMENT_LABELS, REFUND_STATUS_LABELS } from 
 import { useLiveSync } from "../utils/useLiveSync";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { Modal } from "../components/Modal";
+import { useAuth } from "../context/AuthContext";
 import { useToast } from "../components/Toast";
 
 export function InvoicesPage() {
@@ -40,10 +41,12 @@ export function InvoicesPage() {
   const [returnSource, setReturnSource] = useState<Invoice | null>(null);
   const [returnQtyMap, setReturnQtyMap] = useState<Record<number, number>>({});
   const [returnCondMap, setReturnCondMap] = useState<Record<number, "SELLABLE" | "QUARANTINED">>({});
-  const [returnRefundStatus, setReturnRefundStatus] = useState<"PENDING" | "REFUNDED" | "RECONCILE">(
-    "PENDING",
-  );
-  const [returnRefundRef, setReturnRefundRef] = useState("");
+  const { user } = useAuth();
+  const canRefund = user?.permissions?.includes("refunds");
+  const [ticket, setTicket] = useState<ReturnOrder | null>(null);
+  const [reference, setReference] = useState("");
+  const [note, setNote] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
   const [returnReason, setReturnReason] = useState("");
 
   const [period, setPeriod] = useState("all");
@@ -225,7 +228,11 @@ export function InvoicesPage() {
     },
     {
       label: "Đã hoàn tiền",
-      value: money(refunds.reduce((v, r) => v + (r.refund_status === "REFUNDED" ? r.refund_amount : 0), 0)),
+      value: money(returns.reduce((v, r) => {
+        if (r.status !== "COMPLETED" || r.refund_status !== "REFUNDED") return v;
+        const paidAt = r.refund_history?.find(e => e.refund_status === "REFUNDED")?.created_at;
+        return inPeriod(paidAt || r.completed_at || r.created_at) ? v + r.refund_amount : v;
+      }, 0)),
       icon: Undo2,
       color: "bg-violet-50 text-violet-700",
     },
@@ -264,8 +271,6 @@ export function InvoicesPage() {
     });
     setReturnQtyMap(init);
     setReturnCondMap(condInit);
-    setReturnRefundStatus("PENDING");
-    setReturnRefundRef("");
     setReturnReason("");
   };
 
@@ -336,8 +341,7 @@ export function InvoicesPage() {
           reason: returnReason || "Khách trả hàng tại quầy",
           event_id: eventId,
           expected_return_count: returnCount,
-          refund_status: point ? "PENDING" : returnRefundStatus,
-          refund_ref: point ? null : returnRefundRef.trim() || null,
+          refund_status: "PENDING",
         }),
       });
       showToast(point ? "Đã gửi phiếu cho Kho kiểm nhận" : "Đã tạo phiếu trả hàng");
@@ -352,20 +356,27 @@ export function InvoicesPage() {
     }
   };
 
-  const handleUpdateRefundStatus = async (
-    ret: ReturnOrder,
-    nextStatus: "PENDING" | "REFUNDED" | "RECONCILE",
-  ) => {
+  const recordRefund = async (nextStatus: "PENDING" | "REFUNDED" | "RECONCILE") => {
+    if (!ticket || saving || !canRefund || (nextStatus === "REFUNDED" && !confirmed)) return;
+    setSaving(true);
     try {
-      await apiRequest(`/api/returns/${ret.id}/refund`, {
+      await apiRequest("/api/returns/" + ticket.id + "/refund", {
         method: "PUT",
-        body: JSON.stringify({ refund_status: nextStatus, refund_ref: ret.refund_ref || null }),
+        body: JSON.stringify({
+          refund_status: nextStatus,
+          expected_status: ticket.refund_status || "PENDING",
+          refund_ref: reference.trim(),
+          note: note.trim() || null,
+        }),
       });
-      showToast(`Đã cập nhật trạng thái hoàn tiền cho ${ret.code}`);
-      void load();
+      showToast(ticket.code + " · " + REFUND_STATUS_LABELS[nextStatus].label);
       void loadRisk();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Lỗi cập nhật hoàn tiền", "error");
+      showToast(err instanceof Error ? err.message : "Kiểm tra lại phiếu trước khi thử lại", "error");
+    } finally {
+      setTicket(null);
+      setSaving(false);
+      void load();
     }
   };
 
@@ -752,20 +763,17 @@ export function InvoicesPage() {
                                 showToast(e instanceof Error ? e.message : "Chưa nhận được kết quả Kho", "error");
                               }
                             }}>Kiểm tra với Kho</button>
-                        ) : <select
-                          value={rs}
-                          onChange={(e) =>
-                            void handleUpdateRefundStatus(
-                              r,
-                              e.target.value as "PENDING" | "REFUNDED" | "RECONCILE",
-                            )
-                          }
-                          className={`px-2 py-1 rounded-lg border text-xs font-semibold ${meta.color}`}
-                        >
-                          <option value="PENDING">Chưa xử lý</option>
-                          <option value="REFUNDED">Đã hoàn tiền</option>
-                          <option value="RECONCILE">Cần đối soát</option>
-                        </select>}
+                        ) : <button type="button" className="text-left" onClick={() => {
+                          setTicket(r);
+                          setConfirmed(false);
+                          setReference(r.refund_ref || "");
+                          setNote("");
+                        }}>
+                          <span className={"inline-block px-2 py-1 rounded-lg border text-xs font-semibold " + meta.color}>{meta.label}</span>
+                          <span className="block text-xs text-teal-700 mt-1 underline">
+                            {canRefund && rs !== "REFUNDED" ? "Xử lý hoàn tiền" : "Xem lịch sử"}
+                          </span>
+                        </button>}
                         {r.refund_ref && (
                           <div className="text-[11px] text-slate-400 mt-0.5">Mã CT: {r.refund_ref}</div>
                         )}
@@ -856,6 +864,48 @@ export function InvoicesPage() {
         )}
       </Modal>
       <ReceiptModal invoice={viewInvoice} onClose={() => setViewInvoice(null)} />
+
+      <Modal open={!!ticket} title={"Hoàn tiền · " + ticket?.code} size="sm"
+        onClose={() => { if (!saving) setTicket(null); }}>
+        {ticket && <div className="space-y-4 text-sm">
+          <div className="rounded-xl bg-teal-50 p-4 text-teal-900">
+            <div>{ticket.invoice_code} · {ticket.customer_name}</div>
+            <strong className="block text-2xl my-1">{formatVND(ticket.refund_amount)}</strong>
+            {REFUND_STATUS_LABELS[ticket.refund_status || "PENDING"].label}
+            {ticket.refund_ref && <p>Chứng từ {ticket.refund_ref}</p>}
+          </div>
+          {ticket.refund_status === "REFUNDED" ? <p>Đã ghi nhận hoàn tiền. Phiếu đã khóa.</p>
+            : !canRefund ? <p>Bạn chỉ có quyền xem thông tin hoàn tiền.</p> :
+            <div className="space-y-3">
+              <label className="block">Mã chứng từ (tùy chọn)
+                <input className={field + " block w-full mt-1"} maxLength={80} value={reference} onChange={e => setReference(e.target.value)} />
+              </label>
+              <label className="block">Ghi chú (tùy chọn)
+                <textarea className={field + " block w-full mt-1"} maxLength={500} value={note} onChange={e => setNote(e.target.value)} />
+              </label>
+              <p className="bg-amber-50 rounded-lg p-3 text-amber-900">Ứng dụng chỉ ghi nhận kết quả, không chuyển tiền. Sau khi xác nhận, phiếu sẽ bị khóa.</p>
+              <label className="flex gap-2 items-center"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+                Tôi đã hoàn {formatVND(ticket.refund_amount)} cho khách
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button disabled={saving || confirmed} className={field + " disabled:opacity-50"}
+                  onClick={() => recordRefund(ticket.refund_status === "RECONCILE" ? "PENDING" : "RECONCILE")}>
+                  {ticket.refund_status === "RECONCILE" ? "Đưa về chờ xử lý" : "Cần đối soát"}
+                </button>
+                <button disabled={saving || !confirmed} className="rounded-lg bg-teal-700 text-white font-semibold px-3 py-2 disabled:opacity-40"
+                  onClick={() => recordRefund("REFUNDED")}>Xác nhận đã hoàn</button>
+              </div>
+            </div>}
+          <h3 className="font-semibold">Lịch sử hoàn tiền</h3>
+          {!ticket.refund_history?.length && <p>Chưa có nhật ký thay đổi.</p>}
+          {ticket.refund_history?.map((event, i) => <div key={i} className="border-t pt-2 break-words">
+            <strong>{REFUND_STATUS_LABELS[event.previous_status]?.label} → {REFUND_STATUS_LABELS[event.refund_status]?.label}</strong>
+            <p>{event.actor_name} · {formatDateTime(event.created_at)}</p>
+            <p>{formatVND(event.amount)} {event.refund_ref && " · " + event.refund_ref}</p>
+            {event.note && <p>{event.note}</p>}
+          </div>)}
+        </div>}
+      </Modal>
 
       {/* Return Modal */}
       <Modal
@@ -950,36 +1000,9 @@ export function InvoicesPage() {
                 </p>
               )}
             </div>
-            {point ? <p className="rounded-lg p-3 bg-amber-50 text-sm text-amber-900">Kho kiểm nhận và phân loại hàng trả. Chỉ ghi nhận hoàn tiền sau khi Kho nhận đủ.</p> : <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Trạng thái hoàn tiền
-                </label>
-                <select
-                  value={returnRefundStatus}
-                  onChange={(e) =>
-                    setReturnRefundStatus(e.target.value as "PENDING" | "REFUNDED" | "RECONCILE")
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                >
-                  <option value="PENDING">Chưa xử lý</option>
-                  <option value="REFUNDED">Đã hoàn tiền cho khách</option>
-                  <option value="RECONCILE">Cần đối soát</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Mã chứng từ hoàn (tùy chọn)
-                </label>
-                <input
-                  value={returnRefundRef}
-                  onChange={(e) => setReturnRefundRef(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  placeholder="VD: CK-HOAN-001"
-                />
-              </div>
-            </div>}
-
+            <p className="rounded-lg p-3 bg-amber-50 text-sm text-amber-900">
+              {point && "Chờ Kho kiểm nhận đủ hàng. "}Phiếu mới chưa hoàn tiền. Người có quyền xác nhận tại danh sách trả hàng.
+            </p>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Lý do trả hàng</label>
               <input

@@ -1,12 +1,14 @@
+from uuid import uuid4
 import json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User
+from app.models import StaffAccessEvent, User
 from app.schemas import StaffCreate, StaffUpdate, UserOut
 from app.security import (
+    get_user_permissions,
     hash_password,
     normalize_staff_permissions,
     require_store_owner,
@@ -14,6 +16,35 @@ from app.security import (
 )
 
 router = APIRouter(prefix="/api/staff", tags=["Staff & RBAC"])
+
+
+def _validate_permissions(raw):
+    perms = normalize_staff_permissions(raw)
+    if raw is None or (raw and not perms):
+        raise HTTPException(422, "Quyền không hợp lệ. Xác nhận hoàn tiền cần quyền Hóa đơn và Trả hàng.")
+    return perms
+
+
+def _snapshot(user):
+    return dict(permissions=get_user_permissions(user), active=user.is_active)
+
+
+def _record(db, owner, user, action, before=None):
+    db.add(StaffAccessEvent(
+        owner_id=owner.id, actor_name=owner.username, staff_id=user.id, username=user.username,
+        action=action, before_json=json.dumps(before),
+        after_json=json.dumps(None if action == "DELETE" else _snapshot(user)),
+    ))
+
+
+@router.get("/access-history")
+def access_history(db: Session = Depends(get_db), current_user: User = Depends(require_store_owner)):
+    events = db.scalars(select(StaffAccessEvent).where(
+        StaffAccessEvent.owner_id == current_user.id
+    ).order_by(StaffAccessEvent.id.desc()).limit(100))
+    return [dict(id=e.id, username=e.username, actor=e.actor_name, action=e.action,
+                 before=json.loads(e.before_json), after=json.loads(e.after_json),
+                 created_at=e.created_at) for e in events]
 
 
 @router.get("", response_model=list[UserOut])
@@ -43,9 +74,11 @@ def create_staff(
     if email_clean and db.scalar(select(User).where(func.lower(User.email) == email_clean)):
         raise HTTPException(status_code=400, detail="Email này đã được sử dụng cho tài khoản khác")
 
-    perms = normalize_staff_permissions(
-        body.permissions if body.permissions is not None else ["pos", "invoices", "customers"]
-    )
+    if body.role != "CASHIER":
+        raise HTTPException(422, "Chỉ được tạo tài khoản nhân viên bán hàng.")
+    perms = _validate_permissions(body.permissions)
+    if not perms:
+        raise HTTPException(422, "Chọn ít nhất một quyền khi tạo nhân viên.")
     user = User(
         username=uname,
         full_name=body.full_name.strip(),
@@ -59,6 +92,8 @@ def create_staff(
         is_active=True,
     )
     db.add(user)
+    db.flush()
+    _record(db, current_user, user, "CREATE")
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(serialize_user_out(db, user))
@@ -72,19 +107,28 @@ def update_staff(
     current_user: User = Depends(require_store_owner),
 ):
     user = db.scalar(
-        select(User).where(User.id == staff_id, User.parent_owner_id == current_user.id)
+        select(User).where(User.id == staff_id, User.parent_owner_id == current_user.id).with_for_update()
     )
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên thuộc cửa hàng của bạn")
 
+    before = _snapshot(user)
     data = body.model_dump(exclude_unset=True)
+    expected = data.pop("expected_permissions", None)
+    if expected is not None and set(expected) != set(before["permissions"]):
+        raise HTTPException(409, "Quyền đã thay đổi. Hãy mở lại hồ sơ nhân viên trước khi lưu.")
+    if "role" in data and data["role"] != user.role:
+        raise HTTPException(422, "Không thể đổi vai trò tài khoản tại đây.")
+    if "is_active" in data and data["is_active"] is None:
+        raise HTTPException(422, "Trạng thái không hợp lệ.")
+    if "permissions" in data:
+        user.permissions_json = json.dumps(_validate_permissions(data.pop("permissions")))
+    if body.password or data.get("is_active") is False:
+        user.session_key = uuid4().hex
     if "password" in data:
         pwd = data.pop("password")
         if pwd:
             user.password_hash = hash_password(pwd)
-    if "permissions" in data:
-        perms = normalize_staff_permissions(data.pop("permissions"))
-        user.permissions_json = json.dumps(perms)
     if "role" in data:
         # Staff created by store owner always remain counter staff (cannot escalate to store owner)
         data.pop("role")
@@ -95,6 +139,8 @@ def update_staff(
         data["email"] = em
     for k, v in data.items():
         setattr(user, k, v)
+    if before != _snapshot(user) or body.password:
+        _record(db, current_user, user, "PASSWORD" if body.password else "UPDATE", before)
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(serialize_user_out(db, user))
@@ -107,10 +153,11 @@ def delete_staff(
     current_user: User = Depends(require_store_owner),
 ):
     user = db.scalar(
-        select(User).where(User.id == staff_id, User.parent_owner_id == current_user.id)
+        select(User).where(User.id == staff_id, User.parent_owner_id == current_user.id).with_for_update()
     )
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên thuộc cửa hàng của bạn")
+    _record(db, current_user, user, "DELETE", _snapshot(user))
     db.delete(user)
     db.commit()
     return None

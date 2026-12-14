@@ -127,7 +127,7 @@ export function MemberDetail({
   }, [customer.id, customer.points, customer.total_spent]);
   const balance = customer.points;
   const missing = 10 - (Math.max(0, balance) % 10) + Math.max(0, -balance);
-  const target = segment?.tier === "LOYAL" ? [5, 2000000] : [2, 500000];
+  const target = segment?.next_tier;
   return (
     <Modal open onClose={close} title={customer.name + " · " + customer.code}>
       <div className="space-y-4 text-sm">
@@ -160,15 +160,26 @@ export function MemberDetail({
                   (segment.recency_days === 0 ? "hôm nay" : segment.recency_days + " ngày trước")
                 : ""}
             </p>
+            <p className="text-slate-600">{segment.tier_reason}</p>
+            {segment.gross_amount != null && (
+              <div className="rounded-xl bg-slate-50 p-3 space-y-1.5 text-xs tabular-nums">
+                <div className="flex justify-between"><span>Giá trị sau giảm giá</span>{formatVND(segment.gross_amount)}</div>
+                <div className="flex justify-between"><span>Hàng trả đã xác nhận</span>− {formatVND(segment.returned_amount ?? 0)}</div>
+                <div className="flex justify-between border-t pt-2 font-semibold"><span>Giá trị xét hạng</span>{formatVND(segment.monetary)}</div>
+                {!!segment.fully_returned && <p>Đã loại {segment.fully_returned} đơn trả hết khỏi số lần mua.</p>}
+                <p className="text-slate-500">Phiếu chờ Kho nhận hàng chưa làm giảm hạng. Đổi điểm không trực tiếp làm mất hạng.</p>
+              </div>
+            )}
             <p className="text-teal-800">
               {segment.tier === "VIP"
                 ? "Đã đạt hạng cao nhất."
                 : segment.tier === "NEW"
                   ? "Mua đơn đầu tiên để bắt đầu xếp hạng."
-                  : `Còn ${target[0] - segment.frequency} đơn hoặc ${formatVND(target[1] - segment.monetary)} để đạt hạng ${segment.tier === "LOYAL" ? "VIP" : "Trung thành"}.`}
+                  : target ? `Còn ${target.orders_left} đơn hoặc ${formatVND(target.amount_left)} để đạt hạng ${target.label}.` : null}
             </p>
             <p className="text-xs text-slate-500">
               {segment.action_hint}{" "}
+              {segment.frequency > 0 && <span>Điểm RFM {segment.rfm_score}/100 dựa trên lần mua gần nhất, số đơn và giá trị mua so với khách cùng cửa hàng. Điểm này không dùng để đổi thưởng. </span>}
               {segment.peer_count != null &&
                 `Có ${segment.peer_count} khách khác có hành vi mua tương tự theo K-Means.`}
             </p>

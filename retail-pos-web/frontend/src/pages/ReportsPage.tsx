@@ -18,7 +18,7 @@ import { useToast } from "../components/Toast";
 function isoDaysAgo(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
+  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-");
 }
 
 export function ReportsPage() {
@@ -175,7 +175,7 @@ export function ReportsPage() {
           </div>
           <p className="mt-2 text-xl font-bold text-emerald-700 tabular-nums whitespace-nowrap">{formatVND(s.gross_profit)}</p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            Biên lãi gộp: <strong>{s.gross_margin}%</strong> · Giá vốn {formatVND(s.total_cogs)}
+            Biên lãi gộp: <strong>{s.gross_margin == null ? "—" : s.gross_margin + "%"}</strong> · Giá vốn {formatVND(s.total_cogs)}
           </p>
         </div>
 
@@ -207,6 +207,30 @@ export function ReportsPage() {
         </div>
       </div>
 
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <h3 className="font-semibold">Trả hàng và hoàn tiền</h3>
+        <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            ["Hàng nhận trả", s.returned_value],
+            ["Đã hoàn trong kỳ", s.total_refunds],
+            ["Chờ hoàn", s.pending_refunds],
+            ["Cần đối soát", s.reconcile_refunds],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-xl bg-slate-50 p-3">
+              <dt className="text-sm text-slate-600">{label}</dt>
+              <dd className="text-lg font-bold tabular-nums text-slate-900">{formatVND(Number(value))}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="space-y-1 text-sm text-slate-600">
+          <p>Doanh thu thuần = {formatVND(s.gross_revenue)} − {formatVND(s.total_discount)} giảm giá − {formatVND(s.returned_value)} hàng trả.</p>
+          <p>Đã giảm giá vốn {formatVND(s.recovered_cost)} cho hàng có thể bán lại. Lợi nhuận gộp bằng doanh thu thuần trừ giá vốn sau điều chỉnh.</p>
+          <p>Tiền đã hoàn tính theo ngày xác nhận, kể cả phiếu từ kỳ trước. Chờ hoàn và cần đối soát là trạng thái hiện tại của các phiếu nhận trong kỳ.</p>
+          {s.estimated_refund_dates > 0 && <p className="text-amber-800">{s.estimated_refund_dates} phiếu cũ thiếu ngày chi. Tạm tính theo ngày nhận hoặc ngày lập phiếu.</p>}
+          {s.missing_return_cost > 0 && <p className="text-rose-700">Lợi nhuận tạm tính. Có {s.missing_return_cost} mục thiếu dữ liệu để hoàn nhập giá vốn.</p>}
+        </div>
+      </section>
+
       {/* Chart + Payment breakdown */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-5">
@@ -228,7 +252,7 @@ export function ReportsPage() {
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <h3 className="font-semibold text-slate-900 mb-4">Cơ cấu phương thức thanh toán</h3>
+          <h3 className="font-semibold text-slate-900 mb-4">Giá trị hóa đơn theo phương thức trước trả hàng</h3>
           <div className="space-y-3">
             {data.payment_breakdown.map((pm) => {
               const totalPm = data.payment_breakdown.reduce((acc, x) => acc + x.amount, 0) || 1;
@@ -282,7 +306,7 @@ export function ReportsPage() {
               <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
                 <th className="text-left px-4 py-3 font-semibold">SKU</th>
                 <th className="text-left px-4 py-3 font-semibold">Sản phẩm</th>
-                <th className="text-right px-4 py-3 font-semibold">SL bán</th>
+                <th className="text-right px-4 py-3 font-semibold">SL sau trả</th>
                 <th className="text-right px-4 py-3 font-semibold">Doanh thu</th>
                 <th className="text-right px-4 py-3 font-semibold">Giá vốn</th>
                 <th className="text-right px-4 py-3 font-semibold">Lợi nhuận gộp</th>
