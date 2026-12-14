@@ -239,7 +239,7 @@ export function ShiftsPage() {
                   {choices.map(s=><option key={s.id} value={s.id}>{s.name} ({s.username})</option>)}
                 </select>}
                 <button className="w-full bg-teal-700 rounded-xl text-white py-3 text-sm font-semibold hover:bg-teal-800 disabled:opacity-40"
-                  disabled={!canAdd || busy} onClick={()=>change(slot)}>{owner ? "Xếp ca" : "Đăng ký ca"}</button>
+                  disabled={!canAdd || busy} onClick={()=>change(slot)}>{blocked ? "Chỉ chủ cửa hàng được xếp lại" : full ? "Ca đã đủ 2 người" : owner ? "Xếp ca" : "Đăng ký ca"}</button>
               </div>}
           </section>;
         })}

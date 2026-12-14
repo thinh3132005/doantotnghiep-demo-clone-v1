@@ -11,3 +11,5 @@ Giao diện điện thoại thu gọn lịch ca và đăng nhập, thêm tùy ch
 Đã triển khai phần ca lên VPS, kiểm tra health và tài nguyên giao diện trả thành công. Kiểm thử test_shifts.py đạt 6/6, frontend build thành công. Chưa thử tải đồng thời trên VPS hoặc đăng ký thật bằng tài khoản người dùng.
 
 Không đưa database vận hành, bản sao database, mật khẩu và cấu hình bí mật vào commit này.
+
+Android Preview 1.0.010 cho phép xem đồng nghiệp cùng ca, tổng giờ tuần và tháng, xác nhận đăng ký và hủy. Nút đăng ký giải thích khi ca đầy hoặc cần chủ cửa hàng xếp lại. APK dùng giao diện tương thích VPS, cùng chữ ký thử nghiệm với Preview 009. Đã kiểm tra giao diện mô phỏng 360 px, chưa thử trên thiết bị thật.
