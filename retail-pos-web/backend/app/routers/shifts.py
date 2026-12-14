@@ -3,12 +3,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import SalesShift, User, AttendanceEvent
+from app.models import SalesShift, User, AttendanceEvent, ShiftCancellation
 from app.security import require_store_owner
 from app.security import get_store_owner_id, get_user_permissions, is_store_owner, require_permission
 
@@ -62,6 +62,29 @@ def schedule(work_date: date | None = None, db: Session = Depends(get_db),
             AttendanceEvent.shift_id.in_(history.keys())).order_by(AttendanceEvent.revision))
         for event in events:
             history[event.shift_id].append(serialize_event(event, owner))
+    counts = dict(db.execute(select(SalesShift.slot, func.count(SalesShift.id)).where(
+        SalesShift.owner_id == oid, SalesShift.work_date == day).group_by(SalesShift.slot)).all())
+    summary = {}
+    if not owner:
+        week = day - timedelta(days=day.weekday())
+        month = day.replace(day=1)
+        month_end = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+        for key, first, last in [("week", week, week+timedelta(days=7)), ("month", month, month_end)]:
+            shifts = db.scalars(select(SalesShift).where(SalesShift.owner_id == oid,
+                SalesShift.staff_id == user.id, SalesShift.work_date >= first, SalesShift.work_date < last)).all()
+            latest = {}
+            if shifts:
+                for event in db.scalars(select(AttendanceEvent).where(
+                        AttendanceEvent.shift_id.in_([r.id for r in shifts])).order_by(AttendanceEvent.revision)):
+                    latest[event.shift_id] = event
+            summary[key] = dict(start=first, end=last-timedelta(days=1),
+                scheduled_minutes=sum((SLOTS[r.slot][2]-SLOTS[r.slot][1])*60 for r in shifts),
+                worked_minutes=sum(e.end-e.start for e in latest.values() if e.status == "done" and e.end is not None),
+                pending=sum(1 for r in shifts if phase(r.work_date,r.slot,now) != "open" and
+                    (r.id not in latest or latest[r.id].status in ("working","unmarked"))))
+    blocked = set(db.scalars(select(ShiftCancellation.slot).where(
+        ShiftCancellation.owner_id == oid, ShiftCancellation.staff_id == user.id,
+        ShiftCancellation.work_date == day)).all()) if not owner else set()
     slots = []
     for key, (label, start, end) in SLOTS.items():
         people = []
@@ -74,8 +97,8 @@ def schedule(work_date: date | None = None, db: Session = Depends(get_db),
                                attendance=records[-1] if records else None,
                                history=records if owner else []))
         slots.append(dict(key=key, label=label, start=f"{start:02}:00", end=f"{end:02}:00",
-                          hours=end-start, phase=phase(day, key, now), registrations=people))
-    return dict(work_date=day, today=now.date(), slots=slots,
+                          self_registration_blocked=key in blocked, capacity=2, registered_count=counts.get(key, 0), hours=end-start, phase=phase(day, key, now), registrations=people))
+    return dict(work_date=day, today=now.date(), slots=slots, summary=summary,
                 staff=[dict(id=u.id, name=u.full_name, username=u.username)
                        for u in eligible.values()] if owner else [])
 
@@ -86,11 +109,21 @@ def register(body: Registration, db: Session = Depends(get_db), user: User = Dep
     uid = body.staff_id if body.staff_id is not None else user.id
     if not is_store_owner(user) and uid != user.id:
         raise HTTPException(403, "Bạn chỉ được đăng ký ca của mình.")
+    # Serialize registrations per store, including SQLite where FOR UPDATE is ignored.
+    db.execute(update(User).where(User.id == oid).values(is_active=User.is_active))
     staff = db.scalar(select(User).where(User.id == uid, User.parent_owner_id == oid,
                                          User.is_active.is_(True)))
     if not staff or not get_user_permissions(staff):
         raise HTTPException(404, "Không tìm thấy nhân viên đang hoạt động tại cửa hàng.")
     check_open(body.work_date, body.slot)
+    if not is_store_owner(user) and db.scalar(select(ShiftCancellation.id).where(
+            ShiftCancellation.owner_id == oid, ShiftCancellation.staff_id == uid,
+            ShiftCancellation.work_date == body.work_date, ShiftCancellation.slot == body.slot).limit(1)):
+        raise HTTPException(403, "B?n ?? h?y ca n?y. Vui l?ng li?n h? ch? c?a h?ng ?? ???c x?p l?i.")
+    count = db.scalar(select(func.count(SalesShift.id)).where(
+        SalesShift.owner_id == oid, SalesShift.work_date == body.work_date, SalesShift.slot == body.slot))
+    if count >= 2:
+        raise HTTPException(409, "Ca ?? ?? 2 nh?n vi?n. Vui l?ng ch?n ca kh?c.")
     entry = SalesShift(owner_id=oid, work_date=body.work_date, slot=body.slot,
                        staff_id=uid, staff_name=staff.full_name, registered_by=user.username)
     db.add(entry)
@@ -106,6 +139,8 @@ def register(body: Registration, db: Session = Depends(get_db), user: User = Dep
 
 @router.delete("/{entry_id}", status_code=204)
 def cancel(entry_id: int, db: Session = Depends(get_db), user: User = Depends(access)):
+    oid = get_store_owner_id(user)
+    db.execute(update(User).where(User.id == oid).values(is_active=User.is_active))
     stmt = select(SalesShift).where(SalesShift.id == entry_id,
                                      SalesShift.owner_id == get_store_owner_id(user))
     if not is_store_owner(user):
@@ -114,6 +149,9 @@ def cancel(entry_id: int, db: Session = Depends(get_db), user: User = Depends(ac
     if not entry:
         raise HTTPException(404, "Không tìm thấy đăng ký ca.")
     check_open(entry.work_date, entry.slot)
+    if entry.staff_id is not None:
+        db.add(ShiftCancellation(owner_id=entry.owner_id, staff_id=entry.staff_id,
+            work_date=entry.work_date, slot=entry.slot, actor_id=user.id))
     db.delete(entry)
     db.commit()
 

@@ -387,3 +387,15 @@ class AttendanceEvent(Base):
     start: Mapped[int | None] = mapped_column(Integer)
     end: Mapped[int | None] = mapped_column(Integer)
     note: Mapped[str] = mapped_column(String(250))
+
+
+class ShiftCancellation(Base):
+    __tablename__ = "shift_cancellations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    staff_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    work_date: Mapped[date] = mapped_column(Date)
+    slot: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[int] = mapped_column(Integer)
+    cancelled_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)

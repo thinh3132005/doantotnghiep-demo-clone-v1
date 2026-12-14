@@ -31,7 +31,7 @@ def test_signups(tmp_path, monkeypatch):
                            connect_args={"check_same_thread":False})
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        for uid, parent in enumerate([None,1,1,None,4,1,1],1):
+        for uid, parent in enumerate([None,1,1,None,4,1,1,1],1):
             db.add(User(id=uid, username=str(uid), full_name=str(uid), password_hash="unused",
                         role="CASHIER" if parent else "ADMIN", parent_owner_id=parent,
                         permissions_json="[]" if uid==6 else '["pos"]', is_active=uid!=7))
@@ -59,6 +59,15 @@ def test_signups(tmp_path, monkeypatch):
         assert book(2,staff_id=3).status_code==403
         for uid in [5,6,7]:
             assert book(1,staff_id=uid).status_code==404
+        assert book(2, "evening", "2026-12-15").status_code == 201
+        assert book(3, "evening", "2026-12-15").status_code == 201
+        assert book(8, "evening", "2026-12-15").status_code == 409
+        assert book(2, "afternoon", "2026-12-15").status_code == 201
+        totals = send("GET",2).json()["summary"]
+        assert totals["week"]["scheduled_minutes"] == 660
+        assert totals["month"]["scheduled_minutes"] == 660
+        assert totals["week"]["worked_minutes"] == 0
+        assert send("GET",8).json()["summary"]["week"]["scheduled_minutes"] == 0
         first=book(2)
         assert first.status_code==201
         path="/"+str(first.json()["id"])
@@ -71,7 +80,10 @@ def test_signups(tmp_path, monkeypatch):
         assert send("DELETE",4,path).status_code==404
         assert send("DELETE",3,path).status_code==404
         assert send("DELETE",2,path).status_code==204
-        assert book(2).status_code==201
+        assert book(2).status_code==403
+        assert read(2)[0]["self_registration_blocked"] is True
+        assert book(4,staff_id=2).status_code==404
+        assert book(1,staff_id=2).status_code==201
         monkeypatch.setattr(shifts,"now_vn",lambda:datetime(2026,12,14,7))
         assert book(2).status_code==409
         assert send("DELETE",1,"/"+str(read(1)[0]["registrations"][0]["id"])).status_code==409

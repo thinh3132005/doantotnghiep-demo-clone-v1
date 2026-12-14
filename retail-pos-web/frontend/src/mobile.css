@@ -80,3 +80,69 @@
 @media screen and (max-height: 440px) {
   .sale-pay-bar { position: static; }
 }
+
+/* The Android host reserves system bars, display cutouts and keyboard space. */
+@media (max-width:1023px) {
+  .phone-login { --accent:#0f766e; --wash:#e6f7f3; display:block; min-height:100dvh; background:linear-gradient(165deg,var(--wash),#fff 50%); }
+  .phone-login[data-theme=blue] { --accent:#1d4ed8; --wash:#eaf2ff; }
+  .phone-login[data-theme=purple] { --accent:#6d28d9; --wash:#f2ecff; }
+  .phone-login main { background:transparent; padding:18px clamp(16px,5vw,28px); max-width:488px; margin:auto; gap:16px; min-height:100dvh; justify-content:flex-start; }
+  .login-tools {gap:8px}
+  .login-tools > :first-child { margin-right:auto; }
+  .login-tools > :nth-child(2) button { min-height:36px; min-width:36px; }
+  .login-logo { background:var(--accent); color:white; padding:9px; border-radius:13px; }
+  .phone-login .login-content { margin-block:clamp(4px,6vh,60px) 0; }
+  .login-content h3 { font-size:25px; line-height:1.25; }
+  .login-content > div:first-child { margin-bottom:18px; }
+  .phone-login input:not([type=checkbox]) { font-size:16px; min-height:48px; background:white; scroll-margin:20px; }
+  .phone-login input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--wash); }
+  .phone-login .text-teal-700 { color:var(--accent); }
+  .phone-login button[type=submit], .phone-login .login-tools .bg-teal-700 { background:var(--accent); }
+  .phone-login button[type=submit] {min-height:48px;font-size:16px}
+  .phone-login footer { margin-top:auto; padding-top:8px; font-size:11px; color:#64748b; }
+  .phone-roles { display:grid; grid-template-columns:1.12fr 1fr; padding:4px; border-radius:14px; background:#edf2f7; }
+  .phone-roles button { min-height:44px; display:flex; align-items:center; justify-content:center; gap:6px; border-radius:11px; color:#475569; font-size:13px; font-weight:600; }
+  .phone-roles button[aria-pressed=true] { background:white; color:var(--accent); box-shadow:0 1px 4px #1232; }
+  .phone-login[data-compact=true] .login-content {margin-top:0}
+  .phone-login[data-compact=true] .login-content:has(.phone-roles) > div:first-child {display:none}
+  .phone-login[data-compact=true] form > * {margin-bottom:10px}
+  .phone-login[data-compact=true] footer {display:none}
+  .phone-shifts > * {margin-bottom:12px}
+  .phone-shifts > header {gap:8px}
+  .phone-shifts > header h1 {display:none}
+  .phone-shifts > header p {font-size:12px; margin:0}
+  .shift-date {display:grid; width:100%; grid-template-columns:42px minmax(0,1fr) 42px auto; gap:5px}
+  .shift-date > * {min-height:44px; padding:6px; display:grid; place-items:center; font-size:13px}
+  .shift-date input {display:block; width:100%; text-align:center; color:#0f172a}
+  .shift-day {padding:12px 14px; gap:4px; font-size:14px; border-radius:14px}
+  .shift-day span {font-size:13px}
+  .shift-kpis {gap:7px}
+  .shift-kpis > div {padding:10px 12px}
+  .shift-kpis strong {font-size:17px}
+  .shift-list {gap:10px}
+  .shift-list > section {padding:10px; gap:8px; border-radius:16px}
+  .shift-list > section > div:first-child {display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px; padding:10px 12px}
+  .shift-list > section > div:first-child > div {grid-column:1/-1;font-size:14px}
+  .shift-list > section > div:first-child p {margin:0}
+  .shift-list > section > div:first-child p:first-of-type {font-size:17px;line-height:24px}
+  .shift-list > section > p {padding:3px 6px; font-size:13px}
+  .shift-booked {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 6px;font-size:13px}
+  .shift-booked strong {margin:0;color:#0f766e}
+  .shift-booked button {min-height:42px;padding-inline:8px}
+  .shift-attendance header {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:12px}
+  .shift-attendance h2 {grid-column:1/-1}
+  .shift-attendance input {width:100%;min-width:0}
+  .shift-attendance :is(button,select,input) {min-height:42px}
+  .shift-attendance button {flex:auto}
+}
+@media (max-width:1023px) and (max-height:700px) {
+  .phone-login main {padding-block:12px;gap:12px}
+  .phone-login .login-content {margin-top:0}
+  .login-content:has(.phone-roles) > div:first-child p {display:none}
+  .login-content > div:first-child {margin-bottom:12px}
+}
+@media (max-width:359px) {
+  .phone-roles button {font-size:12px;gap:4px}
+  .shift-date {grid-template-columns:38px minmax(0,1fr) 38px auto;gap:3px}
+  .shift-date > * {padding:4px;font-size:12px}
+}

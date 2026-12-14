@@ -33,9 +33,10 @@ type Slot = {
   key: "morning" | "afternoon" | "evening";
   label: string; start: string; end: string; hours: number;
   phase: "open" | "running" | "ended";
-  registrations: Entry[];
+  self_registration_blocked?: boolean; capacity?: number; registered_count?: number; registrations: Entry[];
 };
 type Schedule = {
+  summary?: Record<string,{start:string;end:string;scheduled_minutes:number;worked_minutes:number;pending:number}>;
   work_date: string; today: string; slots: Slot[];
   staff: {id: number; name: string; username: string}[];
 };
@@ -85,10 +86,12 @@ export function ShiftsPage() {
   }, [date]);
   useLiveSync(load, 15000, !busy);
   const day = date || data?.work_date || "";
+  const weekStart = day ? move(day, -((new Date(day + "T12:00:00Z").getUTCDay() + 6) % 7)) : "";
   const change = async (slot: Slot, entry?: Slot["registrations"][number]) => {
     if (busy || !data || data.work_date !== day) return;
     const text = slot.label + " ngày " + day.split("-").reverse().join("/");
-    if (entry && !window.confirm("Hủy đăng ký " + text + " của " + entry.name + "?")) return;
+    if (!entry && !window.confirm("??ng k? " + text + " (" + slot.start + " ? " + slot.end + ")?" )) return;
+    if (entry && !window.confirm("Hủy đăng ký " + text + " của " + entry.name + "? Sau khi h?y, nh?n vi?n kh?ng th? t? ??ng k? l?i ca n?y. Ch? ch? c?a h?ng c? th? x?p l?i.")) return;
     setBusy(true);
     try {
       if (entry) await apiRequest("/api/shifts/" + entry.id, { method: "DELETE" });
@@ -149,13 +152,13 @@ export function ShiftsPage() {
   const visible = rows.filter(r=> (filter==="all" || filter===r.slot.key || (filter==="pending" && needsMark(r)))
     && r.entry.name.toLowerCase().includes(search.trim().toLowerCase()));
   const primary = "rounded-lg bg-teal-700 text-white font-semibold px-3 py-2 text-sm disabled:opacity-50 hover:bg-teal-800";
-  return <div className="space-y-5">
+  return <div className="phone-shifts space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-2xl font-bold">{owner ? "Lịch ca và chấm công" : "Ca làm của tôi"}</h1>
         <p className="text-sm text-slate-600 mt-1">Giờ Việt Nam · Xếp và hủy ca trước giờ bắt đầu.</p>
       </div>
-      <div className="flex flex-wrap gap-1.5 items-center">
+      <div className="shift-date flex flex-wrap gap-1.5 items-center">
         <button className={btn} aria-label="Ngày trước" disabled={busy || !day} onClick={()=>setDate(move(day,-1))}><ChevronLeft size={18}/></button>
         <input type="date" aria-label="Ngày làm việc" className={btn + " min-w-0"} value={day} disabled={busy}
           onChange={e=>setDate(e.target.value)} />
@@ -163,14 +166,34 @@ export function ShiftsPage() {
         <button className={btn} disabled={busy} onClick={()=>date ? setDate("") : void load()}>Hôm nay</button>
       </div>
     </header>
+    {!!day && <nav aria-label="Ch?n ng?y trong tu?n" className="grid grid-cols-7 gap-1">
+      {Array.from({length:7},(_,i)=>{
+        const value=move(weekStart,i);
+        return <button key={value} disabled={busy} aria-pressed={value===day}
+          onClick={()=>setDate(value)}
+          className={"min-w-0 rounded-xl py-3 text-xs border "+(value===day?"bg-teal-700 text-white border-teal-700":"bg-white border-slate-200 text-slate-600")}>
+          <span className="block">{["T2","T3","T4","T5","T6","T7","CN"][i]}</span>
+          <strong className="block mt-1">{value.slice(8)}/{value.slice(5,7)}</strong>
+        </button>;
+      })}
+    </nav>}
     {error ? <p role="alert" className="text-rose-700">{error} <button className={btn} onClick={load}>Thử lại</button></p>
       : !data || data.work_date !== day ? <p>Đang tải lịch…</p> : <>
-      <div className="bg-teal-800 text-white rounded-2xl px-5 py-4 flex gap-3 justify-between flex-wrap">
+      {!owner && data.summary && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {Object.entries(data.summary).map(([key,total])=><section key={key} className="bg-white border rounded-xl p-4 text-sm">
+          <h2 className="font-bold">{key==="week"?"Tu?n ?ang ch?n":"Th?ng ?ang ch?n"}</h2>
+          <p className="text-xs text-slate-500">{total.start.split("-").reverse().join("/")} ? {total.end.split("-").reverse().join("/")}</p>
+          <p className="mt-2">?? ??ng k? ? {duration(total.scheduled_minutes)}</p>
+          <p className="font-semibold text-teal-700">Th?c l?m ?? ch?t ? {duration(total.worked_minutes)}</p>
+          {!!total.pending && <p className="text-amber-700">{total.pending} ca ch?a ?? ch?m c?ng</p>}
+        </section>)}
+      </div>}
+      <div className="shift-day bg-teal-800 text-white rounded-2xl px-5 py-4 flex gap-3 justify-between flex-wrap">
         <strong>{new Date(day + "T12:00:00").toLocaleDateString("vi-VN", {weekday:"long", day:"2-digit", month:"2-digit", year:"numeric"})}</strong>
         <span>{owner ? "Tổng giờ đã xếp" : "Thời gian đã đăng ký"} · <b>{hours} giờ</b></span>
       </div>
       {owner && !data.staff.length && <p className="text-amber-800">Chưa có nhân viên đang hoạt động được cấp quyền bán hàng.</p>}
-      {owner && <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      {owner && <div className="shift-kpis grid grid-cols-2 xl:grid-cols-4 gap-3">
         {[
           ["Nhân viên đã xếp", new Set(rows.map(r=>r.entry.staff_id ?? "deleted"+r.entry.id)).size],
           ["Ca cần chấm", rows.filter(needsMark).length],
@@ -181,11 +204,13 @@ export function ShiftsPage() {
           <strong className="block text-xl mt-1 text-slate-900">{value}</strong>
         </div>)}
       </div>}
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="shift-list grid gap-3 lg:grid-cols-3">
         {data.slots.map(slot => {
           const Icon = icons[slot.key];
           const choices = data.staff.filter(s => !slot.registrations.some(r=>r.staff_id === s.id));
-          const canAdd = !owner || choices.some(s=>String(s.id) === selected[slot.key]);
+          const full = (slot.registered_count ?? slot.registrations.length) >= (slot.capacity ?? 2);
+          const blocked = !owner && !!slot.self_registration_blocked;
+          const canAdd = !blocked && !full && (!owner || choices.some(s=>String(s.id) === selected[slot.key]));
           return <section key={slot.key} className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col gap-4 min-w-0">
             <div className={"rounded-xl p-4 " + colors[slot.key]}>
               <div className="flex items-center gap-2"><Icon size={20}/><h2 className="font-bold">{slot.label}</h2>
@@ -195,11 +220,12 @@ export function ShiftsPage() {
             </div>
             {owner && !slot.registrations.length && <p className="text-sm text-amber-800">Chưa xếp nhân viên</p>}
             {!owner && !slot.registrations.length && <p className="text-sm text-slate-500">Chưa đăng ký</p>}
-            {!owner && slot.registrations.map(r=><div key={r.id} className="space-y-1 text-sm">
+            {!owner && slot.registrations.map(r=><div key={r.id} className="shift-booked space-y-1 text-sm">
               <strong>Đã đăng ký</strong>
               {slot.phase === "open" ? <button className="block text-rose-700 py-2" disabled={busy} onClick={()=>change(slot,r)}>Hủy đăng ký</button>
                 : <p>{labels[r.attendance?.status ?? "unmarked"]} {time(r.attendance?.start)} {r.attendance?.end ? " – " + time(r.attendance.end) + " · " + duration(r.attendance.minutes) : ""}</p>}
             </div>)}
+            {blocked && !slot.registrations.length && <p className="text-sm text-amber-800">B?n ?? h?y ca n?y. Li?n h? ch? c?a h?ng ?? ???c x?p l?i.</p>}
             {slot.phase === "open" && (owner ? choices.length > 0 : !slot.registrations.length) &&
               <div className="space-y-2 mt-auto">
                 {owner && <select aria-label={"Nhân viên " + slot.label} className={btn + " w-full"} disabled={busy}
@@ -213,7 +239,7 @@ export function ShiftsPage() {
           </section>;
         })}
       </div>
-      {owner && <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+      {owner && <section className="shift-attendance rounded-2xl border border-slate-200 bg-white overflow-hidden">
         <header className="flex flex-wrap items-center gap-3 p-4">
           <h2 className="font-bold mr-auto">Bảng chấm công · {visible.length} lượt</h2>
           <input type="search" aria-label="Tìm nhân viên" placeholder="Tìm nhân viên…" className={btn+" w-44"} value={search} onChange={e=>setSearch(e.target.value)}/>
