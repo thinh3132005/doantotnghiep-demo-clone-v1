@@ -1,5 +1,7 @@
 # Hệ Thống Quản Lý Bán Lẻ Đa Nền Tảng Ứng Dụng Trí Tuệ Nhân Tạo (`doantotnghiep-demo-clone-v1`)
 
+**MartVi Insight** · [Tải bộ cài Windows cho VPS Ubuntu](https://github.com/thinh3132005/doantotnghiep-demo-clone-v1/releases/download/martvi-setup-v1.0.0/MartVi-Setup.exe) · [Hướng dẫn dùng qua SSH riêng](installer/README.md)
+
 Monorepo tổng hợp 3 hệ thống web đồng bộ dữ liệu thời gian thực (bán hàng tại quầy POS + ứng dụng Android APK, quản lý kho trung tâm, và phân tích kinh doanh thông minh SIA-Lite BI) phục vụ đồ án tốt nghiệp.
 
 ## Kiến trúc tổng thể (3 Hệ thống đồng bộ)
