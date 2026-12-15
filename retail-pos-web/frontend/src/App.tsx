@@ -1,3 +1,4 @@
+import { ShiftsPage } from "./pages/ShiftsPage";
 import { useCallback, useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { I18nProvider } from "./i18n/I18nContext";
@@ -31,6 +32,7 @@ function pathToPage(pathname: string): PageKey | null {
   if (p === "/invoices") return "invoices";
   if (p === "/partners") return "partners";
   if (p === "/reports") return "reports";
+  if (p === "/shifts") return "shifts";
   if (p === "/staff") return "staff";
   return null;
 }
@@ -40,7 +42,7 @@ function pathToAuthRoute(pathname: string): "login" | "register" {
 }
 
 function AppContent() {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const [page, setPage] = useState<PageKey>(() => pathToPage(window.location.pathname) ?? "dashboard");
   const [authRoute, setAuthRoute] = useState<"login" | "register">(() =>
     pathToAuthRoute(window.location.pathname)
@@ -62,8 +64,12 @@ function AppContent() {
     }
 
     const allowed = getAllowedPages(user);
+    if (!allowed.length) {
+      window.history.replaceState({}, "", "/no-access");
+      return;
+    }
     const defaultPage: PageKey =
-      isNativeApp() && allowed.includes("pos") ? "pos" : allowed[0] ?? "pos";
+      isNativeApp() && allowed.includes("pos") ? "pos" : allowed[0];
     const matched = pathToPage(curr);
     if (matched && allowed.includes(matched)) {
       setPage(matched);
@@ -86,7 +92,8 @@ function AppContent() {
         return;
       }
       const allowed = getAllowedPages(user);
-      const defaultPage: PageKey = allowed[0] ?? "pos";
+      if (!allowed.length) return;
+      const defaultPage: PageKey = allowed[0];
       const matched = pathToPage(curr);
       if (matched && allowed.includes(matched)) {
         setPage(matched);
@@ -110,7 +117,8 @@ function AppContent() {
   const navigatePage = useCallback(
     (target: PageKey) => {
       const allowed = getAllowedPages(user);
-      const resolved = allowed.includes(target) ? target : allowed[0] ?? "pos";
+      if (!allowed.length) return;
+      const resolved = allowed.includes(target) ? target : allowed[0];
       const path = PAGE_PATHS[resolved];
       if (normalizePath(window.location.pathname) !== path) {
         window.history.pushState({}, "", path);
@@ -138,7 +146,16 @@ function AppContent() {
 
   const staffMode = isStaffUser(user);
   const allowedPages = getAllowedPages(user);
-  const safePage: PageKey = allowedPages.includes(page) ? page : allowedPages[0] ?? "pos";
+  if (!allowedPages.length) return (
+    <main className="min-h-screen grid place-items-center bg-slate-50 p-6">
+      <section className="max-w-md rounded-2xl bg-white p-6 shadow-sm space-y-3">
+        <h1 className="text-xl font-bold">Chưa có quyền sử dụng</h1>
+        <p>Liên hệ chủ cửa hàng để kiểm tra quyền của tài khoản {user.username}. Trang sẽ tự cập nhật khi được cấp quyền.</p>
+        <button onClick={logout} className="bg-teal-700 text-white px-4 py-2 rounded-lg">Đăng xuất</button>
+      </section>
+    </main>
+  );
+  const safePage: PageKey = allowedPages.includes(page) ? page : allowedPages[0];
 
   return (
     <Layout activePage={safePage} onNavigate={navigatePage}>
@@ -149,6 +166,7 @@ function AppContent() {
       {safePage === "invoices" && <InvoicesPage />}
       {safePage === "partners" && <PartnersPage />}
       {safePage === "reports" && !staffMode && <ReportsPage />}
+      {safePage === "shifts" && <ShiftsPage />}
       {safePage === "staff" && !staffMode && <StaffPage />}
     </Layout>
   );

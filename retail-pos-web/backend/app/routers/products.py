@@ -3,6 +3,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app import warehouse_sync as wh
 from app.models import Category, Product, StockLedger, User
 from app.schemas import CategoryCreate, CategoryOut, ProductCreate, ProductOut, ProductUpdate
 from app.security import get_store_owner_id, is_store_owner, require_permission, require_store_owner
@@ -32,7 +33,7 @@ def _serialize_product(p: Product, mask_cost: bool = False) -> ProductOut:
 @router.get("/categories", response_model=list[CategoryOut])
 def list_categories(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("pos", "invoices", "customers")),
+    current_user: User = Depends(require_permission("pos")),
 ):
     oid = get_store_owner_id(current_user)
     rows = db.execute(
@@ -101,7 +102,7 @@ def list_products(
     low_stock: bool = Query(default=False),
     active_only: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("pos", "invoices", "customers")),
+    current_user: User = Depends(require_permission("pos")),
 ):
     oid = get_store_owner_id(current_user)
     mask_cost = not is_store_owner(current_user)
@@ -115,12 +116,14 @@ def list_products(
         stmt = stmt.where(or_(Product.name.ilike(q), Product.sku.ilike(q), Product.barcode.ilike(q)))
     if category_id is not None:
         stmt = stmt.where(Product.category_id == category_id)
-    if low_stock:
+    if low_stock and not wh.binding(oid):
         stmt = stmt.where(Product.stock_qty <= Product.min_stock)
     if active_only:
         stmt = stmt.where(Product.is_active.is_(True))
     stmt = stmt.order_by(Product.id.desc())
-    products = db.scalars(stmt).all()
+    products = wh.with_stock(oid, db.scalars(stmt))
+    if low_stock:
+        products = [p for p in products if p.stock_qty <= p.min_stock]
     return [_serialize_product(p, mask_cost=mask_cost) for p in products]
 
 
@@ -130,6 +133,8 @@ def create_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_store_owner),
 ):
+    if wh.binding(current_user.id) and body.stock_qty:
+        raise HTTPException(409, "Hãy nhập tồn đầu tại Kho.")
     sku = body.sku.strip().upper()
     if db.scalar(select(Product).where(Product.owner_id == current_user.id, Product.sku == sku)):
         raise HTTPException(status_code=400, detail=f"Mã SKU '{sku}' đã tồn tại trong cửa hàng của bạn")
@@ -207,6 +212,8 @@ def update_product(
         raise HTTPException(status_code=404, detail="Không tìm thấy sản phẩm")
 
     data = body.model_dump(exclude_unset=True)
+    if wh.binding(current_user.id) and any(k in data and data[k] != getattr(product,k) for k in ("sku","unit","stock_qty")):
+        raise HTTPException(409, "Cần đối soát với Kho trước khi đổi SKU, đơn vị hoặc tồn.")
     if "sku" in data and data["sku"]:
         new_sku = data["sku"].strip().upper()
         dup = db.scalar(

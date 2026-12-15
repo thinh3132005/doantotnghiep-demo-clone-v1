@@ -60,6 +60,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadSession]);
 
+  useEffect(() => {
+    if (!user?.parent_owner_id) return;
+    const token = getToken();
+    let disposed = false;
+    let checking = false;
+    const refresh = async () => {
+      if (checking || !token || token !== getToken() || document.hidden) return;
+      checking = true;
+      try {
+        const me = await apiRequest<User>("/api/auth/me");
+        if (!disposed && token === getToken() && me.id === user.id &&
+            JSON.stringify(me.permissions) !== JSON.stringify(user.permissions)) setUser(me);
+      } catch {
+        // A locked account triggers the shared 401 handler. Retry transient failures.
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 10000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("retailpro:refresh-access", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("retailpro:refresh-access", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [user]);
+
   const login = async (username: string, password: string, loginRole?: "owner" | "staff") => {
     const res = await apiRequest<{ access_token: string; user: User }>("/api/auth/login", {
       method: "POST",

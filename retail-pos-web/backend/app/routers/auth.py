@@ -1,3 +1,4 @@
+from uuid import uuid4
 import json
 import re
 import secrets
@@ -101,7 +102,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cửa hàng quản lý tài khoản nhân viên này hiện đang bị khóa",
                 )
-        token = create_access_token(user.id, user.username, user.role)
+        token = create_access_token(user.id, user.username, user.role, user.session_key)
         return TokenResponse(
             access_token=token,
             user=UserOut.model_validate(serialize_user_out(db, user)),
@@ -133,7 +134,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tài khoản này thuộc vai trò Nhân viên. Vui lòng chọn mục Nhân viên để đăng nhập.",
         )
-    token = create_access_token(user.id, user.username, user.role)
+    token = create_access_token(user.id, user.username, user.role, user.session_key)
     return TokenResponse(
         access_token=token,
         user=UserOut.model_validate(serialize_user_out(db, user)),
@@ -227,7 +228,7 @@ def register_verify_and_create(body: RegisterVerifyRequest, db: Session = Depend
     db.commit()
     db.refresh(user)
     _sync_account_to_sialite(user)
-    token = create_access_token(user.id, user.username, user.role)
+    token = create_access_token(user.id, user.username, user.role, user.session_key)
     return TokenResponse(access_token=token, user=UserOut.model_validate(serialize_user_out(db, user)))
 
 
@@ -299,6 +300,7 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Mã OTP đã hết hạn, vui lòng yêu cầu mã mới")
 
     user.password_hash = hash_password(body.new_password)
+    user.session_key = uuid4().hex
     otp.is_used = True
     db.commit()
     _sync_account_to_sialite(user)
@@ -325,7 +327,7 @@ async def sync_from_sialite(
     db: Session = Depends(get_db),
 ):
     secret = request.headers.get("X-Sync-Secret", "")
-    if secret != settings.sialite_sync_secret:
+    if not settings.sialite_sync_secret or secret != settings.sialite_sync_secret:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid sync secret")
     body = await request.json()
     username = str(body.get("username") or "").strip().lower()
@@ -342,6 +344,8 @@ async def sync_from_sialite(
         )
     )
     if existing:
+        if not is_store_owner(existing) or not existing.is_active:
+            raise HTTPException(409, "Không thể ghi đè nhân viên hoặc tài khoản đã khóa.")
         existing.password_hash = password_hash
         if full_name:
             existing.full_name = full_name
@@ -349,7 +353,6 @@ async def sync_from_sialite(
             existing.email = email
         if phone:
             existing.phone = phone
-        existing.is_active = True
     else:
         db.add(
             User(
@@ -375,6 +378,7 @@ def change_password(
     if not verify_password(body.current_password, current_user.password_hash):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không đúng")
     current_user.password_hash = hash_password(body.new_password)
+    current_user.session_key = uuid4().hex
     db.commit()
     _sync_account_to_sialite(current_user)
     return {"message": "Đổi mật khẩu thành công"}

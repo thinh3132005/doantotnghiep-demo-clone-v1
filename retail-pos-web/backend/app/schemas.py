@@ -45,6 +45,7 @@ class StaffCreate(BaseModel):
 
 
 class StaffUpdate(BaseModel):
+    expected_permissions: list[str] | None = None
     full_name: str | None = None
     email: str | None = None
     phone: str | None = None
@@ -241,6 +242,7 @@ class InvoiceItemIn(BaseModel):
 
 
 class InvoiceCreate(BaseModel):
+    redeem_points: int = Field(default=0, ge=0, strict=True)
     customer_id: int | None = None
     items: list[InvoiceItemIn] = Field(min_length=1)
     discount_amount: float = Field(default=0, ge=0)
@@ -267,6 +269,8 @@ class InvoiceItemOut(BaseModel):
 
 
 class InvoiceOut(BaseModel):
+    redeemed_points: int = 0
+    earned_points: int | None = None
     id: int
     code: str
     customer_id: int | None = None
@@ -295,6 +299,7 @@ class ReturnItemIn(BaseModel):
 
 
 class ReturnOrderCreate(BaseModel):
+    expected_return_count: int = Field(default=0, ge=0)
     invoice_id: int
     items: list[ReturnItemIn] = Field(min_length=1)
     reason: str | None = None
@@ -304,6 +309,9 @@ class ReturnOrderCreate(BaseModel):
 
 
 class ReturnRefundUpdate(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+    expected_status: str | None = None
+
     refund_status: str = Field(pattern="^(PENDING|REFUNDED|RECONCILE)$")
     refund_ref: str | None = Field(default=None, max_length=80)
 
@@ -321,7 +329,21 @@ class ReturnItemOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class RefundEventOut(BaseModel):
+    model_config = {"from_attributes": True}
+    actor_id: int
+    actor_name: str
+    previous_status: str
+    refund_status: str
+    refund_ref: str | None
+    note: str | None
+    amount: float
+    created_at: datetime
+
+
 class ReturnOrderOut(BaseModel):
+    completed_at: datetime | None = None
+    refund_history: list[RefundEventOut] = Field(default_factory=list)
     id: int
     code: str
     invoice_id: int

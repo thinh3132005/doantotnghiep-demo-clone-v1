@@ -1,5 +1,6 @@
-from datetime import datetime
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from uuid import uuid4
+from datetime import date, datetime
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -11,6 +12,7 @@ def now_utc() -> datetime:
 
 class User(Base):
     __tablename__ = "users"
+    session_key: Mapped[str | None] = mapped_column(String(32), default=lambda: uuid4().hex, nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
@@ -139,6 +141,8 @@ class Invoice(Base):
     customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
     cashier_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     subtotal: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    redeemed_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    earned_points: Mapped[int | None] = mapped_column(Integer, nullable=True)
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     total_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     paid_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -177,6 +181,10 @@ class InvoiceItem(Base):
 
 class ReturnOrder(Base):
     __tablename__ = "return_orders"
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    refund_history: Mapped[list["RefundEvent"]] = relationship(
+        "RefundEvent", order_by="RefundEvent.id", lazy="selectin"
+    )
     __table_args__ = (UniqueConstraint("owner_id", "code", name="uq_return_owner_code"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -201,6 +209,7 @@ class ReturnOrder(Base):
 
 class ReturnItem(Base):
     __tablename__ = "return_items"
+    sellable_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     return_order_id: Mapped[int] = mapped_column(ForeignKey("return_orders.id", ondelete="CASCADE"), nullable=False)
@@ -319,3 +328,74 @@ class DebtPayment(Base):
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     staff_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+
+
+class RefundEvent(Base):
+    __tablename__ = "refund_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    return_id: Mapped[int] = mapped_column(ForeignKey("return_orders.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(Integer)
+    actor_name: Mapped[str] = mapped_column(String(255))
+    previous_status: Mapped[str] = mapped_column(String(20))
+    refund_status: Mapped[str] = mapped_column(String(20))
+    refund_ref: Mapped[str | None] = mapped_column(String(80))
+    note: Mapped[str | None] = mapped_column(String(500))
+    amount: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class StaffAccessEvent(Base):
+    __tablename__ = "staff_access_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(Integer, index=True)
+    actor_name: Mapped[str] = mapped_column(String(120))
+    staff_id: Mapped[int] = mapped_column(Integer)
+    username: Mapped[str] = mapped_column(String(50))
+    action: Mapped[str] = mapped_column(String(24))
+    before_json: Mapped[str] = mapped_column(Text)
+    after_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class SalesShift(Base):
+    __tablename__ = "sales_shifts"
+    __table_args__ = (UniqueConstraint("owner_id", "work_date", "slot", "staff_id",
+                                       name="uq_sales_shift_staff"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    work_date: Mapped[date] = mapped_column(Date)
+    slot: Mapped[str] = mapped_column(String(16))
+    staff_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    staff_name: Mapped[str] = mapped_column(String(120))
+    registered_by: Mapped[str] = mapped_column(String(50))
+    registered_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class AttendanceEvent(Base):
+    __tablename__ = "shift_attendance_events"
+    __table_args__ = (UniqueConstraint("shift_id", "revision", name="uq_attendance_revision"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shift_id: Mapped[int] = mapped_column(ForeignKey("sales_shifts.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    actor_id: Mapped[int] = mapped_column(Integer)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(16))
+    start: Mapped[int | None] = mapped_column(Integer)
+    end: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(250))
+
+
+class ShiftCancellation(Base):
+    __tablename__ = "shift_cancellations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    staff_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    work_date: Mapped[date] = mapped_column(Date)
+    slot: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[int] = mapped_column(Integer)
+    cancelled_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)

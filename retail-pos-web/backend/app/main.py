@@ -10,7 +10,7 @@ from sqlalchemy import inspect, text
 from app.bootstrap_pg import bootstrap_postgres_from_sqlite
 from app.config import settings
 from app.database import Base, SessionLocal, engine
-from app.routers import ai, auth, dashboard, inventory, invoices, partners, products, reports, staff
+from app.routers import ai, auth, dashboard, inventory, invoices, partners, products, reports, staff, shifts
 from app.seed import seed_database
 
 
@@ -40,11 +40,17 @@ def _ensure_extra_columns() -> None:
                 conn.execute(text("ALTER TABLE users ADD COLUMN store_name VARCHAR(150)"))
             if "parent_owner_id" not in ucols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN parent_owner_id INTEGER"))
+            if "session_key" not in ucols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN session_key VARCHAR(32)"))
             if "permissions_json" not in ucols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN permissions_json TEXT"))
     if insp.has_table("invoices"):
         icols = {c["name"] for c in insp.get_columns("invoices")}
         with engine.begin() as conn:
+            if "redeemed_points" not in icols:
+                conn.execute(text("ALTER TABLE invoices ADD COLUMN redeemed_points INTEGER NOT NULL DEFAULT 0"))
+            if "earned_points" not in icols:
+                conn.execute(text("ALTER TABLE invoices ADD COLUMN earned_points INTEGER"))
             if "event_id" not in icols:
                 conn.execute(text("ALTER TABLE invoices ADD COLUMN event_id VARCHAR(128)"))
             if "transfer_verified" not in icols:
@@ -54,6 +60,12 @@ def _ensure_extra_columns() -> None:
         with engine.begin() as conn:
             if "event_id" not in rcols:
                 conn.execute(text("ALTER TABLE return_orders ADD COLUMN event_id VARCHAR(128)"))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_return_owner_event "
+                "ON return_orders(owner_id, event_id) WHERE event_id IS NOT NULL AND event_id <> ''"
+            ))
+            if "completed_at" not in rcols:
+                conn.execute(text("ALTER TABLE return_orders ADD COLUMN completed_at TIMESTAMP"))
             if "refund_status" not in rcols:
                 conn.execute(text("ALTER TABLE return_orders ADD COLUMN refund_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'"))
             if "refund_ref" not in rcols:
@@ -61,6 +73,8 @@ def _ensure_extra_columns() -> None:
     if insp.has_table("return_items"):
         ricols = {c["name"] for c in insp.get_columns("return_items")}
         with engine.begin() as conn:
+            if "sellable_qty" not in ricols:
+                conn.execute(text("ALTER TABLE return_items ADD COLUMN sellable_qty INTEGER"))
             if "condition" not in ricols:
                 conn.execute(text("ALTER TABLE return_items ADD COLUMN condition VARCHAR(20) NOT NULL DEFAULT 'SELLABLE'"))
 
@@ -101,6 +115,7 @@ app.include_router(inventory.router)
 app.include_router(invoices.router)
 app.include_router(partners.router)
 app.include_router(staff.router)
+app.include_router(shifts.router)
 app.include_router(reports.router)
 app.include_router(ai.router)
 

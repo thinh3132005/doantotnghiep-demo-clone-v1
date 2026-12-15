@@ -4,7 +4,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app import warehouse_sync as wh
 from app.models import Category, Customer, Invoice, InvoiceItem, Product, ReturnOrder, User
+from app.services.sales_ledger import sales_ledger
 from app.security import require_store_owner
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
@@ -21,31 +23,11 @@ def get_dashboard_summary(
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     fourteen_days_ago = today_start - timedelta(days=13)
 
-    # Today metrics
-    today_invoices = db.scalars(
-        select(Invoice).where(
-            Invoice.owner_id == oid, Invoice.status == "COMPLETED", Invoice.created_at >= today_start
-        )
-    ).all()
-    today_revenue = sum(i.total_amount for i in today_invoices)
-    today_cogs = sum(i.cogs_total for i in today_invoices)
-    today_orders = len(today_invoices)
-
-    today_returns = db.scalar(
-        select(func.coalesce(func.sum(ReturnOrder.refund_amount), 0.0)).where(
-            ReturnOrder.owner_id == oid, ReturnOrder.created_at >= today_start
-        )
-    ) or 0.0
-
-    # Month metrics
-    month_invoices = db.scalars(
-        select(Invoice).where(
-            Invoice.owner_id == oid, Invoice.status == "COMPLETED", Invoice.created_at >= month_start
-        )
-    ).all()
-    month_revenue = sum(i.total_amount for i in month_invoices)
-    month_cogs = sum(i.cogs_total for i in month_invoices)
-    month_profit = month_revenue - month_cogs
+    thirty_days_ago = today_start - timedelta(days=29)
+    ledger = sales_ledger(db, oid, min(month_start, thirty_days_ago), now)
+    by_date = {d["date"]: d for d in ledger["daily"]}
+    today = by_date.get(now.date().isoformat(), {})
+    month = [d for key, d in by_date.items() if key >= month_start.date().isoformat()]
 
     # Inventory & Partner snapshot
     all_products = db.scalars(
@@ -53,6 +35,7 @@ def get_dashboard_summary(
         .options(joinedload(Product.category))
         .where(Product.owner_id == oid, Product.is_active.is_(True))
     ).all()
+    all_products = wh.with_stock(oid, all_products)
     low_stock_products = [
         {
             "id": p.id,
@@ -72,42 +55,16 @@ def get_dashboard_summary(
     total_customers = db.scalar(select(func.count(Customer.id)).where(Customer.owner_id == oid)) or 0
 
     # 14-day revenue chart
-    recent_14 = db.scalars(
-        select(Invoice).where(
-            Invoice.owner_id == oid, Invoice.status == "COMPLETED", Invoice.created_at >= fourteen_days_ago
-        )
-    ).all()
     daily_map: dict[str, dict] = {}
     for offset in range(14):
         d = (fourteen_days_ago + timedelta(days=offset)).strftime("%Y-%m-%d")
         label = (fourteen_days_ago + timedelta(days=offset)).strftime("%d/%m")
         daily_map[d] = {"date": d, "label": label, "revenue": 0.0, "profit": 0.0, "orders": 0}
-    for inv in recent_14:
-        d = inv.created_at.strftime("%Y-%m-%d")
-        if d in daily_map:
-            daily_map[d]["revenue"] += inv.total_amount
-            daily_map[d]["profit"] += inv.total_amount - inv.cogs_total
-            daily_map[d]["orders"] += 1
+        if d in by_date:
+            daily_map[d].update(by_date[d])
 
-    # Top 6 products (last 30 days)
-    thirty_days_ago = today_start - timedelta(days=29)
-    top_rows = db.execute(
-        select(
-            InvoiceItem.product_name,
-            InvoiceItem.sku,
-            func.sum(InvoiceItem.quantity).label("qty"),
-            func.sum(InvoiceItem.line_total).label("rev"),
-        )
-        .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
-        .where(Invoice.owner_id == oid, Invoice.status == "COMPLETED", Invoice.created_at >= thirty_days_ago)
-        .group_by(InvoiceItem.product_name, InvoiceItem.sku)
-        .order_by(func.sum(InvoiceItem.line_total).desc())
-        .limit(6)
-    ).all()
-    top_products = [
-        {"name": r.product_name, "sku": r.sku, "quantity": int(r.qty), "revenue": float(r.rev)}
-        for r in top_rows
-    ]
+    top_products = (ledger if month_start >= thirty_days_ago else
+                    sales_ledger(db, oid, thirty_days_ago, now))["products"][:6]
 
     # Revenue by category (last 30 days)
     cat_rows = db.execute(
@@ -139,13 +96,13 @@ def get_dashboard_summary(
 
     return {
         "kpis": {
-            "today_revenue": round(today_revenue - today_returns, 0),
-            "today_orders": today_orders,
-            "today_profit": round(today_revenue - today_cogs - today_returns, 0),
-            "today_returns": round(today_returns, 0),
-            "month_revenue": round(month_revenue, 0),
-            "month_profit": round(month_profit, 0),
-            "month_orders": len(month_invoices),
+            "today_revenue": today.get("revenue", 0),
+            "today_orders": today.get("orders", 0),
+            "today_profit": today.get("profit", 0),
+            "today_returns": today.get("returned", 0),
+            "month_revenue": sum(d["revenue"] for d in month),
+            "month_profit": sum(d["profit"] for d in month),
+            "month_orders": sum(d["orders"] for d in month),
             "inventory_value": round(inventory_value, 0),
             "total_products": len(all_products),
             "low_stock_count": len(low_stock_products),

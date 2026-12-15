@@ -46,13 +46,14 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
-def create_access_token(user_id: int, username: str, role: str) -> str:
+def create_access_token(user_id: int, username: str, role: str, session_key: str | None = None) -> str:
     header = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     now = int(time.time())
     payload_dict = {
         "sub": str(user_id),
         "username": username,
         "role": role,
+        "session_key": session_key,
         "iat": now,
         "exp": now + settings.jwt_expire_hours * 3600,
     }
@@ -95,14 +96,15 @@ def get_current_user(
     payload = decode_access_token(credentials.credentials)
     user_id = int(payload["sub"])
     user = db.get(User, user_id)
-    if not user or not user.is_active:
+    if (not user or not user.is_active or payload.get("session_key") != user.session_key
+            or payload.get("username") != user.username or payload.get("role") != user.role):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Tài khoản không tồn tại hoặc đã bị khóa",
         )
     if user.parent_owner_id:
         parent = db.get(User, user.parent_owner_id)
-        if not parent or not parent.is_active:
+        if not parent or not parent.is_active or not is_store_owner(parent):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Cửa hàng quản lý tài khoản nhân viên này đã bị khóa",
@@ -122,13 +124,14 @@ def require_roles(*roles: str) -> Callable:
     return _checker
 
 
-STAFF_ALLOWED_PERMS: tuple[str, ...] = ("pos", "invoices", "customers")
+STAFF_ALLOWED_PERMS: tuple[str, ...] = ("pos", "invoices", "customers", "refunds")
 OWNER_ALL_PERMS: tuple[str, ...] = (
     "dashboard",
     "pos",
     "products",
     "inventory",
     "invoices",
+    "refunds",
     "partners",
     "reports",
     "staff",
@@ -152,25 +155,22 @@ def get_store_owner(db: Session, user: User) -> User:
 
 
 def normalize_staff_permissions(raw: list[str] | None) -> list[str]:
-    if not raw:
-        return ["pos"]
-    cleaned = [p for p in raw if p in STAFF_ALLOWED_PERMS]
-    # Keep deterministic order; always ensure at least 1 sales permission
-    ordered = [p for p in STAFF_ALLOWED_PERMS if p in cleaned]
-    return ordered or ["pos"]
+    if not isinstance(raw, list) or any(p not in STAFF_ALLOWED_PERMS for p in raw):
+        return []
+    if "refunds" in raw and "invoices" not in raw:
+        return []
+    return [p for p in STAFF_ALLOWED_PERMS if p in raw]
 
 
 def get_user_permissions(user: User) -> list[str]:
     if is_store_owner(user):
         return list(OWNER_ALL_PERMS)
-    if user.permissions_json:
-        try:
-            parsed = json.loads(user.permissions_json)
-            if isinstance(parsed, list):
-                return normalize_staff_permissions([str(x) for x in parsed])
-        except Exception:
-            pass
-    return list(STAFF_ALLOWED_PERMS)
+    if not user.parent_owner_id or not user.permissions_json:
+        return []
+    try:
+        return normalize_staff_permissions(json.loads(user.permissions_json))
+    except (ValueError, TypeError):
+        return []
 
 
 def serialize_user_out(db: Session, user: User) -> dict:

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  SlidersHorizontal,
   Store,
   Lock,
   ArrowRight,
@@ -53,11 +54,26 @@ const ROLE_OPTIONS: Array<{
   },
 ];
 
+function preference(key: string) {
+  try { return localStorage.getItem("retailpro.login." + key); } catch { return null; }
+}
+const themes = [["teal","Xanh ngọc","#0f766e"],["blue","Xanh dương","#1d4ed8"],["purple","Tím","#6d28d9"]];
+
 export function LoginPage({ onGoRegister }: LoginPageProps) {
   const { login, storeInfo } = useAuth();
   const { locale, setLocale } = useI18n();
   const [mode, setMode] = useState<AuthMode>("login");
-  const [loginRole, setLoginRole] = useState<LoginRole>("owner");
+  const [loginRole, setLoginRole] = useState<LoginRole>(()=>preference("role")==="staff" ? "staff" : "owner");
+  const [theme, setTheme] = useState(()=>themes.find(t=>t[0]===preference("theme"))?.[0] ?? "teal");
+  const [compact, setCompact] = useState(()=>preference("compact")==="true");
+  const [options, setOptions] = useState(false);
+  useEffect(()=>{
+    try {
+      localStorage.setItem("retailpro.login.theme",theme);
+      localStorage.setItem("retailpro.login.compact",String(compact));
+      localStorage.setItem("retailpro.login.role",loginRole);
+    } catch { /* Private browsing may disable persistence. */ }
+  },[theme,compact,loginRole]);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const roleBoxRef = useRef<HTMLDivElement>(null);
 
@@ -186,10 +202,10 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
   };
 
   return (
-    <div className="min-h-screen w-full grid lg:grid-cols-2 bg-white">
+    <div data-theme={theme} data-compact={compact} className="phone-login min-h-screen w-full grid lg:grid-cols-2 bg-white">
       {/* Left half: Full-bleed Slate-900 -> Teal-950 brand panel (matches 5173 & 8000) */}
       <aside
-        className="relative flex flex-col justify-between px-8 py-9 sm:px-12 lg:px-16 lg:py-12 text-white overflow-hidden"
+        className="relative hidden lg:flex flex-col justify-between px-8 py-9 sm:px-12 lg:px-16 lg:py-12 text-white overflow-hidden"
         style={{
           background: "linear-gradient(145deg, #0f172a 0%, #112a38 56%, #134e4a 100%)",
         }}
@@ -262,7 +278,10 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
 
       {/* Right half: Clean full-height white login workspace */}
       <main className="flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-16 bg-white">
-        <div className="flex items-center justify-between gap-3">
+        <div className="login-tools flex items-center justify-between gap-3">
+          <div className="lg:hidden flex items-center gap-2 font-bold tracking-tight text-lg">
+            <span className="login-logo"><Store size={20}/></span>RetailPro
+          </div>
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold" data-no-i18n="true">
             <button
               type="button"
@@ -283,13 +302,30 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
               EN
             </button>
           </div>
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500">
+          <button type="button" aria-label="Tùy chỉnh đăng nhập" aria-expanded={options}
+            className="lg:hidden rounded-xl border border-slate-200 p-2.5 text-slate-700"
+            onClick={()=>setOptions(!options)}><SlidersHorizontal size={19}/></button>
+          <div className="hidden lg:inline-flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span className="w-2 h-2 rounded-full bg-teal-600" />
             <span data-no-i18n="true">{storeInfo.store_name}</span>
           </div>
         </div>
 
-        <div className="w-full max-w-[420px] mx-auto my-8">
+        {options && <section className="lg:hidden rounded-2xl bg-slate-50 border border-slate-200 p-3 text-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <b>Giao diện đăng nhập</b>
+            <button type="button" className="text-teal-700 font-semibold p-2" onClick={()=>setOptions(false)}>Xong</button>
+          </div>
+          <div className="flex gap-3 items-center">Màu chủ đề
+            {themes.map(([key,name,color])=><button type="button" key={key} aria-label={name} aria-pressed={theme===key}
+              onClick={()=>setTheme(key)} style={{background:color}} className="rounded-full grid place-items-center w-10 h-10 text-white">
+              {theme===key && <Check size={20}/>}</button>)}
+          </div>
+          <label className="flex items-center gap-2 py-1"><input type="checkbox" checked={compact} className="w-5 h-5"
+            onChange={e=>setCompact(e.target.checked)}/>Bố cục thu gọn</label>
+          <p className="text-xs text-slate-500">Thiết bị ghi nhớ giao diện và vai trò vừa chọn.</p>
+        </section>}
+        <div className="login-content w-full max-w-[420px] mx-auto my-8">
           <div className="mb-6">
             <h3 className="text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900">
               {mode === "login" ? "Đăng nhập hệ thống" : "Khôi phục mật khẩu"}
@@ -318,7 +354,16 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
           {mode === "login" && (
             <form onSubmit={handleLogin} className="space-y-4">
               {/* Split-icon Role Dropdown (Chủ cửa hàng / Nhân viên) */}
-              <div ref={roleBoxRef} className="relative">
+              <div className="phone-roles lg:hidden" role="group" aria-label="Vai trò đăng nhập">
+                {ROLE_OPTIONS.map(({value,label,icon:Icon})=>
+                  <button key={value} type="button" disabled={submitting} aria-pressed={loginRole===value}
+                    onClick={()=>{
+                      if (value!==loginRole) {
+                        setLoginRole(value); setError(""); setPassword(""); setUsername(""); setShowPassword(false);
+                      }
+                    }}><Icon className="w-5 h-5"/>{label}</button>)}
+              </div>
+              <div ref={roleBoxRef} className="relative hidden lg:block">
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Vai trò đăng nhập
                 </label>
@@ -397,7 +442,7 @@ export function LoginPage({ onGoRegister }: LoginPageProps) {
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {loginRole === "staff"
-                    ? "Tài khoản nhân viên (Tên đăng nhập hoặc Email)"
+                    ? "Tên đăng nhập hoặc email"
                     : "Tài khoản Gmail"}
                 </label>
                 <div className="relative">

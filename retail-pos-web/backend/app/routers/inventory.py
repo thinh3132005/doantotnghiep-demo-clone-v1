@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app import warehouse_sync as wh
 from app.models import (
     Product,
     PurchaseReceipt,
@@ -87,6 +88,8 @@ def create_purchase_receipt(
     current_user: User = Depends(require_store_owner),
 ):
     oid = current_user.id
+    if wh.binding(oid):
+        raise HTTPException(409, "Điểm tồn đã liên kết. Thực hiện nhập và kiểm kê tại Kho.")
     supplier = (
         db.scalar(select(Supplier).where(Supplier.id == body.supplier_id, Supplier.owner_id == oid))
         if body.supplier_id
@@ -243,6 +246,8 @@ def create_stocktake(
     current_user: User = Depends(require_store_owner),
 ):
     oid = current_user.id
+    if wh.binding(oid):
+        raise HTTPException(409, "Điểm tồn đã liên kết. Thực hiện nhập và kiểm kê tại Kho.")
     code = _gen_code(db, Stocktake, oid, "KK")
     total_diff_qty = 0
     total_diff_value = 0.0

@@ -30,10 +30,11 @@ from sklearn.ensemble import IsolationForest
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import StandardScaler
-from sqlalchemy import select
+from sqlalchemy import select, func, case
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
+from app import warehouse_sync as wh
 from app.models import Customer, Invoice, Product, ReturnOrder
 
 
@@ -56,10 +57,11 @@ def recommend_cross_sell(
         db.scalars(
             select(Product)
             .options(joinedload(Product.category))
-            .where(Product.owner_id == owner_id, Product.is_active.is_(True), Product.stock_qty > 0)
+            .where(Product.owner_id == owner_id, Product.is_active.is_(True))
             .order_by(Product.id.asc())
         ).all()
     )
+    active_products = [p for p in wh.with_stock(owner_id, active_products) if p.stock_qty > 0]
     prod_by_id = {p.id: p for p in active_products}
     cart_set = {int(pid) for pid in cart_product_ids if int(pid) in prod_by_id}
     candidates = [p for p in active_products if p.id not in cart_set]
@@ -538,6 +540,7 @@ def parse_natural_language_order(
             .order_by(Customer.id.desc())
         ).all()
     )
+    products = wh.with_stock(owner_id, products)
     prod_map = {p.id: p for p in products}
     cust_map = {c.id: c for c in customers}
 
@@ -671,171 +674,119 @@ def parse_natural_language_order(
 # =============================================================================
 
 SEGMENT_META = {
-    "VIP": {
-        "label": "Khách VIP",
-        "tone": "emerald",
-        "suggested_discount_pct": 5,
-        "action_hint": "Ưu tiên chăm sóc, gợi ý ưu đãi thành viên 5% hoặc quà tri ân",
-    },
-    "LOYAL": {
-        "label": "Trung thành",
-        "tone": "teal",
-        "suggested_discount_pct": 3,
-        "action_hint": "Tần suất mua đều, phù hợp gợi ý combo bán kèm (cross-sell)",
-    },
-    "POTENTIAL": {
-        "label": "Tiềm năng",
-        "tone": "sky",
-        "suggested_discount_pct": 2,
-        "action_hint": "Khuyến khích tích điểm và mua thêm để lên hạng Trung thành",
-    },
-    "AT_RISK": {
-        "label": "Nguy cơ rời bỏ",
-        "tone": "amber",
-        "suggested_discount_pct": 5,
-        "action_hint": "Lâu chưa quay lại — nên gửi ưu đãi kích cầu kéo khách trở lại",
-    },
-    "NEW": {
-        "label": "Khách mới",
-        "tone": "slate",
-        "suggested_discount_pct": 0,
-        "action_hint": "Chưa có lịch sử mua nhiều — giới thiệu sản phẩm chủ lực tại quầy",
-    },
+    "VIP": ("Khách VIP", "emerald", "Ưu tiên chăm sóc và kiểm tra điểm có thể đổi."),
+    "LOYAL": ("Trung thành", "teal", "Gợi ý sản phẩm khách thường mua."),
+    "POTENTIAL": ("Tiềm năng", "sky", "Giới thiệu cách tích điểm cho lần mua tới."),
+    "AT_RISK": ("Cần chăm sóc", "amber", "Hỏi thăm trải nghiệm lần mua gần nhất."),
+    "NEW": ("Khách mới", "slate", "Gắn khách vào hóa đơn để bắt đầu tích điểm."),
 }
 
 
+TIER_TARGETS = {"LOYAL": (2, 500_000), "VIP": (5, 2_000_000)}
+CARE_AFTER_DAYS = 45
+
+
+def customer_tier(frequency, monetary):
+    if not frequency:
+        return "NEW"
+    for tier in ("VIP", "LOYAL"):
+        orders, amount = TIER_TARGETS[tier]
+        if frequency >= orders or monetary >= amount:
+            return tier
+    return "POTENTIAL"
+
+
+def tier_details(frequency, monetary):
+    tier = customer_tier(frequency, monetary)
+    target = {"POTENTIAL": "LOYAL", "LOYAL": "VIP"}.get(tier)
+    reason = "Chưa có đơn còn giá trị sau trả hàng." if not frequency else "Có một đơn hợp lệ, chưa đạt ngưỡng Trung thành."
+    if tier in TIER_TARGETS:
+        orders, amount = TIER_TARGETS[tier]
+        criteria = []
+        if frequency >= orders:
+            criteria.append(f"{orders} đơn")
+        if monetary >= amount:
+            criteria.append(f"{amount:,}đ".replace(",", "."))
+        reason = "Đạt mốc " + " và ".join(criteria) + "."
+    progress = None
+    if target:
+        orders, amount = TIER_TARGETS[target]
+        progress = dict(label=SEGMENT_META[target][0], orders_left=orders-frequency,
+                        amount_left=amount-monetary)
+    return dict(tier=tier, tier_reason=reason, next_tier=progress)
+
+
 def segment_customers_rfm_kmeans(db: Session, owner_id: int) -> dict[str, Any]:
-    customers = list(
-        db.scalars(select(Customer).where(Customer.owner_id == owner_id).order_by(Customer.id.desc())).all()
+    # Aggregate returns before joining so multiple partial returns still count as one sale.
+    returned = (
+        select(ReturnOrder.invoice_id, func.sum(ReturnOrder.refund_amount).label("refund"))
+        .where(ReturnOrder.owner_id == owner_id, ReturnOrder.status == "COMPLETED")
+        .group_by(ReturnOrder.invoice_id).subquery()
     )
-    invoices = list(
-        db.scalars(
-            select(Invoice).where(
-                Invoice.owner_id == owner_id,
-                Invoice.status == "COMPLETED",
-                Invoice.customer_id.is_not(None),
-            )
-        ).all()
+    net = Invoice.total_amount - func.coalesce(returned.c.refund, 0)
+    purchases = (
+        select(Invoice.customer_id, func.count(case((net > 0, Invoice.id))).label("orders"),
+               func.count(Invoice.id).label("completed"),
+               func.sum(Invoice.total_amount).label("gross"),
+               func.sum(case((net > 0, net), else_=0)).label("value"),
+               func.max(case((net > 0, Invoice.created_at))).label("latest"))
+        .outerjoin(returned, returned.c.invoice_id == Invoice.id)
+        .where(Invoice.owner_id == owner_id, Invoice.status == "COMPLETED",
+               Invoice.customer_id.is_not(None), Invoice.total_amount > 0)
+        .group_by(Invoice.customer_id).subquery()
     )
+    rows = db.execute(
+        select(Customer.id, Customer.name, Customer.code, purchases.c.orders,
+               purchases.c.value, purchases.c.latest, purchases.c.completed, purchases.c.gross)
+        .outerjoin(purchases, Customer.id == purchases.c.customer_id)
+        .where(Customer.owner_id == owner_id).order_by(Customer.id)
+    )
+    today = datetime.now().date()
+    segments = {}
+    counts = Counter()
+    active = []
+    for cid, name, code, orders, value, latest, completed, gross in rows:
+        frequency, monetary = orders or 0, round(value or 0)
+        days = max(0, (today - latest.date()).days) if latest else 0
+        details = tier_details(frequency, monetary)
+        tier = details["tier"]
+        group = "AT_RISK" if days > CARE_AFTER_DAYS else tier
+        label, tone, hint = SEGMENT_META[group]
+        counts[tier] += 1
+        if group == "AT_RISK":
+            counts[group] += 1
+        row = dict(customer_id=cid, code=code, name=name, segment=group, segment_label=label,
+                   **details, gross_amount=round(gross or 0),
+                   returned_amount=round(gross or 0) - monetary,
+                   fully_returned=(completed or 0) - frequency,
+                   tier_label=SEGMENT_META[tier][0], tone=tone, action_hint=hint,
+                   recency_days=days, frequency=frequency, monetary=monetary,
+                   suggested_discount_pct=0, rfm_score=0, peer_count=None)
+        segments[cid] = row
+        if frequency:
+            active.append(row)
 
-    now = datetime.now()
-    invs_by_cust: dict[int, list[Invoice]] = defaultdict(list)
-    for inv in invoices:
-        if inv.customer_id is not None:
-            invs_by_cust[inv.customer_id].append(inv)
-
-    raw_rows: list[dict[str, Any]] = []
-    for c in customers:
-        cinvs = invs_by_cust.get(c.id, [])
-        freq = len(cinvs)
-        monetary = float(sum(i.total_amount for i in cinvs)) if cinvs else float(c.total_spent or 0.0)
-        if cinvs:
-            last_dt = max(i.created_at for i in cinvs)
-            recency_days = max(0, (now - last_dt).days)
-        else:
-            recency_days = max(0, (now - c.created_at).days) if c.created_at else 999
-        raw_rows.append(
-            {
-                "customer_id": c.id,
-                "code": c.code,
-                "name": c.name,
-                "phone": c.phone,
-                "recency_days": recency_days,
-                "frequency": freq,
-                "monetary": round(monetary, 0),
-                "has_orders": freq > 0 or monetary > 0,
-            }
-        )
-
-    active_rows = [r for r in raw_rows if r["has_orders"]]
-    segment_by_cid: dict[int, str] = {}
-    rfm_score_by_cid: dict[int, int] = {}
-    algorithm_used = "RFM Rule-Based Scoring"
-
-    if len(active_rows) >= 4:
-        algorithm_used = "RFM + K-Means Clustering (scikit-learn)"
-        X = np.array(
-            [[r["recency_days"], r["frequency"], math.log1p(max(0.0, r["monetary"]))] for r in active_rows],
-            dtype=float,
-        )
-        scaler = StandardScaler()
-        X_scaled = scaler.fit_transform(X)
-        k = min(4, len(active_rows))
-        km = KMeans(n_clusters=k, n_init=10, random_state=42)
-        labels = km.fit_predict(X_scaled)
-
-        # Rank clusters by business value: high Monetary & Frequency, low Recency
-        cluster_scores: list[tuple[int, float]] = []
-        for cid_cluster in range(k):
-            center = km.cluster_centers_[cid_cluster]
-            # center = [recency_z, freq_z, log_monetary_z]
-            val_score = float(center[2] * 1.2 + center[1] * 1.0 - center[0] * 0.9)
-            cluster_scores.append((cid_cluster, val_score))
-        cluster_scores.sort(key=lambda t: t[1], reverse=True)
-
-        rank_names = ["VIP", "LOYAL", "POTENTIAL", "AT_RISK"]
-        cluster_to_seg = {
-            c_idx: rank_names[min(rank, len(rank_names) - 1)]
-            for rank, (c_idx, _) in enumerate(cluster_scores)
-        }
-        for row, lbl in zip(active_rows, labels):
-            seg = cluster_to_seg[int(lbl)]
-            # Override clearly dormant customer (> 45 days without purchase) to AT_RISK
-            if row["recency_days"] > 45 and seg in ("POTENTIAL", "LOYAL"):
-                seg = "AT_RISK"
-            segment_by_cid[row["customer_id"]] = seg
-    else:
-        for row in active_rows:
-            if row["monetary"] >= 2_000_000 or row["frequency"] >= 5:
-                seg = "VIP"
-            elif row["recency_days"] > 45:
-                seg = "AT_RISK"
-            elif row["frequency"] >= 2 or row["monetary"] >= 500_000:
-                seg = "LOYAL"
-            else:
-                seg = "POTENTIAL"
-            segment_by_cid[row["customer_id"]] = seg
-
-    # Compute intuitive 0-100 RFM composite score for every customer
-    max_m = max((r["monetary"] for r in active_rows), default=1.0) or 1.0
-    max_f = max((r["frequency"] for r in active_rows), default=1) or 1
-
-    segments_map: dict[int, dict[str, Any]] = {}
-    counts: Counter[str] = Counter()
-    for row in raw_rows:
-        cid = row["customer_id"]
-        seg = segment_by_cid.get(cid, "NEW")
-        meta = SEGMENT_META[seg]
-        if row["has_orders"]:
-            r_sc = max(0.0, 1.0 - min(row["recency_days"], 90) / 90.0)
-            f_sc = min(1.0, row["frequency"] / max(1, max_f))
-            m_sc = min(1.0, math.log1p(row["monetary"]) / max(1e-6, math.log1p(max_m)))
-            rfm_score = int(round((0.30 * r_sc + 0.35 * f_sc + 0.35 * m_sc) * 100))
-        else:
-            rfm_score = 10
-        rfm_score_by_cid[cid] = rfm_score
-        counts[seg] += 1
-        segments_map[cid] = {
-            "customer_id": cid,
-            "code": row["code"],
-            "name": row["name"],
-            "segment": seg,
-            "segment_label": meta["label"],
-            "tone": meta["tone"],
-            "recency_days": row["recency_days"],
-            "frequency": row["frequency"],
-            "monetary": row["monetary"],
-            "rfm_score": rfm_score,
-            "suggested_discount_pct": meta["suggested_discount_pct"],
-            "action_hint": meta["action_hint"],
-        }
-
+    # K-Means describes similar buying patterns only. Other customers cannot change a tier.
+    profiles = [(r["recency_days"], r["frequency"], math.log1p(r["monetary"])) for r in active]
+    clustered = len(set(profiles)) >= 4
+    if clustered:
+        x = StandardScaler().fit_transform(profiles)
+        labels = KMeans(n_clusters=4, n_init=10, random_state=42).fit_predict(x)
+        sizes = Counter(labels)
+        for row, cluster in zip(active, labels):
+            row["peer_count"] = sizes[cluster] - 1
+    if profiles:
+        max_freq = max(p[1] for p in profiles)
+        max_value = max(p[2] for p in profiles) or 1
+        for row, (days, freq, log_value) in zip(active, profiles):
+            row["rfm_score"] = round(30 * max(0, 1 - days / 90)
+                                     + 35 * freq / max_freq + 35 * log_value / max_value)
     return {
-        "algorithm": algorithm_used,
-        "total_customers": len(customers),
-        "active_customers_clustered": len(active_rows),
-        "segment_counts": {k: counts.get(k, 0) for k in ("VIP", "LOYAL", "POTENTIAL", "AT_RISK", "NEW")},
-        "segments_by_customer_id": segments_map,
+        "algorithm": "RFM + K-Means" if clustered else "RFM",
+        "total_customers": len(segments),
+        "active_customers_clustered": len(active) if clustered else 0,
+        "segment_counts": {k: counts[k] for k in SEGMENT_META},
+        "segments_by_customer_id": segments,
     }
 
 
@@ -854,7 +805,7 @@ def detect_order_anomalies(db: Session, owner_id: int) -> dict[str, Any]:
         ).unique().all()
     )
     returns = list(
-        db.scalars(select(ReturnOrder).where(ReturnOrder.owner_id == owner_id)).all()
+        db.scalars(select(ReturnOrder).where(ReturnOrder.owner_id == owner_id, ReturnOrder.status == "COMPLETED")).all()
     )
     refund_by_inv: dict[int, float] = defaultdict(float)
     for r in returns:

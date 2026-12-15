@@ -22,7 +22,7 @@ import { useLiveSync } from "../utils/useLiveSync";
 import { Modal } from "../components/Modal";
 import { useToast } from "../components/Toast";
 
-type StaffPermKey = "pos" | "invoices" | "customers";
+type StaffPermKey = "pos" | "invoices" | "customers" | "refunds";
 
 const SALES_PERMISSIONS: Array<{
   key: StaffPermKey;
@@ -34,16 +34,23 @@ const SALES_PERMISSIONS: Array<{
   {
     key: "pos",
     label: "Bán hàng (POS)",
-    desc: "Quét mã vạch, tạo đơn bán hàng và thu tiền khách hàng tại quầy",
+    desc: "Tra cứu và thêm khách, lập đơn, thu tiền và xem hóa đơn do mình lập",
     icon: ShoppingCart,
     badgeClass: "bg-teal-50 text-teal-800 border-teal-200",
   },
   {
     key: "invoices",
     label: "Hóa đơn & Trả hàng",
-    desc: "Tra cứu, in lại hóa đơn, hủy đơn và xử lý khách trả hàng",
+    desc: "Xem hóa đơn của cửa hàng, in lại và lập phiếu trả hàng",
     icon: Receipt,
     badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+  },
+  {
+    key: "refunds",
+    label: "Xác nhận hoàn tiền",
+    desc: "Chọn Hóa đơn & Trả hàng trước. Bỏ quyền đó sẽ thu hồi cả quyền hoàn tiền.",
+    icon: Receipt,
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
   },
   {
     key: "customers",
@@ -54,11 +61,22 @@ const SALES_PERMISSIONS: Array<{
   },
 ];
 
-const DEFAULT_PERMS: StaffPermKey[] = ["pos", "invoices", "customers"];
+const DEFAULT_PERMS: StaffPermKey[] = [];
+type AccessState = { permissions: StaffPermKey[]; active: boolean } | null;
+type AccessEvent = {
+  id: number; username: string; actor: string; action: "CREATE" | "UPDATE" | "PASSWORD" | "DELETE";
+  before: AccessState; after: AccessState; created_at: string;
+};
+function describeAccess(state: AccessState) {
+  if (!state) return "Không có tài khoản";
+  const names = SALES_PERMISSIONS.filter(p => state.permissions.includes(p.key)).map(p => p.label);
+  return (state.active ? "" : "Đã khóa · ") + (names.join(", ") || "Chưa cấp quyền");
+}
 
 export function StaffPage() {
   const { showToast } = useToast();
 
+  const [history, setHistory] = useState<AccessEvent[]>([]);
   const [staff, setStaff] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -92,6 +110,7 @@ export function StaffPage() {
     try {
       const data = await apiRequest<User[]>("/api/staff");
       setStaff(data);
+      setHistory(await apiRequest<AccessEvent[]>("/api/staff/access-history"));
     } catch (err) {
       if (!silent) {
         showToast(err instanceof Error ? err.message : "Không thể tải danh sách nhân viên", "error");
@@ -120,18 +139,16 @@ export function StaffPage() {
   }, [staff, search]);
 
   const togglePermInList = (list: StaffPermKey[], key: StaffPermKey): StaffPermKey[] => {
-    if (list.includes(key)) {
-      if (list.length <= 1) {
-        showToast("Nhân viên cần ít nhất 1 chức năng bán hàng", "error");
-        return list;
-      }
-      return list.filter((p) => p !== key);
+    if (key === "invoices" && list.includes(key)) {
+      return list.filter(p => p !== "invoices" && p !== "refunds");
     }
+    if (list.includes(key)) return list.filter(p => p !== key);
     return [...list, key];
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!createForm.permissions.length) return showToast("Chọn quyền trước khi cấp tài khoản", "error");
     setSaving(true);
     try {
       await apiRequest("/api/staff", {
@@ -167,7 +184,7 @@ export function StaffPage() {
 
   const openEditModal = (u: User) => {
     const currentPerms = (u.permissions || DEFAULT_PERMS).filter((p): p is StaffPermKey =>
-      ["pos", "invoices", "customers"].includes(p)
+      ["pos", "invoices", "customers", "refunds"].includes(p)
     );
     setEditTarget(u);
     setShowEditPass(false);
@@ -176,13 +193,15 @@ export function StaffPage() {
       phone: u.phone || "",
       email: u.email || "",
       password: "",
-      permissions: currentPerms.length > 0 ? currentPerms : ["pos"],
+      permissions: currentPerms,
     });
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTarget) return;
+    if (!editForm.permissions.length && editTarget.permissions?.length &&
+        !window.confirm("Thu hồi toàn bộ quyền của " + editTarget.username + "?")) return;
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
@@ -190,6 +209,7 @@ export function StaffPage() {
         phone: editForm.phone.trim() || null,
         email: editForm.email.trim() || null,
         permissions: editForm.permissions,
+        expected_permissions: editTarget.permissions ?? [],
       };
       if (editForm.password.trim()) {
         payload.password = editForm.password.trim();
@@ -254,6 +274,7 @@ export function StaffPage() {
             <input
               type="checkbox"
               checked={checked}
+              disabled={perm.key === "refunds" && !selected.includes("invoices")}
               onChange={() => onToggle(perm.key)}
               className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
             />
@@ -300,6 +321,17 @@ export function StaffPage() {
         </div>
       </div>
 
+      <details className="bg-white border border-slate-200 rounded-xl p-4 text-sm">
+        <summary className="cursor-pointer font-semibold">Lịch sử phân quyền · 100 thay đổi gần nhất</summary>
+        <div className="max-h-80 overflow-auto divide-y mt-3">
+          {!history.length && <p>Chưa có thay đổi được ghi nhận.</p>}
+          {history.map(event => <article key={event.id} className="py-3 space-y-1">
+            <strong>{event.username} · {{CREATE:"Tạo tài khoản", UPDATE:"Cập nhật quyền hoặc trạng thái", PASSWORD:"Đổi mật khẩu", DELETE:"Xóa tài khoản"}[event.action]}</strong>
+            <p className="text-xs text-slate-500">{formatDateTime(event.created_at)} · {event.actor}</p>
+            <p>{describeAccess(event.before)} → {describeAccess(event.after)}</p>
+          </article>)}
+        </div>
+      </details>
       {/* Search bar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs">
         <div className="relative max-w-md">
@@ -355,7 +387,7 @@ export function StaffPage() {
                 </tr>
               ) : (
                 filteredStaff.map((u) => {
-                  const perms = u.permissions || ["pos"];
+                  const perms = u.permissions || [];
                   return (
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
@@ -376,6 +408,7 @@ export function StaffPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1.5">
+                          {!perms.length && <span className="text-amber-800 text-xs">Chưa cấp quyền</span>}
                           {SALES_PERMISSIONS.filter((p) => perms.includes(p.key)).map((p) => {
                             const Icon = p.icon;
                             return (

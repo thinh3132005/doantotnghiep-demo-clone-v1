@@ -75,7 +75,7 @@ def update_customer(
     customer_id: int,
     body: CustomerUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("customers", "pos")),
+    current_user: User = Depends(require_permission("customers")),
 ):
     oid = get_store_owner_id(current_user)
     customer = db.scalar(select(Customer).where(Customer.id == customer_id, Customer.owner_id == oid))

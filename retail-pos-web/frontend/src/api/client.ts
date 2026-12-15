@@ -84,7 +84,10 @@ export async function apiRequest<T>(
     throw new Error("Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng (4G/Wi-Fi).");
   }
 
-  if (res.status === 401) {
+  if (res.status === 403 && token && token === getToken() && path !== "/api/auth/me") {
+    window.dispatchEvent(new Event("retailpro:refresh-access"));
+  }
+  if (res.status === 401 && token === getToken()) {
     setToken(null);
     if (!path.includes("/api/auth/login")) {
       window.dispatchEvent(new Event("retailpro:unauthorized"));
