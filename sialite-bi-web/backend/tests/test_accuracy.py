@@ -116,3 +116,27 @@ def test_annual_forecast_uses_only_training_data():
         row["quantity_sold"]=500
     changed=evaluate_eight_weeks(rows)
     assert [p["predicted"] for p in initial["points"]]==[p["predicted"] for p in changed["points"]]
+
+
+def test_direct_policy_and_score_alignment():
+    regular = weeks(48)
+    for i, row in enumerate(regular):
+        row["quantity_sold"] = 50 + i%4
+    result = forecast_weekly_series_sia(regular)
+    assert result["selected_model"] == "snaive"
+    scores = {r["model_code"]: r["wape_pct"] for r in result["model_comparison"]}
+    assert scores["snaive"] == 0
+    assert scores["annual"] > 0
+    assert len(result["forecast"]) == 8
+    import math, random
+    rng = random.Random(11)
+    for i,row in enumerate(regular):
+        row["quantity_sold"]=100+10*math.sin(i*2*math.pi/52)+rng.uniform(-10,10)
+    result=forecast_weekly_series_sia(regular)
+    assert result["selected_model"]=="annual"
+    adjusted = forecast_weekly_series_sia(regular,overrides_by_week={
+        result["forecast"][0]["week_start"]:{"adjusted_qty":1000,"reason":"test"}
+    })
+    assert adjusted["forecast"][1:]==result["forecast"][1:]
+    short = forecast_weekly_series_sia(regular[:15])
+    assert short["selected_model"] == short["model_comparison"][0]["model_code"]

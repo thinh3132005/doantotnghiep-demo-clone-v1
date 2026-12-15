@@ -74,6 +74,7 @@ interface ForecastPagePayload {
       next_seven: number | null;
       stock: number | null;
     };
+    selection_note?: string;
     selected_model: string;
     selected_model_label: string;
     improvement_vs_baseline_pct: number;
@@ -386,6 +387,9 @@ export function SIAForecastPage() {
       ? data?.forecast_bundle
       : undefined;
   const early = fb?.estimate;
+  const selectedScore = fb?.model_comparison?.find(
+    (m) => m.model_code === fb.selected_model,
+  );
 
   return (
     <>
@@ -586,22 +590,18 @@ export function SIAForecastPage() {
                 0,
                 " đơn vị",
               )}
-              subtext={`Chọn theo sai số trước 1 tuần · ${fb.selected_model_label}`}
+              subtext={`Phương pháp · ${fb.selected_model_label}`}
             />
 
             <SIAKpiCard
-              label={`Sai số dự báo trước 1 tuần · ${fb.model_comparison[0]?.backtest_weeks} lần`}
-              value={`WAPE ${formatPct(fb.model_comparison[0]?.wape_pct)}`}
+              label={`Sai số dự báo trước 1 tuần · ${selectedScore?.backtest_weeks} lần`}
+              value={`WAPE ${formatPct(selectedScore?.wape_pct)}`}
               badge={
-                <Badge color="success" size="sm">
-                  {fb.improvement_vs_baseline_pct > 0
-                    ? "Giảm sai số " +
-                      formatPct(fb.improvement_vs_baseline_pct) +
-                      " so với trung bình 4 tuần"
-                    : "Sai số bằng trung bình 4 tuần"}
-                </Badge>
+                <span className="text-xs text-slate-600 dark:text-slate-300">
+                  {fb.selection_note}
+                </span>
               }
-              subtext={`Độ lệch Bias: ${formatPct(fb.model_comparison[0]?.bias_pct, true)}`}
+              subtext={`Độ lệch Bias: ${formatPct(selectedScore?.bias_pct, true)}`}
             />
 
             <div className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 dark:border-slate-800/90 dark:bg-[#131C2E]">
@@ -713,7 +713,7 @@ export function SIAForecastPage() {
               className="col-span-12 @4xl:col-span-7"
             >
               <SIAPaginatedSection rows={fb.model_comparison}>
-                {(pageModels, startIdx) => (
+                {(pageModels) => (
                   <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
                     <table className="w-full text-xs">
                       <thead>
@@ -726,11 +726,11 @@ export function SIAForecastPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                        {pageModels.map((m, idx) => (
+                        {pageModels.map((m) => (
                           <tr key={m.model_code}>
                             <td className="min-w-44 font-semibold">
                               <span className="me-1.5">{m.model_label}</span>
-                              {startIdx + idx === 0 && (
+                              {m.model_code === fb.selected_model && (
                                 <Badge color="success" size="sm">
                                   Được chọn
                                 </Badge>

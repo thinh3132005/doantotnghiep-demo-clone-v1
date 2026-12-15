@@ -369,24 +369,33 @@ def _predict_models_one_step(
     }
 
 
-def _season_path(values, horizon, strength=2.0):
-    """Fit a regularized annual cycle and trend once at the forecast origin."""
+def _season_path(values, horizon, strength=2.0, history=None):
+    """Fit a direct annual harmonic with damped drift and robust residual weights."""
     if not values:
         return [0.0] * horizon
     y = values[-104:]
     n = len(y)
-    center = median(y)
-    mad = median(abs(v-center) for v in y)
-    limit = max(3.5*mad, center*.25, 1)
-    clean = [min(center+limit, max(center-limit,v)) for v in y]
+    source = history[-n:] if history else [{} for _ in y]
+    usable = [i for i, r in enumerate(source) if not r.get("lost_days") and not r.get("full_week_stockout")]
+    if len(usable) < max(12, n * .75):
+        usable = list(range(n))  # use the causally imputed series when stock records are sparse
+
     def features(i):
-        phase = 2*math.pi*i / (365.25/7)
-        return [1.0, math.cos(phase), math.sin(phase), (i-n/2)/52]
-    weights = _fit_ridge_linear([features(i) for i in range(n)], clean, l2=strength)
-    def predict(t):
-        return sum(w*x for w,x in zip(weights, features(t)))
-    recent = median(y[-6:])
-    return [max(0,min(max(recent*1.6, sum(y[-6:])/min(6,n)),predict(n+h))) for h in range(horizon)]
+        phase = 2 * math.pi * i / (365.25 / 7)
+        return [1.0, math.cos(phase), math.sin(phase), (i - n / 2) / 104]
+
+    design = [features(i) for i in usable]
+    target = [y[i] for i in usable]
+    for iteration in range(3):
+        weights = _fit_ridge_linear(design, target, l2=strength)
+        if iteration == 2:
+            break
+        fitted = [sum(w*x for w,x in zip(weights,row)) for row in design]
+        residuals = [y[i]-fit for i,fit in zip(usable,fitted)]
+        limit = max(1.0, 2*median(abs(v) for v in residuals))
+        target = [fit + max(-limit,min(limit,r)) for fit,r in zip(fitted,residuals)]
+    ceiling = max(1.75*median(y[-6:]), sum(y[-6:])/min(n,6))
+    return [min(ceiling,max(0.0,sum(w*x for w,x in zip(weights,features(n+h))))) for h in range(horizon)]
 
 
 def _robust_level(values):
@@ -496,7 +505,7 @@ def forecast_weekly_series_sia(
             weeks[t],
             prices[t - 1],
         )
-        step["annual"] = _season_path(clean_y[:t],1)[0] if bt_start >= 12 else 0.0
+        step["annual"] = _season_path(clean_y[:t],1,history=weekly_rows[:t])[0] if bt_start >= 12 else 0.0
         step["robust"] = _robust_level(clean_y[:t])
         step["median4"] = median(clean_y[t-4:t])
         bt_actuals.append(raw_qty[t])
@@ -533,9 +542,18 @@ def forecast_weekly_series_sia(
             }
         )
     comparison.sort(key=lambda m: m["wape_pct"])
-    best_code = comparison[0]["model_code"]
+    # For stable, recurring sales use the direct path instead of feeding predictions back as observations.
+    regular = (horizon_weeks == 8 and len(raw_qty) >= 24 and bt_start >= 12
+               and sum(q > 0 for q in raw_qty[-24:]) >= 20
+               and all(q > 0 for q in clean_y[-4:]))
+    # Guard against overriding a reliably repeating cycle or a substantially better short-term fit.
+    if regular:
+        annual_wape = next(m["wape_pct"] for m in comparison if m["model_code"] == "annual")
+        regular = annual_wape <= 1.5 * comparison[0]["wape_pct"]
+    best_code = "annual" if regular else comparison[0]["model_code"]
+    selected_score = next(m for m in comparison if m["model_code"] == best_code)
     baseline_wape = next((m["wape_pct"] for m in comparison if m["model_code"] == "ma4"), 0.0)
-    best_wape = comparison[0]["wape_pct"]
+    best_wape = selected_score["wape_pct"]
     improvement_vs_baseline_pct = (
         round((baseline_wape - best_wape) / baseline_wape * 100.0, 1)
         if baseline_wape > 0
@@ -556,7 +574,7 @@ def forecast_weekly_series_sia(
     last_price = prices[-1] if prices else 0.0
     overrides = overrides_by_week or {}
 
-    annual = _season_path(clean_y,horizon_weeks) if best_code == "annual" else []
+    annual = _season_path(clean_y,horizon_weeks,history=weekly_rows) if best_code == "annual" else []
     forecast_rows = []
     first_shap: list[dict[str, Any]] = []
     for step_idx in range(1, horizon_weeks + 1):
@@ -634,6 +652,7 @@ def forecast_weekly_series_sia(
     return {
         "status": "READY",
         "baseline_seed": clean_y[-4:],
+        "selection_note": ("Dự báo trực tiếp 8 tuần vì mặt hàng có bán ít nhất 20 trong 24 tuần gần nhất và có nhu cầu trong cả 4 tuần vừa qua." if regular else "Chọn theo sai số dự báo trước 1 tuần."),
         "selected_model": best_code,
         "selected_model_label": model_labels[best_code],
         "improvement_vs_baseline_pct": improvement_vs_baseline_pct,

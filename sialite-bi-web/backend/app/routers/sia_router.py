@@ -1874,8 +1874,8 @@ async def post_assistant(
                     answer = bundle.get("message", "Chưa đủ lịch sử.") + " Mở Dự báo 8 tuần để xem riêng dữ liệu mẫu."
                 else:
                     rows = [{"week_start": x["week_start"], "p50": x["p50"], "p10": x["p10"], "p90": x["p90"]} for x in bundle["forecast"]]
-                    best = bundle["model_comparison"][0]
-                    answer = f"{sku} tại {result['selected_location']} · Dự báo 8 tuần bằng {best['model_label']}. Sai số có trọng số {best['wape_pct']}% trên {best['backtest_weeks']} tuần kiểm định."
+                    best = next(m for m in bundle["model_comparison"] if m["model_code"] == bundle["selected_model"])
+                    answer = f"{sku} tại {result['selected_location']} · Dự báo 8 tuần bằng {best['model_label']}. Sai số dự báo trước 1 tuần có trọng số {best['wape_pct']}% trên {best['backtest_weeks']} tuần kiểm định."
         else:
             rows, answer = _abc_chat_answer(abc_result(db, sc)["items"], normalized)
         details = {"nguồn":SourceKind.LABELS[src], "cửa_hàng":params["location"] or "Trong phạm vi được cấp"}
