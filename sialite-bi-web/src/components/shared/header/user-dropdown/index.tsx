@@ -63,7 +63,10 @@ export default function UserDropdown() {
         </span>
 
         <div className="hidden text-start sm:block">
-          <span className="block max-w-44 truncate text-sm font-semibold text-gray-800 dark:text-white" data-no-i18n="true">
+          <span
+            className="block max-w-44 truncate text-sm font-semibold text-gray-800 dark:text-white"
+            data-no-i18n="true"
+          >
             {displayName}
           </span>
           <span className="block text-[11px] text-gray-500 dark:text-gray-400">
@@ -82,7 +85,10 @@ export default function UserDropdown() {
       <DropdownMenuContent align="end" sideOffset={12} className="w-72 p-3">
         <div className="px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-gray-800 dark:text-white" data-no-i18n="true">
+            <span
+              className="truncate text-sm font-semibold text-gray-800 dark:text-white"
+              data-no-i18n="true"
+            >
               {displayName}
             </span>
             <Badge color={isAdmin ? "success" : "info"} size="sm">
@@ -124,36 +130,40 @@ export default function UserDropdown() {
           </DropdownMenuItem>
         )}
 
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger showIcon>
-            <GlobeIcon className="size-5" />
-            <span>{tr("Ngôn ngữ")}</span>
-            <span className="ms-auto me-1 inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50 py-0.5 ps-1 pe-2 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              <CurrentFlagIcon className="size-4 shrink-0 rounded-full object-cover" />
-              <span>{currentLanguage.shortName}</span>
-            </span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent
-            side="inline-start"
-            align="start"
-            sideOffset={6}
-            className="min-w-48 p-2"
-          >
-            <DropdownMenuRadioGroup
-              value={locale}
-              onValueChange={(next) => {
-                void changeLocale(next as Locale);
-              }}
+        {locale !== "vi" && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger showIcon>
+              <GlobeIcon className="size-5" />
+              <span>{tr("Ngôn ngữ")}</span>
+              <span className="ms-auto me-1 inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50 py-0.5 ps-1 pe-2 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <CurrentFlagIcon className="size-4 shrink-0 rounded-full object-cover" />
+                <span>{currentLanguage.shortName}</span>
+              </span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent
+              side="inline-start"
+              align="start"
+              sideOffset={6}
+              className="min-w-48 p-2"
             >
-              {languages.map(({ id, name, FlagIcon }) => (
-                <DropdownMenuRadioItem key={id} value={id}>
-                  <FlagIcon className="size-5 shrink-0 rounded-full object-cover" />
-                  <span data-no-i18n="true">{name}</span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+              <DropdownMenuRadioGroup
+                value={locale}
+                onValueChange={(next) => {
+                  void changeLocale(next as Locale);
+                }}
+              >
+                {languages
+                  .filter((l) => l.id === "vi")
+                  .map(({ id, name, FlagIcon }) => (
+                    <DropdownMenuRadioItem key={id} value={id}>
+                      <FlagIcon className="size-5 shrink-0 rounded-full object-cover" />
+                      <span data-no-i18n="true">{name}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
 
         <DropdownMenuSeparator />
 

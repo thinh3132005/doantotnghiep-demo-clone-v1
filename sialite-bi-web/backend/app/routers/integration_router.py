@@ -1,6 +1,6 @@
 """Dedicated Backend Inspector & External Teammate Integration Router (`/api/integrations/*`).
 
-Allows SIA-Lite to inspect its own Backend database/views directly inside the Web UI,
+Allows MartVi Insight to inspect its own Backend database/views directly inside the Web UI,
 run 100% standalone today, and later integrate with teammates' POS/Sales and Warehouse/Inventory
 backends via REST Pull, Webhook Push, or Shared PostgreSQL DB.
 """
@@ -84,22 +84,15 @@ def backend_overview(
     base_url = str(request.base_url).rstrip("/")
     llm_prov = active_llm_provider()
     return {
-        "service_name": "SIA-Lite Analytics Service (FastAPI)",
-        "framework": "Python FastAPI + SQLAlchemy 2.0 + sqlglot AST",
-        "database_engine": "PostgreSQL 17 (Row-Level Security)" if IS_POSTGRES else "SQLite WAL nội bộ (sialite.db)",
+        "service_name": "MartVi Insight",
         "llm_mode": f"Hybrid Cloud ({llm_prov.upper()})" if llm_prov else "Bộ máy NLQ Tiếng Việt nội bộ (Offline sẵn sàng)",
-        "swagger_url": f"{base_url}/docs",
-        "health_url": f"{base_url}/api/health/",
         "tables": tables,
         "sql_views": sorted(ALLOWED_VIEWS),
         "integration": {
             "standalone_mode": not bool(TEAMMATE_SALES_API_URL or TEAMMATE_INVENTORY_API_URL or TEAMMATE_DATABASE_URL),
-            "sales_api_url": TEAMMATE_SALES_API_URL or "Đồng bộ thời gian thực qua Webhook POS",
-            "inventory_api_url": TEAMMATE_INVENTORY_API_URL or "Đồng bộ qua API Kho Trung Tâm (:8000)",
+            "sales_api_url": "Đồng bộ bán hàng",
+            "inventory_api_url": "Đồng bộ kho trung tâm",
             "shared_db_configured": bool(TEAMMATE_DATABASE_URL),
-            "webhook_url": f"{base_url}/api/integrations/webhook/",
-            "webhook_header": "X-SIA-Webhook-Secret",
-            "webhook_secret": "•••••••••••• (đã cấu hình bảo mật)" if TEAMMATE_WEBHOOK_SECRET else "Chưa cấu hình",
             "sample_payload": {
                 "sales": [
                     {
@@ -130,8 +123,8 @@ def trigger_teammate_sync(
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_user),
 ) -> dict[str, Any]:
-    if user.role not in (SIARole.ADMIN, SIARole.MANAGER):
-        raise HTTPException(status_code=403, detail="Chỉ Quản trị viên hoặc Quản lý mới được kích hoạt đồng bộ dữ liệu POS / Kho.")
+    if user.role != SIARole.ADMIN:
+        raise HTTPException(status_code=403, detail="Chỉ Quản trị viên mới được kích hoạt đồng bộ dữ liệu POS / Kho.")
     summary = sync_from_teammates(db, actor_username=user.username)
     return {"status": "OK", "summary": summary}
 

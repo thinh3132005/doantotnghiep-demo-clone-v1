@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from ..sql_views import validate_readonly_view_sql
 
 VIEW_SCHEMA_PROMPT = """
-Bạn là chuyên gia phân tích dữ liệu bán lẻ SIA-Lite. Nhiệm vụ: dịch câu hỏi tiếng Việt sang DUY NHẤT 1 câu lệnh SELECT chỉ đọc trên 5 SQL View sau:
+Bạn là chuyên gia phân tích dữ liệu bán lẻ MartVi Insight. Nhiệm vụ: dịch câu hỏi tiếng Việt sang DUY NHẤT 1 câu lệnh SELECT chỉ đọc trên 5 SQL View sau:
 
 1. v_sales_daily(sale_date, store_code, location_code, store_name, location_id, sku, product_name, category_name, abc_class, xyz_class, orders_count, quantity_sold, gross_revenue, discount_amount, net_revenue, cogs, gross_profit, return_quantity, source_kind)
 2. v_inventory_daily(snapshot_date, location_code, store_name, location_id, sku, product_name, category_name, abc_class, xyz_class, opening_stock, quantity_in, quantity_out, closing_stock, in_transit_qty, unit_cost, inventory_value, expiring_soon_qty, stockout_flag, source_kind)
@@ -379,14 +379,14 @@ def answer_general_or_conceptual_question(question: str, lang: str = "vi") -> tu
     if provider is not None:
         if is_en:
             sys_msg = (
-                "You are the AI Assistant of the SIA-Lite retail & inventory analytics platform. "
+                "You are the AI Assistant of the MartVi Insight retail & inventory analytics platform. "
                 "Reply in clear, natural, friendly English (concise, direct — never invent revenue numbers when the user didn't ask for them). "
                 "If the user greets you (e.g., 'Hello', 'Hi'), greet them warmly in 1-2 sentences and ask how you can help. "
                 "If the user asks a retail/inventory concept (inventory, DOH, ABC/XYZ, ROP, Safety Stock, turnover, gross margin), explain clearly in 3-5 sentences."
             )
         else:
             sys_msg = (
-                "Bạn là Trợ lý AI của hệ thống quản trị bán lẻ và tồn kho SIA-Lite. "
+                "Bạn là Trợ lý AI của hệ thống quản trị bán lẻ và tồn kho MartVi Insight. "
                 "Trả lời bằng tiếng Việt tự nhiên, ngắn gọn, thân thiện, đi thẳng vào câu hỏi (không lan man, không tự bịa số liệu doanh thu khi người dùng không hỏi). "
                 "Nếu người dùng chào hỏi (ví dụ 'Chào bạn', 'Hello'), chỉ cần chào lại thân thiện trong 1-2 câu và hỏi họ cần tra cứu gì. "
                 "Nếu người dùng hỏi khái niệm (tồn kho, DOH, ABC/XYZ, ROP, Safety Stock, vòng quay kho, lợi nhuận gộp...), "
@@ -402,12 +402,12 @@ def answer_general_or_conceptual_question(question: str, lang: str = "vi") -> tu
             return (
                 "Inventory refers to all goods currently held by a store or warehouse ready for sale. "
                 "Effective inventory management balances two risks: stockouts (lost revenue) and overstocking (tied-up capital or spoilage). "
-                "In SIA-Lite, you can track closing stock, inventory value, turnover, and Days on Hand (DOH) — or ask directly, e.g., 'How many Class A SKUs are low on stock?'."
+                "In MartVi Insight, you can track closing stock, inventory value, turnover, and Days on Hand (DOH) — or ask directly, e.g., 'How many Class A SKUs are low on stock?'."
             ), ""
         return (
             "Tồn kho (Inventory) là toàn bộ hàng hóa mà cửa hàng hoặc kho trung tâm đang lưu giữ tại một thời điểm để sẵn sàng bán cho khách hàng. "
             "Trong bán lẻ, quản lý tồn kho tốt giúp tránh 2 rủi ro: thiếu hàng gây mất doanh thu (stockout) và tồn quá nhiều gây chôn vốn hoặc hết hạn sử dụng. "
-            "Trên SIA-Lite, bạn có thể theo dõi số lượng tồn, giá trị vốn tồn kho, vòng quay kho và số ngày đủ bán (DOH) — hoặc hỏi trực tiếp tôi ví dụ: 'Bao nhiêu SKU nhóm A đang sắp hết hàng?'."
+            "Trên MartVi Insight, bạn có thể theo dõi số lượng tồn, giá trị vốn tồn kho, vòng quay kho và số ngày đủ bán (DOH) — hoặc hỏi trực tiếp tôi ví dụ: 'Bao nhiêu SKU nhóm A đang sắp hết hàng?'."
         ), ""
     if any(k in q for k in ("doh", "ngày đủ bán", "tuổi kho", "days on hand")):
         if is_en:
@@ -468,13 +468,13 @@ def answer_general_or_conceptual_question(question: str, lang: str = "vi") -> tu
     if any(k in q for k in ("xin chào", "xin chao", "chào", "chao", "hello", "hi", "hey", "alo", "who are you", "what can you do", "help", "bạn là ai", "làm được gì", "hướng dẫn")):
         if is_en:
             return (
-                "Hello! I'm the SIA-Lite AI Assistant. I can help you: "
+                "Hello! I'm the MartVi Insight AI Assistant. I can help you: "
                 "(1) Query live store revenue, profit, inventory, top-selling SKUs, and replenishment proposals; "
                 "(2) Explain retail analytics metrics (Inventory, DOH, ABC/XYZ, ROP, Turnover, Gross Margin). "
                 "Feel free to ask any question or pick a suggested prompt below!"
             ), ""
         return (
-            "Xin chào! Tôi là Trợ lý AI của hệ thống SIA-Lite. Tôi có thể giúp bạn: "
+            "Xin chào! Tôi là Trợ lý AI của hệ thống MartVi Insight. Tôi có thể giúp bạn: "
             "(1) Tra cứu trực tiếp số liệu doanh thu, lợi nhuận, tồn kho, top sản phẩm bán chạy, đề xuất đặt hàng từ dữ liệu thật của cửa hàng; "
             "(2) Giải thích các khái niệm và chỉ số quản trị bán lẻ (tồn kho, DOH, ABC/XYZ, ROP, vòng quay kho...). "
             "Hãy nhập câu hỏi bất kỳ hoặc chọn một câu gợi ý bên dưới!"

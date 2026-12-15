@@ -21,7 +21,7 @@ export default function AppLayout({
         <div className="flex flex-col items-center gap-3 text-center">
           <div className="size-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent" />
           <p className="text-sm font-medium text-gray-600 dark:text-gray-300">
-            Đang kiểm tra phiên đăng nhập SIA-Lite…
+            Đang kiểm tra phiên đăng nhập MartVi Insight…
           </p>
         </div>
       </div>
@@ -39,7 +39,7 @@ export default function AppLayout({
       <SidebarInset>
         <AppHeader />
 
-        <div className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 pt-5 pb-20 sm:px-6 lg:px-7">
+        <div className="sia-workspace mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 pt-4 pb-4 sm:px-5 lg:px-6">
           {children ?? <Outlet />}
         </div>
       </SidebarInset>

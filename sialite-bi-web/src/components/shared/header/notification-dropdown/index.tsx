@@ -1,3 +1,4 @@
+import { describeNotification } from "@/services/business-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,7 +9,14 @@ import {
 } from "@/components/ui/dropdown";
 import { useSmartBI } from "@/contexts";
 import { useSiaTranslator } from "@/i18n/sia-dict";
-import { AlertIcon, BellIcon, BoxIcon, CartIcon, CheckIcon, XIcon } from "@/icons";
+import {
+  AlertIcon,
+  BellIcon,
+  BoxIcon,
+  CartIcon,
+  CheckIcon,
+  XIcon,
+} from "@/icons";
 import type { QuickNotificationItem } from "@/services/smartbi-api";
 import { cn } from "@/utils";
 import {
@@ -112,7 +120,8 @@ interface ActiveContextMenu {
 
 export default function NotificationDropdown() {
   const {
-    notifications,
+    notifications: rawNotifications,
+    siaData,
     unreadAlertCount,
     markAllNotificationsRead,
     markNotificationRead,
@@ -120,6 +129,9 @@ export default function NotificationDropdown() {
     reportNotificationIssue,
   } = useSmartBI();
   const { tr, isEn } = useSiaTranslator();
+  const notifications = rawNotifications.map((item) =>
+    describeNotification(item, siaData?.meta.locations),
+  );
   const [isOpen, setIsOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState<ActiveContextMenu | null>(null);
   const [reportingItem, setReportingItem] =
@@ -217,7 +229,7 @@ export default function NotificationDropdown() {
             }
           >
             {unreadAlertCount > 0 && (
-              <span className="absolute -end-1 -top-1 z-10 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold tabular-nums text-white shadow-xs">
+              <span className="absolute -end-1 -top-1 z-10 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums shadow-xs">
                 {unreadAlertCount > 99 ? "99+" : unreadAlertCount}
               </span>
             )}
@@ -244,7 +256,7 @@ export default function NotificationDropdown() {
                   : tr("Thông báo")}
               </h5>
               {!reportingItem && unreadAlertCount > 0 && (
-                <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">
+                <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 tabular-nums dark:bg-brand-500/20 dark:text-brand-200">
                   {unreadAlertCount} {isEn ? "new" : "mới"}
                 </span>
               )}
@@ -398,8 +410,7 @@ export default function NotificationDropdown() {
                             isUnread
                               ? "bg-brand-50/55 hover:bg-brand-50/95 dark:bg-brand-500/12 dark:hover:bg-brand-500/20"
                               : "hover:bg-slate-100/85 dark:hover:bg-white/6",
-                            isMenuOpen &&
-                              "bg-slate-100/90 dark:bg-white/10",
+                            isMenuOpen && "bg-slate-100/90 dark:bg-white/10",
                           )}
                         >
                           <Link
@@ -438,14 +449,14 @@ export default function NotificationDropdown() {
                                   {item.severity === "HIGH"
                                     ? "Cao"
                                     : item.severity === "MEDIUM"
-                                      ? "TB"
-                                      : "Mới"}
+                                      ? "Trung bình"
+                                      : "Thấp"}
                                 </Badge>
                               </span>
 
                               <span
                                 className={cn(
-                                  "block break-words text-xs leading-relaxed",
+                                  "block text-xs leading-relaxed break-words",
                                   isUnread
                                     ? "text-slate-700 dark:text-slate-200"
                                     : "text-slate-500 dark:text-slate-400",
@@ -526,7 +537,7 @@ export default function NotificationDropdown() {
               top: `${activeMenu.top}px`,
               right: `${activeMenu.right}px`,
             }}
-            className="absolute z-50 w-72 rounded-xl border border-slate-200/95 bg-white p-1.5 shadow-[0_12px_28px_rgba(15,23,42,0.18)] animate-in fade-in zoom-in-95 duration-120 dark:border-slate-700 dark:bg-[#242526] dark:shadow-[0_14px_32px_rgba(0,0,0,0.55)]"
+            className="absolute z-50 w-72 animate-in rounded-xl border border-slate-200/95 bg-white p-1.5 shadow-[0_12px_28px_rgba(15,23,42,0.18)] duration-120 zoom-in-95 fade-in dark:border-slate-700 dark:bg-[#242526] dark:shadow-[0_14px_32px_rgba(0,0,0,0.55)]"
           >
             <button
               type="button"

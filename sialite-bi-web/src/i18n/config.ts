@@ -23,7 +23,8 @@ i18n
   )
   .use(initReactI18next)
   .init({
-    supportedLngs: [...routing.locales],
+    lng: "vi",
+    supportedLngs: ["vi"],
     fallbackLng: routing.defaultLocale,
     load: "languageOnly",
     ns: ["translation"],

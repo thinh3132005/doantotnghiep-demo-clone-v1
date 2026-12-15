@@ -1,16 +1,13 @@
-"""SIA-Lite Standalone FastAPI Application Entrypoint (`uvicorn app.main:app --port 8000`)."""
+"""MartVi Insight Standalone FastAPI Application Entrypoint (`uvicorn app.main:app --port 8000`)."""
 
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, select, text
 
 from .config import DATABASE_URL, FRONTEND_ORIGINS
@@ -23,6 +20,12 @@ from .sql_views import ensure_sql_views
 
 def _ensure_user_profile_columns() -> None:
     insp = inspect(engine)
+    if insp.has_table("fact_inventory_daily"):
+        fields = {c["name"] for c in insp.get_columns("fact_inventory_daily")}
+        with engine.begin() as conn:
+            for name, kind in (("lots", "TEXT"), ("unit_name", "VARCHAR(32)")):
+                if name not in fields:
+                    conn.execute(text(f"ALTER TABLE fact_inventory_daily ADD COLUMN {name} {kind} NOT NULL DEFAULT ''"))
     if insp.has_table("app_user"):
         existing_cols = {c["name"] for c in insp.get_columns("app_user")}
         missing_specs = [
@@ -93,7 +96,7 @@ def bootstrap_database() -> None:
     ensure_sql_views(engine)
     with SessionLocal() as db:
         if db.scalar(select(FactSalesDaily.id).limit(1)) is None:
-            print("[SIA-Lite FastAPI] Khởi tạo lần đầu bộ dữ liệu chuẩn 400 ngày & 4 tài khoản phân quyền...")
+            print("[MartVi Insight FastAPI] Khởi tạo lần đầu bộ dữ liệu chuẩn 400 ngày & 4 tài khoản phân quyền...")
             seed_sialite_dataset(db, days=400, actor_username="startup")
         _backfill_user_profiles(db)
         db.execute(text("UPDATE anomaly_event SET explanation = REPLACE(explanation, ' ₫', ' VNĐ') WHERE explanation LIKE '%₫%'"))
@@ -107,41 +110,40 @@ def bootstrap_database() -> None:
 
 
 def _run_warehouse_sync_once() -> None:
-    from .services.warehouse_sync_service import sync_warehouse_8000_to_sialite
+    from .services.live_store import enabled, sync_live
 
     with SessionLocal() as db:
         try:
-            sync_warehouse_8000_to_sialite(
-                db,
-                source_kind="synthetic",
-                actor_username="auto_sync",
-                write_audit_log=False,
-            )
+            if enabled():
+                sync_live(db)
         except Exception:
-            # Warehouse 8000 might be restarting; retry on next tick silently
-            pass
+            db.rollback()
+            import logging
+            logging.getLogger(__name__).error("Live reconciliation failed, retaining prior snapshot")
 
 
-async def _warehouse_auto_sync_loop(stop_event: asyncio.Event) -> None:
-    # Initial short delay so server finishes booting before first pull
-    try:
-        await asyncio.wait_for(stop_event.wait(), timeout=3.0)
-        return
-    except asyncio.TimeoutError:
-        pass
+async def _warehouse_auto_sync_loop(stop_event: asyncio.Event, wake: asyncio.Event) -> None:
+    # Serialize reconciliations. A notification arriving during a read starts a second
+    # pass after it completes, while bursts of events share one database snapshot.
+    timeout = 3.0
     while not stop_event.is_set():
-        await asyncio.to_thread(_run_warehouse_sync_once)
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=15.0)
+            await asyncio.wait_for(wake.wait(), timeout=timeout)
         except asyncio.TimeoutError:
-            continue
+            pass
+        if stop_event.is_set():
+            break
+        wake.clear()
+        await asyncio.to_thread(_run_warehouse_sync_once)
+        timeout = 15.0
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     bootstrap_database()
     stop_event = asyncio.Event()
-    sync_task = asyncio.create_task(_warehouse_auto_sync_loop(stop_event))
+    _app.state.pos_changed = asyncio.Event()
+    sync_task = asyncio.create_task(_warehouse_auto_sync_loop(stop_event, _app.state.pos_changed))
     try:
         yield
     finally:
@@ -154,7 +156,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="SIA-Lite Standalone Backend API",
+    docs_url=None, redoc_url=None, openapi_url=None,
+    title="MartVi Insight Standalone Backend API",
     description=(
         "Backend Phân tích Bán hàng – Tồn kho & Dự báo Nhu cầu độc lập (FastAPI + SQLAlchemy 2.0 + sqlglot AST). "
         "Sẵn sàng kết nối với đề tài Bán hàng & Kho của bạn cùng nhóm qua /api/integrations/*."
@@ -167,7 +170,6 @@ app.add_middleware(GZipMiddleware, minimum_size=512)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ORIGINS,
-    allow_origin_regex=r"^https://[a-z0-9\-]+\.onrender\.com$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -180,33 +182,9 @@ app.include_router(reports_sync_router.router)
 app.include_router(integration_router.router)
 
 
-@app.get("/api/health", tags=["System Health"], include_in_schema=False)
 @app.get("/api/health/", tags=["System Health"])
 def health_check() -> dict:
     return {
         "status": "ok",
         "service": "sialite-standalone-fastapi",
-        "database_engine": "postgresql" if IS_POSTGRES else "sqlite",
-        "docs_url": "/docs",
     }
-
-
-# Unified single-service Web SPA hosting (used on Render / Docker cloud deploys)
-_STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
-if _STATIC_DIR.exists() and (_STATIC_DIR / "index.html").exists():
-    _ASSETS_DIR = _STATIC_DIR / "assets"
-    if _ASSETS_DIR.exists():
-        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="sia-spa-assets")
-
-    @app.get("/{full_path:path}", include_in_schema=False)
-    def serve_sia_spa(full_path: str):
-        if full_path.startswith("api/"):
-            raise HTTPException(status_code=404, detail="Not Found")
-        target = (_STATIC_DIR / full_path).resolve()
-        try:
-            target.relative_to(_STATIC_DIR.resolve())
-            if full_path and target.is_file():
-                return FileResponse(str(target))
-        except ValueError:
-            pass
-        return FileResponse(str(_STATIC_DIR / "index.html"))

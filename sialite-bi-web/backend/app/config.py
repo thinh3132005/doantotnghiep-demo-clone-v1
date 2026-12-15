@@ -1,4 +1,4 @@
-"""Centralized configuration for the standalone SIA-Lite FastAPI Backend."""
+"""Centralized configuration for the standalone MartVi Insight FastAPI Backend."""
 
 from __future__ import annotations
 
@@ -43,14 +43,14 @@ SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
 SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587").strip() or "587")
 SMTP_USER: str = os.getenv("SMTP_USER", "").strip()
 SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "").strip()
-SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "SIA-Lite Hệ thống Bán lẻ").strip()
+SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "MartVi Insight Hệ thống Bán lẻ").strip()
 
 # Real Email (SMTP) Configuration for 6-digit OTP Verification
 SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
 SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587").strip() or "587")
 SMTP_USER: str = os.getenv("SMTP_USER", "").strip()
 SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "").strip()
-SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "SIA-Lite Hệ thống Bán lẻ").strip()
+SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "MartVi Insight Hệ thống Bán lẻ").strip()
 
 # Future Teammate Integration Endpoints (Topic 1: POS/Sales, Topic 2: Warehouse/Inventory)
 TEAMMATE_SALES_API_URL: str = os.getenv("TEAMMATE_SALES_API_URL", "").strip()

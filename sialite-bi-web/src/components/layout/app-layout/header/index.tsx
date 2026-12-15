@@ -3,55 +3,91 @@ import ThemeToggleButton from "@/components/shared/header/theme-toggler";
 import UserDropdown from "@/components/shared/header/user-dropdown";
 import { BrandMark } from "@/components/shared/sia-ui";
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+import { navItems, supportItems, othersItems } from "../sidebar/data";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useSmartBI } from "@/contexts";
 import { useSiaTranslator } from "@/i18n/sia-dict";
-import {
-  HorizontalDotsIcon,
-  MenuTwoIcon,
-  SearchIcon,
-  XIcon,
-} from "@/icons";
+import { HorizontalDotsIcon, MenuTwoIcon, SearchIcon, XIcon } from "@/icons";
 import { cn } from "@/utils";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useLocation } from "react-router";
 
 export default function AppHeader() {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const { setQuickQuestion, setChatDrawerOpen } = useSmartBI();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [selected, setSelected] = useState(0);
+  const {
+    setQuickQuestion,
+    setChatDrawerOpen,
+    session,
+    isAdmin,
+    chatDrawerOpen,
+  } = useSmartBI();
   const { tr } = useSiaTranslator();
   const [searchValue, setSearchValue] = useState("");
   const [isApplicationMenuOpen, setApplicationMenuOpen] = useState(false);
-  const { openMobile, toggleSidebar } = useSidebar();
-
+  const { openMobile, toggleSidebar, setOpenMobile, setOpen } = useSidebar();
+  const norm = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replaceAll("đ", "d")
+      .trim();
+  const matches = [...navItems, ...supportItems, ...othersItems].filter(
+    (item) =>
+      (!item.adminOnly || isAdmin) &&
+      (!item.hideForStoreManager || session?.sia_role !== "STORE_MANAGER") &&
+      norm(item.label + " " + item.path).includes(norm(searchValue)),
+  );
+  const choices = matches.length + (searchValue.trim() ? 1 : 0);
+  const openSearch = () => {
+    setSearchValue("");
+    setSelected(0);
+    dialog.current?.showModal();
+  };
+  const choose = (i: number) => {
+    dialog.current?.close();
+    if (matches[i]?.path) {
+      setChatDrawerOpen(false);
+      void navigate(matches[i].path!);
+    } else if (searchValue.trim()) {
+      setQuickQuestion(searchValue.trim());
+      if (pathname !== "/assistant") setChatDrawerOpen(true);
+    }
+  };
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "k") {
+    const key = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        inputRef.current?.focus();
+        openSearch();
+      }
+      if (event.key === "Escape" && !dialog.current?.open) {
+        if (
+          !dialog.current?.open &&
+          !chatDrawerOpen &&
+          !openMobile &&
+          !isApplicationMenuOpen &&
+          (event.target === document.body ||
+            (event.target as Element)?.closest?.("[data-sidebar]"))
+        )
+          setOpen(false);
+        setOpenMobile(false);
+        setChatDrawerOpen(false);
+        setApplicationMenuOpen(false);
       }
     };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
-  const handleQuickAsk = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = searchValue.trim();
-    if (!trimmed) {
-      setChatDrawerOpen(true);
-      return;
-    }
-    setQuickQuestion(trimmed);
-    setSearchValue("");
-    setChatDrawerOpen(true);
-  };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [
+    setOpenMobile,
+    setChatDrawerOpen,
+    setOpen,
+    chatDrawerOpen,
+    openMobile,
+    isApplicationMenuOpen,
+  ]);
 
   return (
     <header className="sticky top-0 z-40 flex w-full shrink-0 border-b border-slate-200/90 bg-[#F8FAFC]/95 backdrop-blur-xs dark:border-slate-800/90 dark:bg-[#0F172A]/95">
@@ -76,7 +112,7 @@ export default function AppHeader() {
               <BrandMark className="size-4" />
             </span>
             <span className="text-base font-bold text-slate-900 dark:text-white">
-              SIA-Lite
+              MartVi Insight
             </span>
           </Link>
 
@@ -90,25 +126,90 @@ export default function AppHeader() {
             <HorizontalDotsIcon />
           </Button>
 
-          <div className="hidden xl:block">
-            <form onSubmit={handleQuickAsk}>
-              <Field className="w-80 2xl:w-96">
-                <InputGroup className="h-9 border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80">
-                  <InputGroupAddon align="inline-start">
-                    <SearchIcon className="size-4 text-slate-400" />
-                  </InputGroupAddon>
-                  <InputGroupInput
-                    ref={inputRef}
-                    type="text"
-                    value={searchValue}
-                    onChange={(e) => setSearchValue(e.target.value)}
-                    placeholder={tr("Tra cứu nhanh số liệu (Ctrl+K)…")}
-                    className="text-xs text-slate-800 placeholder:text-slate-400 dark:text-white/90 dark:placeholder:text-slate-500"
-                  />
-                </InputGroup>
-              </Field>
-            </form>
-          </div>
+          <button
+            className="flex h-9 items-center gap-2 rounded-lg border border-slate-200 px-2 text-xs text-slate-500 xl:w-72 dark:border-slate-700 dark:text-slate-300"
+            aria-label="Tìm trang hoặc hỏi dữ liệu"
+            onClick={openSearch}
+          >
+            <SearchIcon className="size-4" />
+            <span className="hidden xl:inline">
+              Tìm trang hoặc hỏi dữ liệu (Ctrl+K)
+            </span>
+          </button>
+          {pathname !== "/assistant" && (
+            <button
+              type="button"
+              aria-label="Hỏi đáp dữ liệu"
+              className="h-9 rounded-lg bg-teal-700 px-3 text-xs font-semibold text-white"
+              onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
+            >
+              AI
+            </button>
+          )}
+          <dialog
+            ref={dialog}
+            aria-label="Điều hướng nhanh"
+            className="m-auto w-[min(92vw,30rem)] rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl backdrop:bg-black/40 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            onClick={(e) => {
+              if (e.target === dialog.current) dialog.current.close();
+            }}
+          >
+            <div className="flex items-center gap-2">
+              <input
+                autoFocus
+                aria-label="Tìm trang"
+                placeholder="Nhập tên trang hoặc câu hỏi…"
+                className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:caret-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:ring-indigo-400"
+                value={searchValue}
+                onChange={(e) => {
+                  setSearchValue(e.target.value);
+                  setSelected(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    choose(selected);
+                  }
+                  if (["ArrowUp", "ArrowDown"].includes(e.key) && choices) {
+                    e.preventDefault();
+                    const next =
+                      (selected + (e.key === "ArrowUp" ? -1 : 1) + choices) %
+                      choices;
+                    setSelected(next);
+                    document
+                      .getElementById("nav-choice-" + next)
+                      ?.scrollIntoView({ block: "nearest" });
+                  }
+                }}
+              />
+              <button
+                onClick={() => dialog.current?.close()}
+                aria-label="Đóng tìm kiếm"
+              >
+                <XIcon className="size-5" />
+              </button>
+            </div>
+            <div
+              key={searchValue}
+              className="sia-search-results mt-2 custom-scrollbar"
+            >
+              {Array.from({ length: choices }, (_, i) => (
+                <button
+                  type="button"
+                  id={"nav-choice-" + i}
+                  key={i}
+                  onClick={() => choose(i)}
+                  className={cn(
+                    "block w-full truncate rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800",
+                    i === selected &&
+                      "bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200",
+                  )}
+                >
+                  {matches[i]?.label ?? "Hỏi trợ lý · " + searchValue}
+                </button>
+              ))}
+            </div>
+          </dialog>
         </div>
 
         <div

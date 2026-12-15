@@ -5,8 +5,8 @@ export default function Error404Page() {
   return (
     <div>
       <PageMeta
-        title="React.js 404 Page | TailAdmin - React.js Admin Dashboard Template"
-        description="This is React.js 404  page for TailAdmin - React.js Tailwind CSS Admin Dashboard Template"
+        title="Không tìm thấy trang | MartVi Insight"
+        description="Trang bạn tìm không tồn tại hoặc đã được chuyển."
       />
       <Error404 />
     </div>

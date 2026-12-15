@@ -58,8 +58,8 @@ const VI_TO_EN_EXACT: Record<string, string> = {
   "Quay lại đăng nhập": "Back to Sign In",
   "Hiện mật khẩu": "Show password",
   "Ẩn mật khẩu": "Hide password",
-  "Hệ thống Phân tích & Quản trị Bán lẻ SIA-Lite":
-    "SIA-Lite Retail Analytics & Management Platform",
+  "Hệ thống Phân tích & Quản trị Bán lẻ MartVi Insight":
+    "MartVi Insight Retail Analytics & Management Platform",
   "Xác thực Gmail · Cô lập dữ liệu 1–1 theo cửa hàng":
     "Gmail Auth · 1-to-1 Store Data Isolation",
   "Phân tích Doanh số & Vòng quay kho": "Sales & Inventory Turnover Analytics",
@@ -76,7 +76,7 @@ const VI_TO_EN_EXACT: Record<string, string> = {
     "Calculate safety stock, reorder point (ROP), and automatically round quantities by supplier MOQ & pack size.",
   "Nhận diện biến động doanh số đột biến, nguy cơ đứt hàng hoặc tồn kho vượt ngưỡng an toàn theo thời gian thực.":
     "Detect sudden sales spikes/drops, stockout risks, and excess inventory in real time.",
-  "Đang kiểm tra phiên đăng nhập SIA-Lite…": "Verifying SIA-Lite session…",
+  "Đang kiểm tra phiên đăng nhập MartVi Insight…": "Verifying MartVi Insight session…",
 
   // Header & Notifications
   "Tra cứu nhanh số liệu (Ctrl+K)…": "Quick data lookup (Ctrl+K)…",
@@ -197,8 +197,6 @@ const VI_TO_EN_EXACT: Record<string, string> = {
 
   // Panels, Charts & Tables
   "Xuất Excel": "Export Excel",
-  "Xuất PDF": "Export PDF",
-  "Xuất CSV": "Export CSV",
   "Xuất Excel Đơn hàng NCC": "Export Supplier PO (Excel)",
   "Diễn biến Doanh thu thuần so với Cùng kỳ năm trước":
     "Net Revenue Trend vs. Prior Year",
@@ -390,13 +388,12 @@ const VI_TO_EN_EXACT: Record<string, string> = {
   "Đồng bộ tự động": "Auto-Sync",
   "Tài liệu OpenAPI ↗": "OpenAPI Docs ↗",
   "Khởi tạo Dataset 400 ngày": "Seed 400-Day Dataset",
-  "Kiểm tra Định dạng & Nạp Dữ liệu CSV": "Validate & Import CSV Data",
   "Lịch sử Các lần Nạp & Kiểm định Dữ liệu": "Data Import & Validation History",
-  "Mẫu CSV Bán hàng": "Sales CSV Template",
-  "Mẫu CSV Tồn kho": "Inventory CSV Template",
+  "Mẫu Excel Bán hàng": "Sales Excel Template",
+  "Mẫu Excel Tồn kho": "Inventory Excel Template",
 
   // Floating AI Chat Bubble & Assistant
-  "Trợ lý AI SIA-Lite": "SIA-Lite AI Assistant",
+  "Trợ lý AI MartVi Insight": "MartVi Insight AI Assistant",
   "Hỏi đáp nhanh doanh thu, tồn kho & vận hành":
     "Quick Q&A on revenue, inventory & operations",
   "Mở rộng ↗": "Expand ↗",
@@ -440,7 +437,7 @@ export function translateSiaText(text: string, locale: Locale): string {
   if (exact) return text.replace(trimmed, exact);
 
   // Dynamic patterns
-  let out = trimmed;
+  const out = trimmed;
 
   const foundMatch = out.match(/^Tìm thấy (\d+) \/ (\d+) dòng$/);
   if (foundMatch) return `Found ${foundMatch[1]} / ${foundMatch[2]} rows`;

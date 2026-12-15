@@ -6,9 +6,12 @@
 
 @theme {
   --font-*: initial;
-  --font-outfit: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-sans: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-outfit:
+    "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans:
+    "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --breakpoint-*: initial;
   --breakpoint-2xsm: 375px;
@@ -17,7 +20,7 @@
   --breakpoint-sm: 640px;
   --breakpoint-md: 768px;
   --breakpoint-lg: 1024px;
-  --breakpoint-xl: 1280px;
+  --breakpoint-xl: 1200px;
   --breakpoint-2xl: 1536px;
 
   --text-heading-one: 64px;
@@ -173,7 +176,7 @@
   }
 
   table tbody tr {
-    @apply transition-colors duration-150 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] dark:text-white;
+    @apply transition-colors duration-150 hover:bg-slate-50/80 dark:text-white dark:hover:bg-white/[0.03];
   }
 
   table thead th {
@@ -181,7 +184,7 @@
   }
 
   table tbody td {
-    @apply px-3 py-2.5 align-middle text-[12.5px] leading-snug text-slate-800 dark:text-white;
+    @apply px-3 py-2 align-middle text-[12.5px] leading-snug text-slate-800 dark:text-white;
   }
 
   [class*="col-span-"] {
@@ -295,6 +298,19 @@
   scrollbar-width: none; /* Firefox */
 }
 
+/* Five suggestions with four gaps. Keep the count outside the scroll area. */
+.sia-search-results {
+  --row: 2.25rem;
+  --gap: 0.125rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: var(--row);
+  gap: var(--gap);
+  max-height: calc(5 * var(--row) + 4 * var(--gap));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
 @utility custom-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: #94a3b8 transparent;
@@ -325,7 +341,9 @@
   /* Remove Date Icon except on explicit SIA filter date inputs */
   input[type="date"]:not(.smartbi-date-input)::-webkit-inner-spin-button,
   input[type="time"]::-webkit-inner-spin-button,
-  input[type="date"]:not(.smartbi-date-input)::-webkit-calendar-picker-indicator,
+  input[type="date"]:not(
+      .smartbi-date-input
+    )::-webkit-calendar-picker-indicator,
   input[type="time"]::-webkit-calendar-picker-indicator {
     display: none;
     -webkit-appearance: none;
@@ -969,5 +987,112 @@ pre[class*="language-"].line-numbers {
 @media (max-width: 640px) {
   .custom-calendar .fc-timegrid {
     min-width: 580px;
+  }
+}
+
+@layer utilities {
+  .sia-aligned-grid > .sia-panel {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+  }
+}
+
+
+/* MartVi workspace: size the content after the navigation rail and page gutters. */
+@layer components {
+  .sia-workspace {
+    container-type: inline-size;
+    --sia-section-gap: 1rem;
+  }
+  .sia-workspace :where(table, dd) {
+    font-variant-numeric: tabular-nums;
+  }
+  .sia-workspace :where(input, textarea) {
+    caret-color: var(--color-brand-500);
+  }
+  .sia-workspace :where(summary, button, a, [role="tab"]):focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+  .sia-heading > :last-child:not(:first-child) {
+    min-height: 2.25rem;
+  }
+  .sia-panel-header > :first-child {
+    min-width: 0;
+    flex: 1 1 16rem;
+  }
+  .sia-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sia-section-gap);
+  }
+  .sia-metric {
+    overflow-wrap: anywhere;
+  }
+  .sia-metric strong {
+    text-wrap: balance;
+  }
+  .sia-metrics.sia-five > :last-child {
+    grid-column: 1 / -1;
+  }
+  @container (min-width: 36rem) {
+    .sia-metrics.sia-five {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .sia-metrics.sia-five > * {
+      grid-column: span 2;
+    }
+    .sia-metrics.sia-five > :nth-last-child(-n + 2) {
+      grid-column: span 3;
+    }
+  }
+  @container (min-width: 56rem) {
+    .sia-metrics.sia-five {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .sia-metrics.sia-five > :nth-child(n) {
+      grid-column: auto;
+    }
+  }
+  @container (max-width: 35.99rem) {
+    .sia-metrics {
+      gap: 0.75rem;
+    }
+    .sia-heading > :last-child:not(:first-child):has(.sia-forecast-fields) {
+      width: 100%;
+    }
+    .sia-section-tabs {
+      width: 100%;
+    }
+    .sia-section-tabs [role="tab"] {
+      flex: 1 1 6rem;
+      height: auto;
+      padding-block: 0.5rem;
+    }
+  }
+  @container (max-width: 19rem) {
+    .sia-metrics {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
+@container (max-width: 47.99rem) {
+  .sia-users,
+  .sia-users tbody {
+    display: block;
+    width: 100%;
+  }
+}
+
+/* Keep the label, value and note baselines aligned when Vietnamese labels wrap. */
+@supports (grid-template-rows: subgrid) {
+  .sia-metrics > .sia-metric {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 0;
   }
 }

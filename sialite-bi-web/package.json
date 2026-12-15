@@ -50,6 +50,7 @@
     "swiper": "^14.3.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3",
+    "write-excel-file": "^2.3.10",
     "zod": "^3.25.76"
   },
   "devDependencies": {

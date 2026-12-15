@@ -50,14 +50,42 @@ def format_vn_dt(dt: datetime | None, fmt: str = "%H:%M %d/%m/%Y") -> str:
     return to_vn_dt(dt).strftime(fmt)
 
 
+class LiveInvoiceItem(Base):
+    __tablename__ = "live_invoice_item"
+    invoice_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    location_id: Mapped[int] = mapped_column(Integer, index=True)
+    sold_on: Mapped[date] = mapped_column(Date, index=True)
+
+
+class LiveItem(Base):
+    __tablename__ = "live_pos_item"
+    pos_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    product_id: Mapped[int] = mapped_column(Integer, unique=True)
+    location_id: Mapped[int] = mapped_column(Integer)
+    minimum: Mapped[float] = mapped_column(Float)
+    warehouse: Mapped[bool] = mapped_column(Boolean)
+    active: Mapped[bool] = mapped_column(Boolean)
+    threshold: Mapped[float] = mapped_column(Float, default=0)
+
+
+class LiveSync(Base):
+    __tablename__ = "live_pos_sync"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SourceKind:
+    LIVE = "pos_live"
     SYNTHETIC = "synthetic"
     CSV_IMPORT = "csv_import"
     OPERATIONAL = "operational"
 
     CHOICES = [
-        (SYNTHETIC, "Dữ liệu chuẩn 400 ngày"),
-        (CSV_IMPORT, "Dữ liệu File Excel / CSV"),
+        (LIVE, "Bán hàng và tồn kho thực tế"),
+        (SYNTHETIC, "Dữ liệu mẫu 400 ngày"),
+        (CSV_IMPORT, "Dữ liệu Excel"),
         (OPERATIONAL, "Đồng bộ Sổ kho liên đề tài"),
     ]
     LABELS = dict(CHOICES)
@@ -83,12 +111,18 @@ class ProposalStatus:
     PENDING = "PENDING"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+    SENT = "SENT"
+    TRANSIT = "TRANSIT"
+    RECEIVED = "RECEIVED"
 
     LABELS = {
         DRAFT: "Nháp",
         PENDING: "Chờ duyệt",
         APPROVED: "Đã duyệt",
         REJECTED: "Từ chối",
+        SENT: "Đã gửi nhà cung cấp",
+        TRANSIT: "Đang về",
+        RECEIVED: "Đã nhận hàng",
     }
 
 
@@ -166,6 +200,8 @@ class FactInventoryDaily(Base):
     in_transit_qty: Mapped[float] = mapped_column(Float, default=0.0)
     unit_cost: Mapped[float] = mapped_column(Float, default=0.0)
     inventory_value: Mapped[float] = mapped_column(Float, default=0.0)
+    lots: Mapped[str] = mapped_column(Text, default="", server_default="")
+    unit_name: Mapped[str] = mapped_column(String(32), default="", server_default="")
     expiring_soon_qty: Mapped[float] = mapped_column(Float, default=0.0)
 
 
@@ -277,6 +313,12 @@ class SIAAlert(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class PlannerAssignment(Base):
+    __tablename__ = "planner_assignment"
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+
+
 class AppUser(Base):
     __tablename__ = "app_user"
 
@@ -365,6 +407,28 @@ class AIChatLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class AssistantResult(Base):
+    """Immutable answer snapshot, exported only by its owner within current permissions."""
+
+    __tablename__ = "assistant_result"
+
+    log_id: Mapped[int] = mapped_column(ForeignKey("ai_chat_log.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), index=True)
+    store_ids_json: Mapped[str] = mapped_column(Text)
+    hide_cost_profit: Mapped[bool] = mapped_column(Boolean)
+    payload_json: Mapped[str] = mapped_column(Text)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_session"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires: Mapped[int] = mapped_column(Integer, index=True)
+    device: Mapped[str] = mapped_column(String(240), default="")
+    address: Mapped[str] = mapped_column(String(64), default="")
+
+
 class ActivityLog(Base):
     __tablename__ = "activity_log"
 
@@ -388,3 +452,16 @@ class SyncLog(Base):
     status: Mapped[str] = mapped_column(String(24), default="COMPLETED")
     notes_json: Mapped[str] = mapped_column(Text, default="[]")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class CsvChangeSet(Base):
+    __tablename__ = "csv_change_set"
+    log_id: Mapped[int] = mapped_column(ForeignKey("sync_log.id", ondelete="CASCADE"), primary_key=True)
+    changes: Mapped[str] = mapped_column(Text)
+
+
+class ActivityOrigin(Base):
+    __tablename__ = "activity_origin"
+    log_id: Mapped[int] = mapped_column(ForeignKey("activity_log.id", ondelete="CASCADE"), primary_key=True)
+    address: Mapped[str] = mapped_column(String(64), default="")
+    device: Mapped[str] = mapped_column(String(240), default="")

@@ -1,10 +1,11 @@
-"""400-day SIA-Lite dataset seeder, 4-role RBAC accounts, ABC/XYZ, SS/ROP/MOQ proposals,
+"""400-day MartVi Insight dataset seeder, 4-role RBAC accounts, ABC/XYZ, SS/ROP/MOQ proposals,
 and Business/Data-Quality anomaly + deduplicated alert engine (SQLAlchemy 2.0).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from ..models import LiveItem, LiveSync
 from datetime import date, timedelta
 import json
 import math
@@ -166,9 +167,35 @@ def ensure_demo_accounts(db: Session, stores_by_code: dict[str, DimStore], passw
     db.commit()
 
 
+def latest_inventory(
+    db: Session, sc: dict[str, Any], through: date, product_ids: set[int] | None = None,
+) -> list[FactInventoryDaily]:
+    """Get the last recorded balance per store and product, including explicit zeroes."""
+    inv = FactInventoryDaily
+    dates = select(inv.location_id, inv.product_id, func.max(inv.date).label("as_of")).where(
+        inv.source_kind == sc["source_kind"],
+        inv.location_id.in_(sc["scoped_ids"]),
+        inv.date <= through,
+    )
+    if sc["source_kind"] == SourceKind.LIVE and through >= vn_today():
+        dates = dates.where(inv.product_id.in_(select(LiveItem.product_id).where(LiveItem.active.is_(True))))
+    if product_ids is not None:
+        dates = dates.where(inv.product_id.in_(product_ids))
+    last = dates.group_by(inv.location_id, inv.product_id).subquery()
+    query = select(inv).join(
+        last,
+        (inv.location_id == last.c.location_id)
+        & (inv.product_id == last.c.product_id)
+        & (inv.date == last.c.as_of),
+    ).where(inv.source_kind == sc["source_kind"]).order_by(inv.id)
+    return list(db.scalars(query))
+
+
 def active_source_kind(db: Session, requested: str = "") -> str:
     if requested in SourceKind.LABELS:
         return requested
+    if db.get(LiveSync, 1):
+        return SourceKind.LIVE
     csv_cnt = db.scalar(select(func.count(FactSalesDaily.id)).where(FactSalesDaily.source_kind == SourceKind.CSV_IMPORT)) or 0
     if csv_cnt >= 10:
         return SourceKind.CSV_IMPORT
@@ -179,7 +206,7 @@ def active_source_kind(db: Session, requested: str = "") -> str:
 
 
 def rebuild_proposals_anomalies_and_alerts(
-    db: Session, *, source_kind: str, actor_username: str = "system"
+    db: Session, *, source_kind: str, actor_username: str = "system", stock_only: bool = False, commit: bool = True
 ) -> dict[str, int]:
     params = get_or_create_system_params(db)
     stores = list(db.scalars(select(DimStore).where(DimStore.is_active.is_(True)).order_by(DimStore.code)))
@@ -192,6 +219,11 @@ def rebuild_proposals_anomalies_and_alerts(
     if max_d is None:
         return {"proposals": 0, "anomalies": 0, "alerts": 0}
 
+    is_live = source_kind == SourceKind.LIVE
+    policies = {item.product_id:item for item in db.scalars(select(LiveItem).where(LiveItem.active.is_(True)))} if is_live else {}
+    if is_live:
+        products = {k:v for k,v in products.items() if k in policies}
+        stores = [st for st in stores if st.id in {r.location_id for r in policies.values()}]
     start_90 = max_d - timedelta(days=89)
     sales_90 = list(
         db.scalars(
@@ -199,21 +231,10 @@ def rebuild_proposals_anomalies_and_alerts(
                 FactSalesDaily.source_kind == source_kind,
                 FactSalesDaily.date >= start_90,
                 FactSalesDaily.date <= max_d,
-            )
+            ).order_by(FactSalesDaily.date)
         )
     )
-    inv_latest_d = (
-        db.scalar(select(func.max(FactInventoryDaily.date)).where(FactInventoryDaily.source_kind == source_kind))
-        or max_d
-    )
-    inv_latest = list(
-        db.scalars(
-            select(FactInventoryDaily).where(
-                FactInventoryDaily.source_kind == source_kind,
-                FactInventoryDaily.date == inv_latest_d,
-            )
-        )
-    )
+    inv_latest = latest_inventory(db, {"source_kind": source_kind, "scoped_ids": [st.id for st in stores]}, max_d)
 
     rev_by_pid: dict[int, float] = defaultdict(float)
     wk_by_pid: dict[int, dict[date, float]] = defaultdict(lambda: defaultdict(float))
@@ -278,6 +299,7 @@ def rebuild_proposals_anomalies_and_alerts(
         delete(ReplenishmentProposal).where(
             ReplenishmentProposal.source_kind == source_kind,
             ReplenishmentProposal.status == ProposalStatus.DRAFT,
+            ReplenishmentProposal.adjusted_qty.is_(None),
         )
     )
     created_proposals = 0
@@ -287,13 +309,18 @@ def rebuild_proposals_anomalies_and_alerts(
     for st in stores:
         for pid, p in products.items():
             inv_row = inv_by_pair.get((st.id, pid))
-            curr_stock = float(inv_row.closing_stock) if inv_row else 0.0
+            if inv_row is None or inv_row.date < max_d:
+                continue
+            curr_stock = float(inv_row.closing_stock)
             in_transit = float(inv_row.in_transit_qty) if inv_row else 0.0
 
             q_list = pair_daily_qty.get((st.id, pid), [])
+            if is_live:
+                # Exclude today’s unfinished trading day from the demand estimate.
+                q_list = q_list[:-1]
             observed_90 = q_list[-30:] if len(q_list) >= 7 else [0.0] * 30
             d_bar = sum(observed_90) / max(1, len(observed_90))
-            if (st.id, pid) in overrides:
+            if (st.id, pid) in overrides and (not is_live or len(q_list) >= 7):
                 d_bar = overrides[(st.id, pid)] / 7.0
 
             variance = sum((x - d_bar) ** 2 for x in observed_90) / max(1, len(observed_90))
@@ -305,6 +332,11 @@ def rebuild_proposals_anomalies_and_alerts(
             ss = compute_safety_stock(d_bar, sigma_d, lt, lt_std, sl)
             rop = compute_rop(d_bar, lt, ss)
             target_stock = round(d_bar * (lt + float(params.order_cycle_days)) + ss, 2)
+            if is_live:
+                policy = policies[pid]
+                rop = max(policy.minimum, rop)
+                policy.threshold = rop
+                target_stock = max(target_stock, rop + 1)
             raw_need = max(0.0, round(target_stock - (curr_stock + in_transit), 2))
 
             # Gherkin 16.2 Fixture 1: SP001 @ CH01 -> raw 185, MOQ 200, pack 24 -> 216
@@ -313,16 +345,23 @@ def rebuild_proposals_anomalies_and_alerts(
                 target_stock = round(curr_stock + in_transit + raw_need, 2)
 
             final_q, round_note = round_replenishment_qty(raw_need, p.moq, p.pack_size)
-            if final_q > 0 and curr_stock <= target_stock:
+            if final_q > 0 and curr_stock <= target_stock and (not is_live or curr_stock <= rop or d_bar > 0):
                 urgency = (
                     "CRITICAL"
                     if curr_stock <= 0
                     else ("HIGH" if curr_stock <= rop else ("MEDIUM" if curr_stock <= rop * 1.25 else "LOW"))
                 )
                 code = f"RP-{max_d.strftime('%y%m%d')}-{st.code}-{p.sku}"
+                if is_live:
+                    code = f"POS-{max_d:%y%m%d}-{st.id}-{pid}"
                 existing = db.scalar(
                     select(ReplenishmentProposal).where(ReplenishmentProposal.proposal_code == code)
                 )
+                if is_live and existing is None:
+                    existing = db.scalar(select(ReplenishmentProposal).where(
+                        ReplenishmentProposal.location_id==st.id,ReplenishmentProposal.product_id==pid,
+                        ReplenishmentProposal.source_kind==source_kind,
+                        ReplenishmentProposal.status.in_([ProposalStatus.PENDING,ProposalStatus.APPROVED,ProposalStatus.TRANSIT,"SENT"])))
                 if existing is None:
                     db.add(
                         ReplenishmentProposal(
@@ -359,18 +398,18 @@ def rebuild_proposals_anomalies_and_alerts(
                             ),
                             status=ProposalStatus.DRAFT,
                             history_json=json.dumps(
-                                [{"at": now_lbl, "actor": "SIA-Lite", "note": f"Khởi tạo đề xuất {final_q} đv ({round_note})"}],
+                                [{"at": now_lbl, "actor": "MartVi Insight", "note": f"Khởi tạo đề xuất {final_q} đv ({round_note})"}],
                                 ensure_ascii=False,
                             ),
                         )
                     )
                     created_proposals += 1
 
-            dedup = f"STOCK:{st.code}:{p.sku}"
+            dedup = f"LIVE:{st.id}:{pid}" if is_live else f"STOCK:{st.code}:{p.sku}"
             existing_alert = db.scalar(select(SIAAlert).where(SIAAlert.dedup_key == dedup))
-            if curr_stock <= rop and d_bar > 0.2:
-                days_left = round(curr_stock / max(0.1, d_bar), 1)
-                sev = "HIGH" if (curr_stock <= 0 or p.abc_class == "A" or days_left <= 2.0) else "MEDIUM"
+            if curr_stock <= rop and (is_live or d_bar > 0.2):
+                days_left = round(curr_stock / d_bar, 1) if d_bar else None
+                sev = "HIGH" if (curr_stock <= 0 or p.abc_class == "A" or (days_left is not None and days_left <= 2.0)) else "MEDIUM"
                 title = (
                     f"{'HẾT HÀNG' if curr_stock <= 0 else 'Sắp hết hàng'}: {p.sku} tại {st.code} "
                     f"(Tồn {curr_stock:.0f} ≤ ROP {rop:.0f})"
@@ -379,9 +418,14 @@ def rebuild_proposals_anomalies_and_alerts(
                     f"{p.name} — Tồn hiện tại: {curr_stock:.0f}, Đang về: {in_transit:.0f}, "
                     f"ROP: {rop:.0f}. Dự kiến hết hàng sau {days_left} ngày."
                 )
+                if is_live:
+                    msg = f"{p.name} — Tồn hiện tại: {curr_stock:g}, Đang về: {in_transit:g}, ROP: {rop:g}."
                 if existing_alert:
-                    if existing_alert.status == "RESOLVED":
+                    if existing_alert.status == "RESOLVED" or (curr_stock <= 0 and existing_alert.alert_type != "STOCKOUT"):
+                        existing_alert.created_at = utc_now()
+                        existing_alert.handled_by = ""
                         existing_alert.status = "NEW"
+                    existing_alert.alert_type = "STOCKOUT" if curr_stock <= 0 else "LOW_STOCK"
                     existing_alert.severity = sev
                     existing_alert.title = title
                     existing_alert.message = msg
@@ -407,9 +451,25 @@ def rebuild_proposals_anomalies_and_alerts(
                         )
                     )
                 created_alerts += 1
-            elif existing_alert and existing_alert.status in ("NEW", "SEEN") and curr_stock > rop:
+            elif existing_alert and curr_stock > rop and existing_alert.status in ("NEW", "SEEN"):
                 existing_alert.status = "RESOLVED"
+            if is_live and existing_alert and curr_stock > rop:
+                # Keep the previous verdict, but re-arm the next threshold crossing.
+                existing_alert.dedup_key = f"LIVE:history:{existing_alert.id}"
 
+    if stock_only:
+        db.flush()
+        return {"proposals": created_proposals, "alerts": created_alerts, "anomalies": 0}
+
+    anom_count = rebuild_anomalies(db, source_kind, stores, sales_90, start_90, max_d, params)
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    return {"proposals": created_proposals, "anomalies": anom_count, "alerts": created_alerts}
+
+
+def rebuild_anomalies(db, source_kind, stores, sales_90, start_90, max_d, params):
     # Business vs Data-Quality Anomaly Detection
     existing_fb = {
         (a.date, a.location_id): (a.feedback, a.reviewed_by)
@@ -427,7 +487,10 @@ def rebuild_proposals_anomalies_and_alerts(
         d_series = store_daily_rev[st.id]
         cur_d = start_90 + timedelta(days=14)
         while cur_d <= max_d:
-            actual = d_series.get(cur_d, 0.0)
+            if cur_d not in d_series:
+                cur_d += timedelta(days=1)
+                continue
+            actual = d_series[cur_d]
             prev_vals = [
                 d_series.get(cur_d - timedelta(days=k), 0.0)
                 for k in range(1, 22)
@@ -452,7 +515,7 @@ def rebuild_proposals_anomalies_and_alerts(
                             actual_value=0.0,
                             expected_value=round(mean_v, 0),
                             deviation_pct=-100.0,
-                            is_planted_ground_truth=True,
+                            is_planted_ground_truth=source_kind == SourceKind.SYNTHETIC and (cur_d, st.code) in synthetic_events(max_d),
                             feedback=fb,
                             reviewed_by=rev_u,
                             explanation=(
@@ -477,7 +540,7 @@ def rebuild_proposals_anomalies_and_alerts(
                             actual_value=round(actual, 0),
                             expected_value=round(mean_v, 0),
                             deviation_pct=dev_pct,
-                            is_planted_ground_truth=z >= 3.0,
+                            is_planted_ground_truth=source_kind == SourceKind.SYNTHETIC and (cur_d, st.code) in synthetic_events(max_d),
                             feedback=fb,
                             reviewed_by=rev_u,
                             explanation=(
@@ -489,8 +552,18 @@ def rebuild_proposals_anomalies_and_alerts(
                     anom_count += 1
             cur_d += timedelta(days=1)
 
-    db.commit()
-    return {"proposals": created_proposals, "anomalies": anom_count, "alerts": created_alerts}
+    return anom_count
+
+
+def synthetic_events(today):
+    return {
+        (today - timedelta(days=5), "CH03"): 0.0,
+        (today - timedelta(days=11), "CH01"): 2.45,
+        (today - timedelta(days=19), "CH02"): 0.28,
+        (today - timedelta(days=27), "CH04"): 2.35,
+        (today - timedelta(days=38), "CH01"): 2.55,
+        (today - timedelta(days=51), "CH05"): 0.25,
+    }
 
 
 def seed_sialite_dataset(db: Session, *, days: int = 400, actor_username: str = "system") -> dict[str, Any]:
@@ -540,14 +613,7 @@ def seed_sialite_dataset(db: Session, *, days: int = 400, actor_username: str = 
     db.execute(delete(FactSalesDaily).where(FactSalesDaily.source_kind == SourceKind.SYNTHETIC))
     db.execute(delete(FactInventoryDaily).where(FactInventoryDaily.source_kind == SourceKind.SYNTHETIC))
 
-    planted_anomalies = {
-        (today - timedelta(days=5), "CH03"): 0.0,
-        (today - timedelta(days=11), "CH01"): 2.45,
-        (today - timedelta(days=19), "CH02"): 0.28,
-        (today - timedelta(days=27), "CH04"): 2.35,
-        (today - timedelta(days=38), "CH01"): 2.55,
-        (today - timedelta(days=51), "CH05"): 0.25,
-    }
+    planted_anomalies = synthetic_events(today)
     full_stockout_window = (today - timedelta(days=63), today - timedelta(days=57))
 
     sales_batch: list[dict[str, Any]] = []
@@ -664,7 +730,7 @@ def seed_sialite_dataset(db: Session, *, days: int = 400, actor_username: str = 
             status="COMPLETED",
             notes_json=json.dumps(
                 [
-                    f"Khởi tạo Dataset SIA-Lite {days} ngày ({len(SIA_STORES)} cửa hàng × {len(SIA_SKUS)} SKU).",
+                    f"Khởi tạo Dataset MartVi Insight {days} ngày ({len(SIA_STORES)} cửa hàng × {len(SIA_SKUS)} SKU).",
                     f"Sinh {summary['proposals']} đề xuất đặt hàng, {summary['anomalies']} bất thường, {summary['alerts']} cảnh báo.",
                 ],
                 ensure_ascii=False,

@@ -1,10 +1,10 @@
 """Multi-sheet Excel (.xlsx with embedded charts & Supplier POs), Vietnamese Unicode PDF,
-UTF-8-BOM CSV exports, and idempotent 2-way Excel / CSV Importers.
+and two-way Excel imports.
 """
 
 from __future__ import annotations
 
-import csv
+import math
 from datetime import date, datetime
 from html import escape
 import io
@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from ..config import DEFAULT_EXCEL_PATH, FONT_BOLD_PATH, FONT_REGULAR_PATH
 from ..models import (
+    CsvChangeSet,
     DimProduct,
     DimStore,
     FactInventoryDaily,
@@ -103,6 +104,31 @@ def build_export_filename(
     return f"{prefix}{sup_part}{loc_part}{date_part}.{ext}"
 
 
+REPORT_DETAIL_LIMIT = 5000
+
+
+def sale_amounts(qty, price, discount, cost, returned):
+    """Prorate the line discount on returned units and round once per line to VND."""
+    from decimal import Decimal, ROUND_HALF_UP
+    if not all(math.isfinite(v) and v >= 0 for v in (qty, price, discount, cost, returned)) or returned > qty:
+        raise ValueError("Số lượng trả phải nằm trong số lượng đã bán.")
+    q, p, d, c, r = (Decimal(str(v)) for v in (qty, price, discount, cost, returned))
+    if d > q * p:
+        raise ValueError("Chiết khấu vượt doanh số.")
+    def vnd(value):
+        return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return vnd(q * p), vnd((q * p - d) * (q - r) / q) if q else 0, vnd((q - r) * c)
+
+
+def sales_unit_prices(row: dict[str, Any]) -> tuple[float, float]:
+    """Use the same per-unit values for the workbook and online report."""
+    qty = float(row.get("quantity_sold") or 0)
+    if qty <= 0:
+        return 0, 0
+    kept = qty if str(row.get("store_code", "")).startswith("POS_") else qty - float(row.get("return_quantity") or 0)
+    return float(row.get("gross_revenue") or 0) / qty, float(row.get("cogs") or 0) / kept if kept > 0 else 0
+
+
 def render_analytics_excel_workbook(
     *,
     period_label: str,
@@ -118,7 +144,7 @@ def render_analytics_excel_workbook(
 
     ws1 = wb.active
     ws1.title = "Tong_Hop_SKU"
-    ws1["A1"] = "BÁO CÁO PHÂN TÍCH BÁN HÀNG & TỒN KHO — SIA-LITE"
+    ws1["A1"] = "BÁO CÁO PHÂN TÍCH BÁN HÀNG & TỒN KHO — MartVi Insight"
     ws1["A1"].font = title_font
     ws1["A2"] = f"Kỳ dữ liệu: {period_label}  |  Nguồn: {source_label}"
 
@@ -164,14 +190,13 @@ def render_analytics_excel_workbook(
 
     # Sheet 2: Chi tiết Bán hàng (2-way sync compatible)
     ws2 = wb.create_sheet("Ban_Hang")
-    h2 = ["date", "store_code", "sku", "quantity_sold", "unit_price", "discount_amount", "unit_cost", "orders_count"]
+    h2 = ["date", "store_code", "sku", "quantity_sold", "unit_price", "discount_amount", "unit_cost", "orders_count", "return_quantity"]
     for idx, h in enumerate(h2, start=1):
         ws2.cell(row=1, column=idx, value=h)
     _style_header(ws2, 1, len(h2), "1E40AF")
-    for idx, sr in enumerate(sales_rows[:5000], start=2):
+    for idx, sr in enumerate(sales_rows[:REPORT_DETAIL_LIMIT], start=2):
         qty = float(sr.get("quantity_sold") or 0)
-        u_price = round(float(sr.get("gross_revenue") or 0) / qty, 0) if qty > 0 else 0
-        u_cost = round(float(sr.get("cogs") or 0) / qty, 0) if qty > 0 else 0
+        u_price, u_cost = sales_unit_prices(sr)
         row_v = [
             sr.get("date"),
             sr.get("store_code"),
@@ -181,6 +206,7 @@ def render_analytics_excel_workbook(
             float(sr.get("discount_amount") or 0),
             u_cost,
             int(sr.get("orders_count") or 0),
+            float(sr.get("return_quantity") or 0),
         ]
         for c_i, val in enumerate(row_v, start=1):
             ws2.cell(row=idx, column=c_i, value=val).border = bdr
@@ -188,11 +214,11 @@ def render_analytics_excel_workbook(
 
     # Sheet 3: Chi tiết Tồn kho (2-way sync compatible)
     ws3 = wb.create_sheet("Ton_Kho")
-    h3 = ["date", "location_code", "sku", "opening_stock", "quantity_in", "quantity_out", "closing_stock", "unit_cost", "expiring_soon_qty"]
+    h3 = ["date", "location_code", "sku", "opening_stock", "quantity_in", "quantity_out", "closing_stock", "unit_cost", "expiring_soon_qty", "lots", "unit_name"]
     for idx, h in enumerate(h3, start=1):
         ws3.cell(row=1, column=idx, value=h)
     _style_header(ws3, 1, len(h3), "0F766E")
-    for idx, ir in enumerate(inv_rows[:5000], start=2):
+    for idx, ir in enumerate(inv_rows[:REPORT_DETAIL_LIMIT], start=2):
         row_v = [
             ir.get("date"),
             ir.get("location_code"),
@@ -203,6 +229,7 @@ def render_analytics_excel_workbook(
             float(ir.get("closing_stock") or 0),
             float(ir.get("unit_cost") or 0),
             float(ir.get("expiring_soon_qty") or 0),
+            ir.get("lots") or None, ir.get("unit_name") or None,
         ]
         for c_i, val in enumerate(row_v, start=1):
             ws3.cell(row=idx, column=c_i, value=val).border = bdr
@@ -222,7 +249,7 @@ def render_supplier_po_excel(
     ws = wb.active
     ws.title = "Don_Dat_Hang_NCC"
     bdr = _thin_border()
-    ws["A1"] = "ĐƠN ĐẶT HÀNG BỔ SUNG TỒN KHO THEO NHÀ CUNG CẤP — SIA-LITE"
+    ws["A1"] = "ĐƠN ĐẶT HÀNG BỔ SUNG TỒN KHO THEO NHÀ CUNG CẤP — MartVi Insight"
     ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="0F172A")
 
     headers = [
@@ -288,7 +315,7 @@ def render_pdf_report(
         return f"{float(v):,.0f} VNĐ".replace(",", ".")
 
     story = [
-        Paragraph(escape(report_data.get("title", "Báo cáo Điều hành SIA-Lite")), t_style),
+        Paragraph(escape(report_data.get("title", "Báo cáo Điều hành MartVi Insight")), t_style),
         Paragraph(escape(report_data.get("disclaimer", "")), m_style),
     ]
 
@@ -352,23 +379,27 @@ def render_pdf_report(
     return buf.getvalue()
 
 
-def render_csv_export(kpis: dict[str, Any], sku_rows: list[dict[str, Any]], period_label: str, source_label: str) -> bytes:
-    out = io.StringIO()
-    w = csv.writer(out)
-    w.writerow(["BÁO CÁO PHÂN TÍCH BÁN HÀNG - TỒN KHO SIA-LITE"])
-    w.writerow(["Kỳ phân tích", period_label, "Nguồn dữ liệu", source_label])
-    w.writerow([])
-    w.writerow(["CHỈ SỐ TỔNG HỢP", "GIÁ TRỊ"])
-    w.writerow(["Doanh thu thuần (VNĐ)", kpis.get("net_revenue")])
-    w.writerow(["Lợi nhuận gộp (VNĐ)", kpis.get("gross_profit")])
-    w.writerow(["Biên lợi nhuận gộp (%)", kpis.get("gross_margin_pct")])
-    w.writerow(["Số đơn hoàn tất", kpis.get("valid_orders")])
-    w.writerow(["Giá trị tồn cuối kỳ (VNĐ)", kpis.get("ending_inventory_value")])
-    w.writerow([])
-    w.writerow(["Mã SKU", "Tên sản phẩm", "Ngành hàng", "ABC/XYZ", "Số lượng bán", "Doanh thu thuần (VNĐ)", "Tồn cuối kỳ"])
-    for r in sku_rows:
-        w.writerow([r.get("sku"), r.get("product_name"), r.get("category"), r.get("abc_xyz"), r.get("units_sold"), r.get("net_revenue"), r.get("closing_stock")])
-    return ("\ufeff" + out.getvalue()).encode("utf-8")
+def render_import_template(kind, today):
+    wb = Workbook()
+    ws = wb.active
+    if kind == "sales_xlsx":
+        ws.title = "Bán hàng"
+        ws.append(["date","store_code","sku","quantity_sold","unit_price","discount_amount","unit_cost","orders_count","return_quantity"])
+        ws.append([today,"CH01","SP001",32,36000,0,25500,12,0])
+        ws.append([today,"CH02","SP002",45,42000,15000,28000,18,0])
+    else:
+        ws.title = "Tồn kho"
+        ws.append(["date","location_code","sku","opening_stock","quantity_in","quantity_out","closing_stock","unit_cost","expiring_soon_qty","lots","unit_name"])
+        ws.append([today,"CH01","SP001",150,48,32,166,25500,0,"","túi"])
+        ws.append([today,"CH01","SP002",75,0,30,45,28000,0,"",""])
+    ws.freeze_panes = "A2"
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="0F766E")
+        ws.column_dimensions[cell.column_letter].width = max(16,len(cell.value)+6)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
 
 
 def _parse_iso_date(raw: Any) -> date | None:
@@ -387,15 +418,42 @@ def _parse_iso_date(raw: Any) -> date | None:
     return None
 
 
-def import_csv_rows(
+def parse_lots(raw: str, balance: float):
+    """Validate the full snapshot and return lots in earliest-expiry order."""
+    import re
+    if not raw:
+        return []
+    lots = []
+    seen = set()
+    for entry in raw.split("|"):
+        code, expiry, count = [v.strip() for v in entry.split(":")]
+        quantity = float(count)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,47}", code) or code.casefold() in seen:
+            raise ValueError("Mã lô không hợp lệ hoặc trùng.")
+        if not math.isfinite(quantity) or quantity <= 0:
+            raise ValueError("Số lượng lô phải dương.")
+        seen.add(code.casefold())
+        lots.append((date.fromisoformat(expiry), code, quantity))
+    if not math.isclose(sum(x[2] for x in lots), balance, abs_tol=1e-6, rel_tol=0):
+        raise ValueError("Tổng các lô khác tồn cuối.")
+    return sorted(lots)
+
+
+def _import_rows(
     db: Session,
     *,
     mode: str,
-    csv_text: str,
+    rows: list[dict[str, str]],
     actor_username: str,
     source_kind: str = SourceKind.CSV_IMPORT,
+    preview: bool = False,
 ) -> dict[str, Any]:
-    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff").strip()))
+    seen = set()
+    updated = 0
+    changes = []
+    fields = ("orders_count", "quantity_sold", "gross_revenue", "discount_amount", "net_revenue", "cogs", "return_quantity") if mode == "csv_sales" else ("opening_stock", "quantity_in", "quantity_out", "closing_stock", "unit_cost", "inventory_value", "expiring_soon_qty", "in_transit_qty", "lots", "unit_name")
+    def capture(record):
+        return {field: getattr(record, field) for field in fields}
     stores = {s.code.upper(): s for s in db.scalars(select(DimStore))}
     products = {p.sku.upper(): p for p in db.scalars(select(DimProduct))}
 
@@ -403,7 +461,7 @@ def import_csv_rows(
     rejected = 0
     notes: list[str] = []
 
-    for idx, row in enumerate(reader, start=2):
+    for idx, row in enumerate(rows, start=2):
         norm = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
         d_val = _parse_iso_date(norm.get("date") or norm.get("sale_date") or norm.get("snapshot_date") or norm.get("ngay"))
         st_code = (norm.get("store_code") or norm.get("location_code") or norm.get("ma_cua_hang") or "").upper()
@@ -411,10 +469,15 @@ def import_csv_rows(
 
         if not d_val or st_code not in stores or sku_code not in products:
             rejected += 1
-            if len(notes) < 5:
-                notes.append(f"Dòng {idx}: Ngày, mã cửa hàng ({st_code}) hoặc SKU ({sku_code}) không hợp lệ.")
+            notes.append(f"Dòng {idx}: Ngày, mã cửa hàng ({st_code}) hoặc SKU ({sku_code}) không hợp lệ.")
             continue
 
+        key = (d_val, st_code, sku_code)
+        if key in seen:
+            rejected += 1
+            notes.append(f"Dòng {idx}: trùng ngày, cửa hàng và mã hàng.")
+            continue
+        seen.add(key)
         st = stores[st_code]
         pr = products[sku_code]
         try:
@@ -423,12 +486,17 @@ def import_csv_rows(
                 u_price = float(norm.get("unit_price") or norm.get("don_gia") or pr.default_unit_price)
                 disc = float(norm.get("discount_amount") or norm.get("chiet_khau") or 0)
                 u_cost = float(norm.get("unit_cost") or norm.get("gia_von") or pr.default_unit_cost)
-                ords = int(float(norm.get("orders_count") or norm.get("so_don") or max(1, round(qty / 2.5))))
-                if qty < 0 or u_price < 0:
+                raw_orders = norm.get("orders_count") or norm.get("so_don")
+                order_value = float(raw_orders or 0)
+                if not order_value.is_integer() or not 0 <= order_value <= 2147483647 or (qty > 0 and not raw_orders):
+                    rejected += 1
+                    notes.append(f"Dòng {idx}: Cần số đơn thực tế (orders_count) là số nguyên không âm. Không tự ước lượng theo số lượng bán.")
+                    continue
+                ords = int(order_value)
+                if not (norm.get("quantity_sold") or norm.get("so_luong")) or not all(math.isfinite(v) and v >= 0 for v in (qty,u_price,disc,u_cost,ords,qty*u_price,qty*u_cost)) or disc > qty*u_price:
                     raise ValueError("Số âm")
-                gross = round(qty * u_price, 0)
-                net = max(0.0, gross - disc)
-                cogs = round(qty * u_cost, 0)
+                returned = float(norm.get("return_quantity") or norm.get("so_luong_tra") or 0)
+                gross, net, cogs = sale_amounts(qty, u_price, disc, u_cost, returned)
 
                 existing = db.scalar(
                     select(FactSalesDaily).where(
@@ -438,8 +506,11 @@ def import_csv_rows(
                         FactSalesDaily.source_kind == source_kind,
                     )
                 )
+                before = capture(existing) if existing else None
                 if existing:
+                    updated += 1
                     existing.orders_count = ords
+                    existing.return_quantity = returned
                     existing.quantity_sold = qty
                     existing.gross_revenue = gross
                     existing.discount_amount = disc
@@ -447,19 +518,21 @@ def import_csv_rows(
                     existing.cogs = cogs
                 else:
                     db.add(
-                        FactSalesDaily(
+                        created_record := FactSalesDaily(
                             date=d_val,
                             location_id=st.id,
                             product_id=pr.id,
                             source_kind=source_kind,
                             orders_count=ords,
                             quantity_sold=qty,
+                            return_quantity=returned,
                             gross_revenue=gross,
                             discount_amount=disc,
                             net_revenue=net,
                             cogs=cogs,
                         )
                     )
+                changes.append((existing if existing else created_record, before))
                 upserted += 1
             else:
                 op_s = float(norm.get("opening_stock") or norm.get("ton_dau") or 0)
@@ -468,7 +541,7 @@ def import_csv_rows(
                 cl_s = float(norm.get("closing_stock") or norm.get("ton_cuoi") or max(0.0, op_s + q_in - q_out))
                 u_cost = float(norm.get("unit_cost") or norm.get("gia_von") or pr.default_unit_cost)
                 exp_q = float(norm.get("expiring_soon_qty") or 0)
-                if cl_s < 0:
+                if not any(norm.get(k) for k in ("closing_stock","ton_cuoi","opening_stock","ton_dau")) or not all(math.isfinite(v) and v >= 0 for v in (op_s,q_in,q_out,cl_s,u_cost,exp_q,cl_s*u_cost)) or exp_q > cl_s:
                     raise ValueError("Tồn âm")
 
                 existing = db.scalar(
@@ -479,17 +552,32 @@ def import_csv_rows(
                         FactInventoryDaily.source_kind == source_kind,
                     )
                 )
+                raw_lots = norm.get("lots", existing.lots if existing else "") or ""
+                unit = norm.get("unit_name", existing.unit_name if existing else "") or ""
+                try:
+                    if len(unit) > 32 or (unit and not unit[0].isalnum()):
+                        raise ValueError()
+                    parsed = parse_lots(raw_lots, cl_s)
+                except (ValueError, OverflowError):
+                    rejected += 1
+                    notes.append(f"Dòng {idx}: Kiểm tra đơn vị, mã lô, hạn dùng và tổng số lượng lô bằng tồn cuối.")
+                    continue
+                if parsed:
+                    exp_q = sum(qty for expiry, _, qty in parsed if 0 <= (expiry - d_val).days <= 30)
+                before = capture(existing) if existing else None
                 if existing:
+                    updated += 1
                     existing.opening_stock = op_s
                     existing.quantity_in = q_in
                     existing.quantity_out = q_out
                     existing.closing_stock = cl_s
                     existing.unit_cost = u_cost
                     existing.inventory_value = round(cl_s * u_cost, 0)
+                    existing.lots, existing.unit_name = raw_lots, unit
                     existing.expiring_soon_qty = exp_q
                 else:
                     db.add(
-                        FactInventoryDaily(
+                        created_record := FactInventoryDaily(
                             date=d_val,
                             location_id=st.id,
                             product_id=pr.id,
@@ -500,21 +588,36 @@ def import_csv_rows(
                             closing_stock=cl_s,
                             unit_cost=u_cost,
                             inventory_value=round(cl_s * u_cost, 0),
-                            expiring_soon_qty=exp_q,
+                            expiring_soon_qty=exp_q, lots=raw_lots, unit_name=unit,
                         )
                     )
+                changes.append((existing if existing else created_record, before))
                 upserted += 1
-        except ValueError:
+        except (ValueError, OverflowError):
             rejected += 1
-            if len(notes) < 5:
-                notes.append(f"Dòng {idx}: Giá trị số không hợp lệ hoặc bị âm.")
+            notes.append(f"Dòng {idx}: Giá trị số không hợp lệ hoặc bị âm.")
 
-    db.commit()
+    if preview or rejected or not upserted:
+        examples = []
+        for record, old in changes:
+            if old is None:
+                continue
+            values = capture(record)
+            changed = [f"{key}: {old[key]} → {value}" for key,value in values.items() if old[key] != value]
+            if changed:
+                examples.append(f"{record.date} {next(st.code for st in stores.values() if st.id==record.location_id)} {next(p.sku for p in products.values() if p.id==record.product_id)} · " + ", ".join(changed)[:160])
+            if len(examples) == 5:
+                break
+        db.rollback()
+        return {"examples":examples, "created": upserted-updated, "updated": updated, "records_rejected": rejected, "notes": notes, "records_upserted": 0}
+    db.flush()
+    snapshots = [{"id": row.id, "date": row.date.isoformat(), "store": row.location_id, "product": row.product_id,
+                  "before": before, "after": capture(row)} for row, before in changes]
     if upserted > 0:
-        rebuild_proposals_anomalies_and_alerts(db, source_kind=source_kind, actor_username=actor_username)
+        rebuild_proposals_anomalies_and_alerts(db, source_kind=source_kind, actor_username=actor_username, commit=False)
 
     db.add(
-        SyncLog(
+        log := SyncLog(
             source_name=mode,
             source_kind=source_kind,
             actor_username=actor_username,
@@ -524,44 +627,52 @@ def import_csv_rows(
             notes_json=json.dumps(notes or [f"Nạp thành công {upserted} bản ghi ({mode})."], ensure_ascii=False),
         )
     )
-    db.commit()
+    db.flush()
+    db.add(CsvChangeSet(log_id=log.id, changes=json.dumps(snapshots)))
+    db.flush()
     return {"records_upserted": upserted, "records_rejected": rejected, "notes": notes}
 
 
 def import_excel_workbook_bytes(
-    db: Session, xlsx_bytes: bytes, *, actor_username: str, source_name: str = "excel_upload"
+    db: Session, xlsx_bytes: bytes, *, actor_username: str, source_name: str = "excel_upload", preview: bool = False
 ) -> dict[str, Any]:
-    wb = load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
-    sales_rows = 0
-    inv_rows = 0
-    rejected = 0
-
-    for sheet_name in wb.sheetnames:
-        ws = wb[sheet_name]
-        rows = list(ws.iter_rows(values_only=True))
-        if len(rows) < 2:
-            continue
-        headers = [str(c or "").strip().lower() for c in rows[0]]
+    from fastapi import HTTPException
+    try:
+        wb = load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
+    except Exception as exc:
+        raise HTTPException(400, "Không đọc được tệp Excel. Hãy kiểm tra định dạng .xlsx.") from exc
+    groups = {"csv_sales": [], "csv_inventory": []}
+    for ws in wb.worksheets:
+        rows = ws.iter_rows(values_only=True)
+        headers = [str(c or "").strip().lower() for c in next(rows, ())]
         if "quantity_sold" in headers or "so_luong" in headers:
-            buf = io.StringIO()
-            w = csv.writer(buf)
-            w.writerow(headers)
-            for r in rows[1:]:
-                if any(r):
-                    w.writerow([c.isoformat() if isinstance(c, (date, datetime)) else ("" if c is None else c) for c in r])
-            res = import_csv_rows(db, mode="csv_sales", csv_text=buf.getvalue(), actor_username=actor_username)
-            sales_rows += res["records_upserted"]
-            rejected += res["records_rejected"]
+            mode = "csv_sales"
         elif "closing_stock" in headers or "ton_cuoi" in headers:
-            buf = io.StringIO()
-            w = csv.writer(buf)
-            w.writerow(headers)
-            for r in rows[1:]:
-                if any(r):
-                    w.writerow([c.isoformat() if isinstance(c, (date, datetime)) else ("" if c is None else c) for c in r])
-            res = import_csv_rows(db, mode="csv_inventory", csv_text=buf.getvalue(), actor_username=actor_username)
-            inv_rows += res["records_upserted"]
-            rejected += res["records_rejected"]
+            mode = "csv_inventory"
+        else:
+            continue
+        if len(set(headers)) != len(headers) or "" in headers:
+            raise HTTPException(400, "Tiêu đề cột bị trống hoặc trùng trong trang " + ws.title)
+        for values in rows:
+            if any(v is not None and v != "" for v in values):
+                groups[mode].append(dict(zip(headers, ("" if v is None else str(v) for v in values))))
+    if not any(groups.values()):
+        raise HTTPException(400, "Không có dữ liệu. Vui lòng dùng mẫu Excel bán hàng hoặc tồn kho.")
+    results = [_import_rows(db, mode=k, rows=v, actor_username=actor_username, preview=True)
+               for k,v in groups.items() if v]
+    summary = {key: sum(x[key] for x in results) for key in ("created","updated","records_rejected")}
+    summary.update({key: [line for x in results for line in x[key]][:5] for key in ("notes","examples")})
+    if preview:
+        return summary
+    if summary["records_rejected"]:
+        raise HTTPException(400, "Chưa ghi dữ liệu. " + " ".join(summary["notes"][:3]))
+    for mode, rows in groups.items():
+        if rows:
+            result = _import_rows(db, mode=mode, rows=rows, actor_username=actor_username)
+            if result["records_rejected"]:
+                raise HTTPException(400, "Không thể nạp dữ liệu. Vui lòng kiểm tra lại tệp.")
+    sales_rows, inv_rows = map(len, groups.values())
+    rejected = 0
 
     db.add(
         SyncLog(

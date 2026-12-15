@@ -11,12 +11,12 @@ import time
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, select, event
+from sqlalchemy.orm import Session, object_session
 
 from .config import SECRET_KEY
 from .database import get_db
-from .models import AppUser, DimStore, SIARole, UserStoreGrant
+from .models import ActivityLog, ActivityOrigin, LoginSession, AppUser, DimStore, SIARole, UserStoreGrant
 
 SESSION_COOKIE = "sia_session"
 CSRF_COOKIE = "sia_csrf"
@@ -44,9 +44,33 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_signed_session_token(user_id: int, username: str) -> str:
+def _capture_origin(db: Session, request: Request) -> None:
+    db.info["activity_origin"] = {
+        "address": request.client.host[:64] if request.client else "",
+        "device": request.headers.get("user-agent", "")[:240],
+    }
+
+
+@event.listens_for(ActivityLog, "after_insert")
+def _record_origin(mapper, connection, target):
+    session = object_session(target)
+    origin = session.info.get("activity_origin") if session is not None else None
+    if origin:
+        connection.execute(ActivityOrigin.__table__.insert().values(log_id=target.id, **origin))
+
+
+def create_signed_session_token(user_id: int, username: str, role: str, db: Session, request: Request | None = None) -> str:
+    if request:
+        _capture_origin(db,request)
+    sid = secrets.token_hex(24)
+    now = int(time.time())
+    db.execute(delete(LoginSession).where(LoginSession.expires <= now))
+    db.add(LoginSession(id=sid, user_id=user_id, expires=now+SESSION_TTL_SECONDS,
+                        device=request.headers.get("user-agent","")[:240] if request else "",
+                        address=request.client.host[:64] if request and request.client else ""))
+    db.flush()
     payload = json.dumps(
-        {"uid": user_id, "u": username, "exp": int(time.time()) + SESSION_TTL_SECONDS},
+        {"sid": sid, "uid": user_id, "u": username, "role": role, "exp": int(time.time()) + SESSION_TTL_SECONDS},
         separators=(",", ":"),
     ).encode("utf-8")
     b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
@@ -76,8 +100,17 @@ def get_optional_user(request: Request, db: Session = Depends(get_db)) -> AppUse
     claims = verify_signed_session_token(tok)
     if not claims:
         return None
+    session = db.get(LoginSession, claims["sid"]) if claims.get("sid") else None
+    if not session or session.user_id != claims.get("uid") or session.expires <= time.time():
+        return None
+    request.state.session_id = session.id
+    _capture_origin(db,request)
     user = db.get(AppUser, int(claims["uid"]))
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.role not in (SIARole.ADMIN, SIARole.MANAGER, SIARole.STORE_MANAGER):
+        return None
+    if user.role == SIARole.MANAGER and not permitted_stores_for_user(db, user):
+        return None
+    if claims.get("u") != user.username or claims.get("role") != user.role:
         return None
     return user
 
@@ -100,7 +133,7 @@ def permitted_stores_for_user(db: Session, user: AppUser) -> list[DimStore]:
     )
     if granted_ids and user.role != SIARole.ADMIN:
         return [s for s in all_stores if s.id in granted_ids]
-    if user.role in (SIARole.ADMIN, SIARole.MANAGER, SIARole.PLANNER):
+    if user.role in (SIARole.ADMIN, SIARole.PLANNER):
         return all_stores
     return []
 

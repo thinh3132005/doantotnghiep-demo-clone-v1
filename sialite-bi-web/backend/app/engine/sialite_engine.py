@@ -1,4 +1,4 @@
-"""SIA-Lite Domain Engine: Section 9 Formulas, Weekly Forecasting (P10/P50/P90 + SHAP),
+"""MartVi Insight Domain Engine: Section 9 Formulas, Weekly Forecasting (P10/P50/P90 + SHAP),
 ABC/XYZ 9-Box, Safety Stock/ROP/MOQ Replenishment, Policy Backtest, and NLQ-to-View-SQL.
 """
 
@@ -12,12 +12,10 @@ import unicodedata
 from typing import Any
 
 
-# Vietnamese Holidays (Solar & Lunar approximations for 2025-2027 retail seasonality)
-VN_HOLIDAY_WEEKS = {
-    (2025, 1), (2025, 4), (2025, 5), (2025, 18), (2025, 35), (2025, 42), (2025, 52),
-    (2026, 1), (2026, 7), (2026, 8), (2026, 18), (2026, 36), (2026, 42), (2026, 52),
-    (2027, 1), (2027, 5), (2027, 6), (2027, 18), (2027, 35),
-}
+from statistics import median
+
+# Gregorian holidays and the first day of Tet in the supported sample years.
+TET = {date(2025, 1, 29), date(2026, 2, 17), date(2027, 2, 6)}
 
 
 def strip_accents(text: str) -> str:
@@ -224,8 +222,18 @@ def _week_monday(d: date) -> date:
 
 
 def _is_holiday_week(monday: date) -> int:
-    iso = monday.isocalendar()
-    return 1 if (iso.year, iso.week) in VN_HOLIDAY_WEEKS else 0
+    return int(bool(holiday_label(monday)))
+
+
+def holiday_label(monday):
+    fixed = {(1,1): "Tết Dương lịch", (4,30): "Ngày 30/4", (5,1): "Quốc tế Lao động", (9,2): "Quốc khánh"}
+    labels = []
+    for offset in range(7):
+        day = monday + timedelta(days=offset)
+        name = "Tết Nguyên đán" if day in TET else fixed.get((day.month,day.day))
+        if name:
+            labels.append(f"{name} ({day:%d/%m})")
+    return " · ".join(labels)
 
 
 def _fit_ridge_linear(X: list[list[float]], y: list[float], l2: float = 1.2) -> list[float]:
@@ -268,7 +276,7 @@ def _predict_models_one_step(
 ) -> dict[str, Any]:
     n = len(clean_y)
     if n == 0:
-        return {"ma4": 0.0, "snaive": 0.0, "auto_ets": 0.0, "lightgbm_ml": 0.0, "shap": []}
+        return {"ma4": 0.0, "snaive": 0.0, "auto_ets": 0.0, "ridge": 0.0, "shap": []}
 
     # 1. Baseline: 4-week moving average
     ma4 = sum(clean_y[-4:]) / min(4, n)
@@ -291,13 +299,13 @@ def _predict_models_one_step(
         trend = beta * (level - prev_level) + (1 - beta) * trend
     ets_pred = max(0.0, level + 0.85 * trend)
 
-    # 4. Feature-rich ML (LightGBM-equivalent additive tree/ridge with lag, MA, week-of-year, holiday, price)
+    # 4. Ridge regression with weekly lag, seasonality, holiday and price
     if n < 8:
         return {
             "ma4": max(0.0, ma4),
             "snaive": max(0.0, snaive),
             "auto_ets": ets_pred,
-            "lightgbm_ml": ets_pred,
+            "ridge": ets_pred,
             "shap": [
                 {"factor": "Mức nền trung bình", "impact_pct": 0.0},
             ],
@@ -356,9 +364,75 @@ def _predict_models_one_step(
         "ma4": max(0.0, ma4),
         "snaive": max(0.0, snaive),
         "auto_ets": ets_pred,
-        "lightgbm_ml": ml_pred,
+        "ridge": ml_pred,
         "shap": shap_items,
     }
+
+
+def _season_path(values, horizon, strength=2.0):
+    """Fit a regularized annual cycle and trend once at the forecast origin."""
+    if not values:
+        return [0.0] * horizon
+    y = values[-104:]
+    n = len(y)
+    center = median(y)
+    mad = median(abs(v-center) for v in y)
+    limit = max(3.5*mad, center*.25, 1)
+    clean = [min(center+limit, max(center-limit,v)) for v in y]
+    def features(i):
+        phase = 2*math.pi*i / (365.25/7)
+        return [1.0, math.cos(phase), math.sin(phase), (i-n/2)/52]
+    weights = _fit_ridge_linear([features(i) for i in range(n)], clean, l2=strength)
+    def predict(t):
+        return sum(w*x for w,x in zip(weights, features(t)))
+    recent = median(y[-6:])
+    return [max(0,min(max(recent*1.6, sum(y[-6:])/min(6,n)),predict(n+h))) for h in range(horizon)]
+
+
+def _robust_level(values):
+    """Combine a recent median and a longer mean with a damped weekly slope."""
+    recent = values[-8:]
+    level = (median(recent[-4:]) + sum(recent) / len(recent)) / 2
+    slopes = [(recent[j] - recent[i]) / (j-i)
+              for j in range(len(recent)) for i in range(j)]
+    slope = max(-level * .05, min(level * .05, median(slopes)))
+    return max(0.0, level + 2 * slope)
+
+
+def evaluate_eight_weeks(rows):
+    """Freeze model selection at the origin. No actuals or manual overrides enter the path."""
+    if len(rows) < 14:
+        return None
+    train, test = rows[:-8], rows[-8:]
+    result = forecast_weekly_series_sia(train, horizon_weeks=8)
+    if result["status"] != "READY":
+        return None
+    baseline = result["baseline_seed"]
+    points = []
+    for row, pred in zip(test, result["forecast"]):
+        if row["week_start"] != pred["week_start"]:
+            return None
+        baseline.append(round(sum(baseline[-4:])/4, 1))
+        points.append({
+            "week": row["week_start"], "actual": row["quantity_sold"],
+            "predicted": pred["original_p50"], "baseline": baseline[-1],
+            "constrained": bool(row.get("lost_days") or row.get("full_week_stockout")),
+            "covered": pred["p10"] <= row["quantity_sold"] <= pred["p90"],
+        })
+    return {"method":result["selected_model_label"], "points":points, **_score_points(points)}
+
+
+def _score_points(points):
+    actual = [p["actual"] for p in points]
+    predicted = [p["predicted"] for p in points]
+    wape, bias = compute_wape_and_bias(actual,predicted)
+    baseline, _ = compute_wape_and_bias(actual,[p["baseline"] for p in points])
+    return {"wape": wape, "baseline": baseline, "bias": bias,
+            "volume": sum(actual), "weeks":len(points),
+            "error":sum(abs(a-b) for a,b in zip(actual,predicted)),
+            "baseline_error":sum(abs(p["actual"]-p["baseline"]) for p in points),
+            "constrained":sum(p["constrained"] for p in points),
+            "covered":sum(p["covered"] for p in points)}
 
 
 def forecast_weekly_series_sia(
@@ -369,16 +443,12 @@ def forecast_weekly_series_sia(
     overrides_by_week: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """M05 (FC-01..FC-09 & 13.1): 8-week demand forecast, P10/P50/P90, SHAP, and 13-week rolling backtest."""
+    def insufficient(message):
+        return {"status": "INSUFFICIENT_HISTORY", "message": message, "history": [], "forecast": [],
+                "model_comparison": [], "shap_explanation": [], "shap_summary_text": ""}
+
     if len(weekly_rows) < 6:
-        return {
-            "status": "INSUFFICIENT_HISTORY",
-            "message": "Cần tối thiểu 6 tuần lịch sử để huấn luyện và kiểm định dự báo nhu cầu.",
-            "history": [],
-            "forecast": [],
-            "model_comparison": [],
-            "shap_explanation": [],
-            "shap_summary_text": "",
-        }
+        return insufficient(f"Có {len(weekly_rows)}/6 tuần đầy đủ liên tiếp. Cần thêm {6-len(weekly_rows)} tuần bán hàng để kiểm định.")
 
     weeks = [date.fromisoformat(r["week_start"]) for r in weekly_rows]
     raw_qty = [float(r.get("quantity_sold") or 0.0) for r in weekly_rows]
@@ -387,16 +457,19 @@ def forecast_weekly_series_sia(
 
     # BR-AI-02: Interpolate full-week stockout observations so zero stock is not treated as zero true demand
     clean_y = list(raw_qty)
+    corrections = []
     interpolated_weeks = 0
     for idx, is_out in enumerate(full_stockout):
-        if is_out and clean_y[idx] <= 0:
+        lost = int(weekly_rows[idx].get("lost_days", 7 if is_out else 0))
+        if (is_out and clean_y[idx] <= 0) or (lost >= 4 and idx >= 4):
             neighbors = [
                 clean_y[j]
-                for j in range(max(0, idx - 4), min(len(clean_y), idx + 5))
-                if j != idx and not full_stockout[j] and clean_y[j] > 0
+                for j in range(max(0, idx - 4), idx)
+                if not full_stockout[j] and weekly_rows[j].get("lost_days",0) < 4
             ]
-            if neighbors:
-                clean_y[idx] = round(sum(neighbors) / len(neighbors), 2)
+            if neighbors and median(neighbors) > raw_qty[idx]:
+                clean_y[idx] = round(median(neighbors), 2)
+                corrections.append(f"Tuần {weeks[idx]:%d/%m/%Y} có {lost} ngày hết hàng và không bán được. Thực bán {raw_qty[idx]:g}, ước tính nhu cầu {clean_y[idx]:g} đơn vị theo trung vị các tuần đủ hàng trước đó.")
                 interpolated_weeks += 1
 
     # 13-week rolling-origin backtest (Section 13.1)
@@ -404,43 +477,59 @@ def forecast_weekly_series_sia(
     bt_start = len(clean_y) - bt_len
     bt_actuals: list[float] = []
     bt_preds: dict[str, list[float]] = {
+        "annual": [],
+        "robust": [],
+        "median4": [],
         "ma4": [],
         "snaive": [],
         "auto_ets": [],
-        "lightgbm_ml": [],
+        "ridge": [],
     }
 
     for t in range(bt_start, len(clean_y)):
+        if full_stockout[t]:
+            continue
         step = _predict_models_one_step(
             clean_y[:t],
             weeks[:t],
             prices[:t],
             weeks[t],
-            prices[t],
+            prices[t - 1],
         )
-        bt_actuals.append(clean_y[t])
+        step["annual"] = _season_path(clean_y[:t],1)[0] if bt_start >= 12 else 0.0
+        step["robust"] = _robust_level(clean_y[:t])
+        step["median4"] = median(clean_y[t-4:t])
+        bt_actuals.append(raw_qty[t])
         for m_key in bt_preds:
             bt_preds[m_key].append(step[m_key])
 
+    if len(bt_actuals) < 2 or sum(bt_actuals) <= 0:
+        return insufficient("Cần ít nhất hai tuần kiểm định có thể quan sát và tổng lượng bán lớn hơn 0.")
     model_labels = {
-        "lightgbm_ml": "LightGBM / Học máy Đặc trưng (Lag, MA, Ngày lễ, Giá)",
-        "auto_ets": "AutoETS / Làm trơn Mũ Mùa vụ",
-        "snaive": "Seasonal Naive (Chu kỳ Mùa vụ)",
-        "ma4": "Trung bình trượt 4 tuần (Baseline thủ công)",
+        "ma4": "Trung bình trượt 4 tuần",
+        "annual": "Xu hướng và chu kỳ năm",
+        "robust": "Xu hướng bền vững 8 tuần",
+        "median4": "Trung vị 4 tuần",
+        "auto_ets": "Làm trơn theo xu hướng",
+        "snaive": "Lặp lại lượng bán theo chu kỳ",
+        "ridge": "Hồi quy Ridge theo tuần",
     }
-
     comparison = []
-    for m_key in ("lightgbm_ml", "auto_ets", "snaive", "ma4"):
+    for m_key in model_labels:
+        if m_key == "annual" and bt_start < 12:
+            continue
+        if m_key in ("ridge","robust") and bt_start < 8:
+            continue
         wape, bias = compute_wape_and_bias(bt_actuals, bt_preds[m_key])
         mae = sum(abs(a - f) for a, f in zip(bt_actuals, bt_preds[m_key])) / max(1, len(bt_actuals))
         comparison.append(
             {
                 "model_code": m_key,
                 "model_label": model_labels[m_key],
-                "backtest_weeks": bt_len,
+                "backtest_weeks": len(bt_actuals),
                 "mae": round(mae, 2),
-                "wape_pct": wape if wape is not None else 0.0,
-                "bias_pct": bias if bias is not None else 0.0,
+                "wape_pct": wape,
+                "bias_pct": bias,
             }
         )
     comparison.sort(key=lambda m: m["wape_pct"])
@@ -467,14 +556,17 @@ def forecast_weekly_series_sia(
     last_price = prices[-1] if prices else 0.0
     overrides = overrides_by_week or {}
 
+    annual = _season_path(clean_y,horizon_weeks) if best_code == "annual" else []
     forecast_rows = []
     first_shap: list[dict[str, Any]] = []
     for step_idx in range(1, horizon_weeks + 1):
         next_monday = sim_w[-1] + timedelta(days=7)
-        step_out = _predict_models_one_step(sim_y, sim_w, sim_p, next_monday, last_price)
-        if step_idx == 1:
+        step_out = {} if annual else _predict_models_one_step(sim_y, sim_w, sim_p, next_monday, last_price)
+        if step_idx == 1 and best_code == "ridge":
             first_shap = step_out["shap"]
-        raw_p50 = round(step_out[best_code], 1)
+        step_out["robust"] = _robust_level(sim_y)
+        step_out["median4"] = median(sim_y[-4:])
+        raw_p50 = round(annual[step_idx-1] if annual else step_out[best_code], 1)
         spread = 1.28 * res_std * math.sqrt(1.0 + 0.12 * (step_idx - 1))
         p10 = round(max(0.0, raw_p50 - spread), 1)
         p90 = round(raw_p50 + spread, 1)
@@ -493,6 +585,7 @@ def forecast_weekly_series_sia(
                 "is_overridden": ov is not None,
                 "override_reason": ov["reason"] if ov else "",
                 "override_by": ov.get("updated_by", "") if ov else "",
+                "holiday_label": holiday_label(next_monday),
                 "is_holiday_week": bool(_is_holiday_week(next_monday)),
             }
         )
@@ -505,23 +598,49 @@ def forecast_weekly_series_sia(
         sign = "+" if s["impact_pct"] >= 0 else ""
         shap_parts.append(f"{s['factor']} {sign}{s['impact_pct']}%")
 
+    # Flag unusual observations without rewriting recorded sales or test targets.
+    warnings = corrections[-3:]
+    for i in range(max(4, len(raw_qty)-26), len(raw_qty)):
+        reference = median(raw_qty[i-4:i])
+        if reference > 0 and raw_qty[i] < reference * 0.4 and not full_stockout[i] and raw_qty[i] == clean_y[i]:
+            warnings.append(f"Tuần {weeks[i]:%d/%m/%Y} bán {raw_qty[i]:g} đơn vị, thấp hơn nhiều so với trung vị 4 tuần trước ({reference:g}). Giữ số thực tế vì chưa xác nhận hết hàng cả tuần. Kiểm tra sổ kho và giao dịch.")
+    recent = sum(clean_y[-4:])/4
+    previous = sum(clean_y[-8:-4])/len(clean_y[-8:-4])
+    delta = recent - previous
+    direction = "tăng" if delta > 0 else "giảm"
+    change = f"{direction} {abs(delta):.1f}" if abs(delta) >= 0.05 else "không đổi"
+    insight = f"Nhu cầu 4 tuần gần nhất trung bình {recent:.1f} đơn vị/tuần, {change} so với {len(clean_y[-8:-4])} tuần trước đó.".replace(".", ",").rstrip(",") + "."
+    lag = 52 if len(clean_y) >= 52 else 4
+    why = {
+        "annual": "Ước lượng xu hướng và chu kỳ năm từ tối đa 104 tuần đã qua, giảm ảnh hưởng của các tuần đột biến. Tính trực tiếp từng tuần tới, không dùng dự báo tuần trước làm số bán thật.",
+        "robust": "Kết hợp trung vị 4 tuần với mức bán trung bình 8 tuần. Dùng trung vị độ dốc giữa các cặp tuần và giới hạn ảnh hưởng của xu hướng để tránh phản ứng quá mức.",
+        "median4": "Lấy trung vị 4 tuần gần nhất để hạn chế ảnh hưởng của tuần tăng hoặc giảm bất thường.",
+        "ma4": "Mỗi tuần trong 4 tuần gần nhất đóng góp 25% vào dự báo tuần tới.",
+        "snaive": f"Lặp lại lượng bán cách đây {lag} tuần, từ tuần {weeks[-lag]:%d/%m/%Y}.",
+        "auto_ets": "Kết hợp mức bán gần nhất và xu hướng đã làm trơn, ưu tiên dữ liệu mới.",
+        "ridge": "Các mức đóng góp bên dưới so với mức trung bình khi huấn luyện, trước điều chỉnh thủ công.",
+    }[best_code]
+    feature_count = 8 if best_code=="robust" else 4
     history_out = [
         {
             "week_start": weeks[i].isoformat(),
             "actual_qty": round(raw_qty[i], 1),
             "cleaned_qty": round(clean_y[i], 1),
-            "interpolated_stockout": full_stockout[i] and raw_qty[i] <= 0,
+            "interpolated_stockout": clean_y[i] != raw_qty[i],
         }
         for i in range(max(0, len(weeks) - 26), len(weeks))
     ]
 
     return {
         "status": "READY",
+        "baseline_seed": clean_y[-4:],
         "selected_model": best_code,
         "selected_model_label": model_labels[best_code],
         "improvement_vs_baseline_pct": improvement_vs_baseline_pct,
         "interpolated_stockout_weeks": interpolated_weeks,
-        "features_used": [
+        "evaluated_window": bt_len,
+        "insight": insight, "warnings": warnings, "method_note": why,
+        "features_used": [f"{min(104,len(weeks))} tuần lịch sử", "Xu hướng dài hạn và mùa vụ năm", "Mức bán 6 tuần gần nhất để giới hạn dự báo"] if best_code == "annual" else [f"Tuần {d:%d/%m/%Y} · {qty:g} đơn vị" for d,qty in zip(weeks[-feature_count:], clean_y[-feature_count:])] if best_code != "ridge" else [
             "Độ trễ nhu cầu (Lag 1 tuần, Trung bình trượt 4 tuần)",
             "Chu kỳ mùa vụ tuần trong năm (Sin/Cos 52 tuần)",
             "Lịch Ngày lễ Việt Nam & Tết Âm lịch",
@@ -540,7 +659,10 @@ def simulate_replenishment_policies_13w(
     weekly_demand_by_pair: dict[tuple[str, str], list[float]],
     sku_params: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Section 13.2: 13-week counterfactual backtest comparing (a) Manual 4-week avg vs (b) SIA-Lite."""
+    """Section 13.2: 13-week counterfactual backtest comparing (a) Manual 4-week avg vs (b) MartVi Insight."""
+    weekly_demand_by_pair = {k: v for k, v in weekly_demand_by_pair.items() if len(v) >= 20 and sum(v[-13:]) > 0}
+    if not weekly_demand_by_pair:
+        return {"available": False, "evaluation_weeks": 0, "disclaimer": "Chưa đủ dữ liệu để mô phỏng."}
     def _run_policy(use_sia: bool) -> dict[str, float]:
         total_obs = 0
         stockout_obs = 0
@@ -578,7 +700,7 @@ def simulate_replenishment_policies_13w(
                     target = ma4_w * (1.0 + lt_days / 7.0 * 0.65)
                     raw_q = max(0.0, target - stock)
                 else:
-                    # (b) SIA-Lite: trend-aware forecast + statistical Safety Stock by ABC + ROP
+                    # (b) MartVi Insight: trend-aware forecast + statistical Safety Stock by ABC + ROP
                     trend_adj = ma4_w * 1.06 if window[-1] > ma4_w else ma4_w
                     d_bar = trend_adj / 7.0
                     std_w = math.sqrt(sum((x - ma4_w) ** 2 for x in window) / len(window))
@@ -603,7 +725,7 @@ def simulate_replenishment_policies_13w(
                 inv_values.append(stock * u_cost)
 
         stockout_rate = (stockout_obs / total_obs * 100.0) if total_obs > 0 else 0.0
-        avg_inv_val = (sum(inv_values) / max(1, len(inv_values))) * max(1, len(weekly_demand_by_pair)) / 5.0
+        avg_inv_val = sum(inv_values) / 13
         return {
             "stockout_rate_pct": round(stockout_rate, 2),
             "avg_inventory_value": round(avg_inv_val, 0),
@@ -613,6 +735,8 @@ def simulate_replenishment_policies_13w(
     baseline_res = _run_policy(use_sia=False)
     sia_res = _run_policy(use_sia=True)
     return {
+        "available": True,
+        "pair_count": len(weekly_demand_by_pair),
         "evaluation_weeks": 13,
         "manual_baseline": baseline_res,
         "sia_lite_policy": sia_res,
@@ -623,8 +747,8 @@ def simulate_replenishment_policies_13w(
             baseline_res["estimated_lost_revenue"] - sia_res["estimated_lost_revenue"], 0
         ),
         "disclaimer": (
-            "Mô phỏng kiểm chứng phương pháp trên 13 tuần cuối với cùng Lead Time, MOQ và Bội số đóng gói "
-            "theo giả định A2 của tài liệu đặc tả."
+            "Đối chiếu 13 tuần cuối trên cùng tập mặt hàng. Tồn kho là tổng giá trị cuối tuần bình quân. "
+            "Giả định nhận hàng sau một tuần, áp dụng cùng quy cách đóng gói và lượng đặt tối thiểu."
         ),
     }
 
@@ -655,7 +779,7 @@ def translate_vietnamese_nlq_to_sql(
             "blocked": True,
             "reason": "SECURITY_GUARDRAIL",
             "message": (
-                "Yêu cầu bị từ chối: Trợ lý AI SIA-Lite chỉ thực hiện truy vấn đọc số liệu kinh doanh "
+                "Yêu cầu bị từ chối: Trợ lý AI MartVi Insight chỉ thực hiện truy vấn đọc số liệu kinh doanh "
                 "trên các View được cấp phép và không truy cập dữ liệu người dùng hay thực thi lệnh ghi/xóa."
             ),
             "sql": "",
@@ -669,14 +793,14 @@ def translate_vietnamese_nlq_to_sql(
         "so luong", "sl", "ban", "ton", "kho", "sku", "san pham", "mat hang", "nganh", "danh muc",
         "cua hang", "ch0", "sp0", "ncc", "du bao", "de xuat", "dat hang", "rop", "het hang",
         "dead stock", "cham luan chuyen", "bat thuong", "canh bao", "top", "thap nhat", "cao nhat",
-        "con ", "the con", "vong quay", "doh", "abc",
+        "con ", "the con", "vong quay", "doh", "abc", "xyz", "phan nhom", "forecast",
     )
     if not any(kw in q_norm for kw in domain_keywords):
         return {
             "blocked": True,
             "reason": "OUT_OF_SCOPE",
             "message": (
-                "Xin lỗi, tôi là Trợ lý Phân tích SIA-Lite và chỉ hỗ trợ trả lời các câu hỏi trong phạm vi "
+                "Xin lỗi, tôi là Trợ lý Phân tích MartVi Insight và chỉ hỗ trợ trả lời các câu hỏi trong phạm vi "
                 "dữ liệu Bán hàng, Tồn kho, Dự báo nhu cầu, Đề xuất đặt hàng và Cảnh báo."
             ),
             "sql": "",
@@ -722,7 +846,14 @@ def translate_vietnamese_nlq_to_sql(
     start_d = today - timedelta(days=29)
     end_d = today
     time_label = "30 ngày gần nhất"
-    if "hom qua" in q_norm:
+    explicit = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?\b", q_norm)
+    if explicit:
+        try:
+            start_d = end_d = date(int(explicit[3] or today.year), int(explicit[2]), int(explicit[1]))
+        except ValueError:
+            return {"blocked": True, "message": "Ngày không hợp lệ. Hãy nhập ngày/tháng/năm.", "understood": {}}
+        time_label = start_d.strftime("%d/%m/%Y")
+    elif "hom qua" in q_norm:
         start_d = end_d = today - timedelta(days=1)
         time_label = f"Hôm qua ({start_d.strftime('%d/%m/%Y')})"
     elif "7 ngay" in q_norm or "tuan nay" in q_norm:

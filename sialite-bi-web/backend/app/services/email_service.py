@@ -87,7 +87,7 @@ def send_password_reset_otp_email(
     display_name = full_name or username
     plain_text = (
         f"Xin chào {display_name},\n\n"
-        f"Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản '{username}' trên hệ thống SIA-Lite.\n"
+        f"Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản '{username}' trên hệ thống MartVi Insight.\n"
         f"Mã xác thực 6 chữ số của bạn là: {otp_code}\n\n"
         "Mã có hiệu lực trong vòng 10 phút. Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email này.\n"
     )
@@ -96,7 +96,7 @@ def send_password_reset_otp_email(
 <html lang="vi">
   <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
     <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
-      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:16px;">SIA-Lite · Xác thực tài khoản</div>
+      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:16px;">MartVi Insight · Xác thực tài khoản</div>
       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Xin chào <strong>{display_name}</strong>,</p>
       <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
         Mã xác thực để đặt lại mật khẩu cho tài khoản <strong>{username}</strong> của bạn là:
@@ -114,7 +114,7 @@ def send_password_reset_otp_email(
     _deliver_email(
         db,
         to_email=to_email,
-        subject=f"[SIA-Lite] Mã xác thực đặt lại mật khẩu: {otp_code}",
+        subject=f"[MartVi Insight] Mã xác thực đặt lại mật khẩu: {otp_code}",
         plain_text=plain_text,
         html_body=html_body,
     )
@@ -131,7 +131,7 @@ def send_email_change_otp_email(
     display_name = full_name or username
     plain_text = (
         f"Xin chào {display_name},\n\n"
-        f"Tài khoản '{username}' trên hệ thống SIA-Lite vừa yêu cầu đổi sang địa chỉ email mới.\n"
+        f"Tài khoản '{username}' trên hệ thống MartVi Insight vừa yêu cầu đổi sang địa chỉ email mới.\n"
         f"Mã OTP xác thực (gửi về email hiện tại của bạn) là: {otp_code}\n\n"
         "Mã có hiệu lực trong 10 phút. Nếu không phải bạn thao tác, vui lòng đổi mật khẩu ngay để bảo vệ tài khoản.\n"
     )
@@ -140,7 +140,7 @@ def send_email_change_otp_email(
 <html lang="vi">
   <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
     <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
-      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:16px;">SIA-Lite · Xác nhận đổi địa chỉ Email</div>
+      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:16px;">MartVi Insight · Xác nhận đổi địa chỉ Email</div>
       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Xin chào <strong>{display_name}</strong>,</p>
       <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
         Bạn vừa yêu cầu thay đổi địa chỉ email cho tài khoản <strong>{username}</strong>. Nhập mã OTP bên dưới để xác nhận bạn là chủ sở hữu email hiện tại:
@@ -158,7 +158,7 @@ def send_email_change_otp_email(
     _deliver_email(
         db,
         to_email=to_old_email,
-        subject=f"[SIA-Lite] Mã OTP xác nhận đổi Email: {otp_code}",
+        subject=f"[MartVi Insight] Mã OTP xác nhận đổi Email: {otp_code}",
         plain_text=plain_text,
         html_body=html_body,
     )
@@ -172,7 +172,7 @@ def send_test_email(
 ) -> None:
     plain_text = (
         f"Xin chào {actor_name},\n\n"
-        "Đây là email kiểm tra kết nối máy chủ SMTP từ trang Quản trị Hệ thống SIA-Lite.\n"
+        "Đây là email kiểm tra kết nối máy chủ SMTP từ trang Quản trị Hệ thống MartVi Insight.\n"
         "Nếu bạn nhận được email này, cấu hình gửi mã xác thực OTP 6 số đang hoạt động bình thường.\n"
     )
     html_body = f"""\
@@ -180,10 +180,10 @@ def send_test_email(
 <html lang="vi">
   <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
     <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
-      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:14px;">SIA-Lite · Kiểm tra cấu hình SMTP</div>
+      <div style="font-size:16px;font-weight:700;color:#4f46e5;margin-bottom:14px;">MartVi Insight · Kiểm tra cấu hình SMTP</div>
       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Xin chào <strong>{actor_name}</strong>,</p>
       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">
-        Kết nối máy chủ gửi Email (SMTP) của hệ thống <strong>SIA-Lite</strong> đã hoạt động ổn định.
+        Kết nối máy chủ gửi Email (SMTP) của hệ thống <strong>MartVi Insight</strong> đã hoạt động ổn định.
       </p>
       <p style="margin:0;font-size:12px;line-height:1.6;color:#64748b;">
         Email này được gửi theo yêu cầu kiểm tra từ khu vực Quản trị Người dùng &amp; Tham số.
@@ -195,7 +195,7 @@ def send_test_email(
     _deliver_email(
         db,
         to_email=to_email,
-        subject="[SIA-Lite] Kiểm tra kết nối gửi Email (SMTP) thành công",
+        subject="[MartVi Insight] Kiểm tra kết nối gửi Email (SMTP) thành công",
         plain_text=plain_text,
         html_body=html_body,
     )

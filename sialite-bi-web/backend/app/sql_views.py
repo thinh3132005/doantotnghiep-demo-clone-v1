@@ -277,6 +277,7 @@ def execute_scoped_view_sql(
     params: list[Any] | tuple[Any, ...],
     *,
     allowed_location_ids: set[int],
+    source_kind: str,
     hide_cost_profit: bool = False,
     target_engine: Engine = engine,
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -287,18 +288,22 @@ def execute_scoped_view_sql(
     is_pg = target_engine.dialect.name == "postgresql"
     loc_csv = ",".join(str(int(x)) for x in sorted(allowed_location_ids))
 
-    # For SQLite (which does not have native PostgreSQL RLS), wrap any location-bearing view
-    # with an explicit CTE filter so Store RLS is enforced 100% identically on both DBs!
-    exec_sql = safe_sql
-    if not is_pg:
-        rls_ctes = [
-            f"v_sales_daily AS (SELECT * FROM main.v_sales_daily WHERE location_id IN ({loc_csv}))",
-            f"v_inventory_daily AS (SELECT * FROM main.v_inventory_daily WHERE location_id IN ({loc_csv}))",
-            f"v_replenishment_proposals AS (SELECT * FROM main.v_replenishment_proposals WHERE location_id IN ({loc_csv}))",
-            f"v_anomalies AS (SELECT * FROM main.v_anomalies WHERE location_id IS NULL OR location_id IN ({loc_csv}))",
-        ]
-        if not exec_sql.lstrip().upper().startswith("WITH "):
-            exec_sql = f"WITH {', '.join(rls_ctes)} {exec_sql}"
+    # Scope every aggregate before grouping, including queries with their own WITH clause.
+    import re
+    schema = "public" if is_pg else "main"
+    sources = ("v_sales_daily", "v_inventory_daily", "v_replenishment_proposals", "v_anomalies")
+    ctes = []
+    for view in sources:
+        extra = " OR location_id IS NULL" if view == "v_anomalies" else ""
+        freshness = ""
+        if view == "v_replenishment_proposals":
+            freshness = (" AND EXISTS (SELECT 1 FROM v_inventory_daily i WHERE i.location_id = v.location_id "
+                         "AND i.sku = v.sku AND i.snapshot_date >= v.cycle_date "
+                         f"AND i.snapshot_date >= (SELECT MAX(sale_date) FROM {schema}.v_sales_daily s WHERE s.source_kind = v.source_kind))")
+        ctes.append(f"{view} AS (SELECT * FROM {schema}.{view} v WHERE source_kind = %s AND (location_id IN ({loc_csv}){extra}){freshness})")
+    tail, count = re.subn(r"^WITH\s+", "", safe_sql.lstrip(), count=1, flags=re.I)
+    exec_sql = "WITH " + ", ".join(ctes) + (", " if count else " ") + tail
+    params = [source_kind] * len(ctes) + list(params)
 
     raw_conn = target_engine.raw_connection()
     try:

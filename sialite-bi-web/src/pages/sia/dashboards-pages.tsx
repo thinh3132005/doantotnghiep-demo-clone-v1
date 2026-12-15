@@ -1,3 +1,4 @@
+import { describeNotification } from "@/services/business-text";
 import { PageMeta } from "@/components/shared/page-meta";
 import {
   ExcelExportLink,
@@ -5,6 +6,8 @@ import {
   SIAPageHeader,
   SIAPaginatedSection,
   SIAPanel,
+  SIASection,
+  SIASectionTabs,
   SIASelect,
   SIASkeletonDashboard,
   SIATrendPill,
@@ -23,6 +26,7 @@ import {
   buildExportFilename,
   buildQueryString,
   formatNum,
+  formatViEnum,
   formatPct,
   formatVnd,
   peekApiCache,
@@ -31,12 +35,104 @@ import {
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
+function DataNotes({ data }: { data?: SIADashboardPayload | null }) {
+  const q = data?.quality;
+  if (!q || !data) return null;
+  const dateLabel = (value: string) => value.split("-").reverse().join("/");
+  return (
+    <details className="group/quality mb-4 rounded-xl border border-slate-200 bg-white text-xs leading-5 text-slate-700 dark:border-slate-800 dark:bg-[#131C2E] dark:text-slate-200">
+      <summary className="cursor-pointer rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-brand-500">
+        <strong>
+          {dateLabel(data.meta.start_date)} – {dateLabel(data.meta.end_date)}
+        </strong>{" "}
+        · Có dữ liệu bán hàng {q.current}/{q.days} ngày
+        {!q.comparable && " · Chưa đủ dữ liệu so sánh"}
+        {q.gap_count > 0 && (
+          <strong className="text-amber-800 dark:text-amber-300">
+            {" "}
+            · Cần đối soát {q.gap_count} dòng tồn kho
+          </strong>
+        )}
+        {data.expiry && (data.expiry.soon > 0 || data.expiry.expired > 0) && (
+          <strong className="text-amber-800 dark:text-amber-300">
+            {" "}
+            · Cần kiểm tra hạn dùng
+          </strong>
+        )}
+        <span className="ms-2 inline-block font-medium text-brand-700 group-open/quality:hidden dark:text-brand-300">
+          Xem chi tiết
+        </span>
+        <span className="ms-2 hidden font-medium text-brand-700 group-open/quality:inline dark:text-brand-300">
+          Thu gọn
+        </span>
+      </summary>
+      <div className="space-y-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700">
+        <p>
+          Kỳ trước có dữ liệu {q.previous}/{q.days} ngày.
+        </p>
+        {!q.comparable && (
+          <p>
+            Chưa đủ dữ liệu theo ngày tại các cửa hàng để so sánh tăng trưởng
+            với kỳ trước.
+          </p>
+        )}
+        {q.daily_comparison && (
+          <p>
+            Doanh thu bình quân ngày tại {q.daily_comparison.stores.join(", ")}{" "}
+            đạt <strong>{formatVnd(q.daily_comparison.current_avg)}</strong> (
+            {q.daily_comparison.current_days} ngày), so với{" "}
+            {formatVnd(q.daily_comparison.previous_avg)} (
+            {q.daily_comparison.previous_days} ngày) kỳ trước, thay đổi{" "}
+            {formatPct(q.daily_comparison.change, true)}. Chỉ tính ngày có dữ
+            liệu ở tất cả cửa hàng nêu trên.
+          </p>
+        )}
+        <p>
+          Chiết khấu {formatVnd(data.sales_kpis.discount_amount)} · Bình quân{" "}
+          {formatNum(data.sales_kpis.basket_size, 2)} sản phẩm/đơn ·{" "}
+          {data.inventory_kpis.dead_stock_count} mã cần rà soát sức bán.
+        </p>
+        {data.expiry && (data.expiry.soon > 0 || data.expiry.expired > 0) && (
+          <Link
+            className="font-medium text-amber-800 underline dark:text-amber-300"
+            to="/inventory"
+          >
+            Kiểm tra hàng cận hạn hoặc đã quá hạn trong mục Tồn kho
+          </Link>
+        )}
+        {q.returns > 0 && (
+          <p>
+            Số lượng bán tính trước khi trả hàng. Đã ghi nhận{" "}
+            {formatNum(q.returns)} sản phẩm trả lại. Với tệp nhập, tiền hoàn ước
+            tính theo giá sau chiết khấu. Dữ liệu từ quầy giữ doanh thu do hệ
+            thống bán hàng gửi.
+          </p>
+        )}
+        {q.gap_count > 0 && (
+          <p className="font-medium text-amber-800 dark:text-amber-300">
+            Cần đối soát {q.gap_count} dòng tồn kho. Chênh lệch so với tồn đầu +
+            nhập − xuất gồm {q.inventory_gaps.join(", ")}
+            {q.gap_count > 4 ? "…" : ""}. Báo cáo giữ tồn cuối theo nguồn.
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
 /**
- * SCR-02: Trang chủ SIA-Lite
+ * SCR-02: Trang chủ MartVi Insight
  */
 export function SIAHomePage() {
-  const { siaData, siaLoading, siaError, hideCostProfit, filters } =
-    useSmartBI();
+  const {
+    siaData,
+    siaLoading,
+    siaError,
+    hideCostProfit,
+    filters,
+    notifications,
+    unreadAlertCount,
+  } = useSmartBI();
   const s = siaData?.sales_kpis;
   const inv = siaData?.inventory_kpis;
 
@@ -53,7 +149,7 @@ export function SIAHomePage() {
     export: "xlsx",
   })}`;
   const excelFile = buildExportFilename(
-    "SIA_Lite_Tong_Quan",
+    "MartVi_Insight_Tong_Quan",
     { startDate: effStart, endDate: effEnd, location: filters.location },
     "xlsx",
   );
@@ -61,7 +157,7 @@ export function SIAHomePage() {
   return (
     <>
       <PageMeta
-        title="Tổng quan | SIA-Lite"
+        title="Tổng quan | MartVi Insight"
         description="Tổng quan doanh thu, đơn hàng, tồn kho và cảnh báo vận hành"
       />
       <SIAPageHeader
@@ -76,6 +172,7 @@ export function SIAHomePage() {
       />
 
       <SmartBIFilterBar />
+      <DataNotes data={siaData} />
 
       {siaError && (
         <div
@@ -89,12 +186,17 @@ export function SIAHomePage() {
       {siaLoading && !siaData && <SIASkeletonDashboard />}
 
       {siaData && s && inv && (
-        <div className="space-y-5">
-          <div className="grid auto-rows-fr grid-cols-1 gap-4 @sm:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-5">
+        <div className="space-y-4">
+          <div className="sia-metrics sia-five">
             <SIAKpiCard
               label="Doanh thu thuần"
               value={formatVnd(s.net_revenue, true)}
-              badge={<SIATrendPill value={s.net_revenue_pop_pct} />}
+              badge={
+                <SIATrendPill
+                  prefix="So kỳ trước"
+                  value={s.net_revenue_pop_pct}
+                />
+              }
               subtext={
                 <>
                   Cùng kỳ năm trước:{" "}
@@ -110,12 +212,14 @@ export function SIAHomePage() {
             <SIAKpiCard
               label="Số đơn hoàn tất"
               value={s.orders_count.toLocaleString("vi-VN")}
-              badge={<SIATrendPill value={s.orders_pop_pct} />}
+              badge={
+                <SIATrendPill prefix="So kỳ trước" value={s.orders_pop_pct} />
+              }
               subtext={
                 <>
                   Sản lượng:{" "}
                   <strong className="text-slate-700 dark:text-slate-200">
-                    {formatNum(s.units_sold, 0)} đv
+                    {formatNum(s.units_sold, 0)} đơn vị
                   </strong>
                 </>
               }
@@ -124,7 +228,9 @@ export function SIAHomePage() {
             <SIAKpiCard
               label="Giá trị đơn trung bình"
               value={formatVnd(s.aov, true)}
-              badge={<SIATrendPill value={s.aov_pop_pct} />}
+              badge={
+                <SIATrendPill prefix="So kỳ trước" value={s.aov_pop_pct} />
+              }
               subtext="Trên mỗi đơn hoàn tất"
             />
 
@@ -132,7 +238,7 @@ export function SIAHomePage() {
               <SIAKpiCard
                 label="Biên lợi nhuận gộp"
                 value={formatPct(s.gross_margin_pct)}
-                badge={<SIATrendPill value={s.gross_profit_pop_pct} />}
+
                 subtext={
                   <>
                     Lợi nhuận gộp:{" "}
@@ -145,10 +251,10 @@ export function SIAHomePage() {
             ) : (
               <SIAKpiCard
                 label="Tổng lượng tồn kho"
-                value={`${formatNum(inv.ending_inventory_units, 0)} đv`}
+                value={`${formatNum(inv.ending_inventory_units, 0)} đơn vị`}
                 badge={
                   <Badge color="info" size="sm">
-                    {inv.skus_in_stock} SKU
+                    {inv.skus_in_stock} mặt hàng
                   </Badge>
                 }
                 subtext={`Đủ bán: ${formatNum(inv.doh, 1, " ngày")}`}
@@ -156,149 +262,159 @@ export function SIAHomePage() {
             )}
 
             <SIAKpiCard
-              label="Tỷ lệ hết hàng"
+              label="Hết hàng theo điểm bán"
               value={formatPct(inv.stockout_rate_pct)}
               badge={
                 <Badge
                   color={inv.low_stock_count > 0 ? "warning" : "success"}
                   size="sm"
                 >
-                  {inv.low_stock_count} mã dưới ngưỡng đặt
+                  {inv.low_stock_count} mục cần bổ sung
                 </Badge>
               }
-              subtext={`Tồn đọng lâu ngày: ${inv.dead_stock_count} mã`}
+              subtext={`${inv.stockout_pairs}/${inv.stock_pairs} cặp mặt hàng và cửa hàng có tồn cuối bằng 0`}
             />
           </div>
 
-          <SIAPanel
-            title="Doanh thu thuần so với cùng kỳ năm trước"
-            action={
-              <Link
-                to="/sales"
-                className="text-xs font-semibold text-brand-600 hover:underline dark:text-indigo-400"
+          <SIASectionTabs>
+            <SIASection value="trend" label="revenue">
+              <SIAPanel
+                title="Doanh thu thuần so với cùng kỳ năm trước"
+                action={
+                  <Link
+                    to="/sales"
+                    className="text-xs font-semibold text-brand-600 hover:underline dark:text-indigo-400"
+                  >
+                    Chi tiết bán hàng →
+                  </Link>
+                }
               >
-                Chi tiết bán hàng →
-              </Link>
-            }
-          >
-            <SmartBITrendChart
-              data={
-                siaData.trend_series as unknown as Record<string, unknown>[]
-              }
-              xKey="period"
-              series={[
-                {
-                  key: "net_revenue",
-                  name: "Doanh thu thuần kỳ này",
-                  color: "#4F46E5",
-                },
-                {
-                  key: "yoy_revenue",
-                  name: "Cùng kỳ năm trước",
-                  color: "#94A3B8",
-                },
-              ]}
-            />
-          </SIAPanel>
-
-          <div className="grid grid-cols-12 gap-5">
-            <SIAPanel
-              className="col-span-12 @5xl:col-span-7"
-              title="Danh sách Sản phẩm Doanh thu cao nhất"
-              action={
-                <Link
-                  to="/sales"
-                  className="text-xs font-semibold text-brand-500 hover:text-brand-600 dark:text-indigo-400"
-                >
-                  Xem phân tích Bán hàng →
-                </Link>
-              }
-            >
-              <SIAPaginatedSection rows={siaData.sku_table} pageSize={10}>
-                {(pageSkus) => (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th className="text-start">Mã SKU</th>
-                          <th className="text-start">Tên sản phẩm</th>
-                          <th className="text-center">ABC/XYZ</th>
-                          <th className="text-end">SL bán</th>
-                          <th className="text-end">Doanh thu thuần</th>
-                          <th className="text-end">Tăng trưởng</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                        {pageSkus.map((item) => (
-                          <tr key={item.sku}>
-                            <td className="font-mono text-xs font-semibold whitespace-nowrap">
-                              {item.sku}
-                            </td>
-                            <td className="min-w-44 font-medium">
-                              {item.product_name}
-                            </td>
-                            <td className="text-center whitespace-nowrap">
-                              <Badge color="info" size="sm">
-                                {item.abc_xyz}
-                              </Badge>
-                            </td>
-                            <td className="text-end whitespace-nowrap">
-                              {formatNum(item.units_sold, 0)}
-                            </td>
-                            <td className="text-end font-semibold whitespace-nowrap">
-                              {formatVnd(item.net_revenue, true)}
-                            </td>
-                            <td className="text-end whitespace-nowrap">
-                              <SIATrendPill value={item.growth_pct} />
-                            </td>
+                <SmartBITrendChart
+                  data={
+                    siaData.trend_series as unknown as Record<string, unknown>[]
+                  }
+                  xKey="period"
+                  series={[
+                    {
+                      key: "net_revenue",
+                      name: "Doanh thu thuần kỳ này",
+                      color: "#4F46E5",
+                    },
+                    {
+                      key: "yoy_revenue",
+                      name: "Cùng kỳ năm trước",
+                      color: "#94A3B8",
+                    },
+                  ]}
+                />
+              </SIAPanel>
+            </SIASection>
+            <SIASection value="products" label="products">
+              <SIAPanel
+                className="w-full"
+                title="Danh sách Sản phẩm Doanh thu cao nhất"
+                action={
+                  <Link
+                    to="/sales"
+                    className="text-xs font-semibold text-brand-500 hover:text-brand-600 dark:text-indigo-400"
+                  >
+                    Xem phân tích Bán hàng →
+                  </Link>
+                }
+              >
+                <SIAPaginatedSection rows={siaData.sku_table}>
+                  {(pageSkus) => (
+                    <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th className="text-start">Mã hàng</th>
+                            <th className="text-start">Tên sản phẩm</th>
+                            <th className="text-center">Nhóm hàng</th>
+                            <th className="text-end">Số lượng bán</th>
+                            <th className="text-end">Doanh thu thuần</th>
+                            <th className="text-end">Tăng trưởng</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </SIAPaginatedSection>
-            </SIAPanel>
-
-            <SIAPanel
-              className="col-span-12 @5xl:col-span-5"
-              title="Cảnh báo cần xử lý"
-              subtitle={`${inv.low_stock_count} mặt hàng chạm ngưỡng đặt lại · ${siaData.unread_alert_count} mới`}
-              action={
-                <Link
-                  to="/alerts"
-                  className="text-xs font-semibold text-brand-600 hover:underline dark:text-indigo-400"
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {pageSkus.map((item) => (
+                            <tr key={item.sku}>
+                              <td className="font-mono text-xs font-semibold whitespace-nowrap">
+                                {item.sku}
+                              </td>
+                              <td className="min-w-44 font-medium">
+                                {item.product_name}
+                              </td>
+                              <td className="text-center whitespace-nowrap">
+                                <Badge color="info" size="sm">
+                                  {item.abc_xyz}
+                                </Badge>
+                              </td>
+                              <td className="text-end whitespace-nowrap">
+                                {formatNum(item.units_sold, 0)}
+                              </td>
+                              <td className="text-end font-semibold whitespace-nowrap">
+                                {formatVnd(item.net_revenue, true)}
+                              </td>
+                              <td className="text-end whitespace-nowrap">
+                                <SIATrendPill value={item.growth_pct} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </SIAPaginatedSection>
+              </SIAPanel>
+            </SIASection>
+            <SIASection value="alerts" label="quickAlerts">
+              <SIAPanel
+                className="w-full"
+                title="Cảnh báo và thông báo gần đây"
+                subtitle={`${unreadAlertCount} thông báo chưa đọc · Chọn “Xem tất cả” để xử lý cảnh báo tồn kho`}
+                action={
+                  <Link
+                    to="/alerts"
+                    className="text-xs font-semibold text-brand-600 hover:underline dark:text-indigo-400"
+                  >
+                    Xem tất cả →
+                  </Link>
+                }
+              >
+                <SIAPaginatedSection
+                  rows={notifications.map((item) =>
+                    describeNotification(item, siaData.meta.locations),
+                  )}
                 >
-                  Xem tất cả →
-                </Link>
-              }
-            >
-              <SIAPaginatedSection rows={siaData.quick_alerts} pageSize={10}>
-                {(pageAlerts) => (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {pageAlerts.map((al) => (
-                      <div key={al.id} className="py-3 first:pt-0 last:pb-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <strong className="text-xs font-semibold text-slate-900 dark:text-white">
-                            {al.title}
-                          </strong>
-                          <Badge
-                            size="sm"
-                            color={al.severity === "HIGH" ? "error" : "warning"}
-                          >
-                            {al.severity === "HIGH" ? "Cao" : "Trung bình"}
-                          </Badge>
+                  {(pageAlerts) => (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {pageAlerts.map((al) => (
+                        <div key={al.id} className="py-3 first:pt-0 last:pb-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-xs font-semibold text-slate-900 dark:text-white">
+                              {al.title}
+                            </strong>
+                            <Badge
+                              size="sm"
+                              color={al.status === "NEW" ? "info" : "gray"}
+                            >
+                              {al.status === "NEW"
+                                ? "Chưa xem"
+                                : formatViEnum(al.status)}
+                            </Badge>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                            {al.message}
+                          </p>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                          {al.message}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </SIAPaginatedSection>
-            </SIAPanel>
-          </div>
+                      ))}
+                    </div>
+                  )}
+                </SIAPaginatedSection>
+              </SIAPanel>
+            </SIASection>
+          </SIASectionTabs>
         </div>
       )}
     </>
@@ -329,6 +445,7 @@ export function SIASalesPage() {
     granularity,
     top_n: String(topN),
     drill_category: drillCategory,
+    revision: siaData?.meta.revision || "",
   })}`;
 
   const [customData, setCustomData] = useState<SIADashboardPayload | null>(() =>
@@ -337,6 +454,7 @@ export function SIASalesPage() {
 
   useEffect(() => {
     if (isDefaultQuery) return;
+    setCustomData(null);
     const cached = peekApiCache<SIADashboardPayload>(salesUrl);
     if (cached) {
       setCustomData(cached);
@@ -367,7 +485,7 @@ export function SIASalesPage() {
     export: "xlsx",
   })}`;
   const exportFile = buildExportFilename(
-    "SIA_Lite_Ban_Hang",
+    "MartVi_Insight_Ban_Hang",
     { startDate: effStart, endDate: effEnd, location: filters.location },
     "xlsx",
   );
@@ -378,7 +496,7 @@ export function SIASalesPage() {
   return (
     <>
       <PageMeta
-        title="Bán hàng | SIA-Lite"
+        title="Bán hàng | MartVi Insight"
         description="Phân tích doanh thu thuần, cùng kỳ năm trước, cơ cấu ngành hàng và hiệu suất mặt hàng"
       />
       <SIAPageHeader
@@ -393,25 +511,31 @@ export function SIASalesPage() {
       />
 
       <SmartBIFilterBar />
+      <DataNotes data={data} />
 
       {!data && <SIASkeletonDashboard />}
 
       {data && s && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           <div
-            className={`grid auto-rows-fr grid-cols-1 gap-4 @sm:grid-cols-2 ${
+            className={`sia-metrics ${
               hideCostProfit
-                ? "@5xl:grid-cols-4"
-                : "@2xl:grid-cols-3 @7xl:grid-cols-6"
+                ? "@3xl:grid-cols-4"
+                : "@2xl:grid-cols-3 @[60rem]:grid-cols-6"
             }`}
           >
             <SIAKpiCard
               label="Doanh thu thuần"
               value={formatVnd(s.net_revenue, true)}
-              badge={<SIATrendPill value={s.net_revenue_pop_pct} />}
+              badge={
+                <SIATrendPill
+                  prefix="So kỳ trước"
+                  value={s.net_revenue_pop_pct}
+                />
+              }
               subtext={
                 <>
-                  Cùng kỳ:{" "}
+                  Cùng kỳ năm trước:{" "}
                   <strong>
                     {s.net_revenue_yoy_pct !== null
                       ? formatPct(s.net_revenue_yoy_pct, true)
@@ -424,10 +548,12 @@ export function SIASalesPage() {
             <SIAKpiCard
               label="Số đơn hoàn tất"
               value={s.orders_count.toLocaleString("vi-VN")}
-              badge={<SIATrendPill value={s.orders_pop_pct} />}
+              badge={
+                <SIATrendPill prefix="So kỳ trước" value={s.orders_pop_pct} />
+              }
               subtext={
                 <>
-                  Cùng kỳ:{" "}
+                  Cùng kỳ năm trước:{" "}
                   <strong>
                     {s.orders_yoy_pct !== null
                       ? formatPct(s.orders_yoy_pct, true)
@@ -440,14 +566,18 @@ export function SIASalesPage() {
             <SIAKpiCard
               label="Giá trị đơn trung bình"
               value={formatVnd(s.aov, true)}
-              badge={<SIATrendPill value={s.aov_pop_pct} />}
+              badge={
+                <SIATrendPill prefix="So kỳ trước" value={s.aov_pop_pct} />
+              }
               subtext="Doanh thu thuần / Số đơn"
             />
 
             <SIAKpiCard
               label="Sản lượng bán"
-              value={`${formatNum(s.units_sold, 0)} đv`}
-              badge={<SIATrendPill value={s.units_pop_pct} />}
+              value={`${formatNum(s.units_sold, 0)} đơn vị`}
+              badge={
+                <SIATrendPill prefix="So kỳ trước" value={s.units_pop_pct} />
+              }
               subtext="Tổng đơn vị xuất bán"
             />
 
@@ -456,10 +586,15 @@ export function SIASalesPage() {
                 <SIAKpiCard
                   label="Lợi nhuận gộp"
                   value={formatVnd(s.gross_profit, true)}
-                  badge={<SIATrendPill value={s.gross_profit_pop_pct} />}
+                  badge={
+                    <SIATrendPill
+                      prefix="So kỳ trước"
+                      value={s.gross_profit_pop_pct}
+                    />
+                  }
                   subtext={
                     <>
-                      Cùng kỳ:{" "}
+                      Cùng kỳ năm trước:{" "}
                       <strong>
                         {s.gross_profit_yoy_pct !== null
                           ? formatPct(s.gross_profit_yoy_pct, true)
@@ -478,190 +613,296 @@ export function SIASalesPage() {
             )}
           </div>
 
-          <SIAPanel
-            title="Diễn biến doanh thu thuần"
-            action={
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-                {(
-                  [
-                    ["day", "Theo Ngày"],
-                    ["week", "Theo Tuần"],
-                    ["month", "Theo Tháng"],
-                  ] as const
-                ).map(([code, lbl]) => (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => setGranularity(code)}
-                    className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
-                      granularity === code
-                        ? "bg-white text-brand-600 shadow-xs dark:bg-brand-500 dark:text-white"
-                        : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            }
-          >
-            <SmartBITrendChart
-              data={data.trend_series as unknown as Record<string, unknown>[]}
-              xKey="period"
-              series={[
-                {
-                  key: "net_revenue",
-                  name: "Doanh thu thuần kỳ này",
-                  color: "#4F46E5",
-                },
-                {
-                  key: "yoy_revenue",
-                  name: "Cùng kỳ năm trước",
-                  color: "#10B981",
-                },
-              ]}
-            />
-          </SIAPanel>
-
-          <div className="grid grid-cols-12 gap-5">
-            <SIAPanel
-              className="col-span-12 @5xl:col-span-5"
-              title="Doanh thu thuần theo Cửa hàng"
-            >
-              <SmartBIBarChart
-                data={data.by_store as unknown as Record<string, unknown>[]}
-                xKey="location_code"
-                series={
-                  hideCostProfit
-                    ? [
-                        {
-                          key: "net_revenue",
-                          name: "Doanh thu thuần",
-                          color: "#4F46E5",
-                        },
-                      ]
-                    : [
-                        {
-                          key: "net_revenue",
-                          name: "Doanh thu thuần",
-                          color: "#4F46E5",
-                        },
-                        {
-                          key: "gross_profit",
-                          name: "Lợi nhuận gộp",
-                          color: "#10B981",
-                        },
-                      ]
-                }
-              />
-            </SIAPanel>
-
-            <SIAPanel
-              className="col-span-12 @5xl:col-span-7"
-              title="Phân tích Drill-down: Ngành hàng → Sản phẩm SKU"
-              action={
-                drillCategory ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2.5 text-xs"
-                    onClick={() => setDrillCategory("")}
-                  >
-                    ← Quay lại Ngành hàng
-                  </Button>
-                ) : undefined
-              }
-            >
-              <div className="mb-3 flex items-center gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setDrillCategory("")}
-                  className={`font-semibold ${
-                    drillCategory
-                      ? "text-brand-500 hover:underline dark:text-indigo-400"
-                      : "text-slate-600 dark:text-slate-300"
-                  }`}
-                >
-                  Tất cả Ngành hàng
-                </button>
-                {drillCategory && (
-                  <>
-                    <span className="text-slate-400">/</span>
-                    <span className="font-bold text-slate-900 dark:text-white">
-                      {drillCategory}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              {!drillCategory ? (
-                <div className="grid grid-cols-1 items-center gap-4 @xl:grid-cols-2">
-                  <SmartBIDonutChart
-                    data={
-                      data.by_category as unknown as Record<string, unknown>[]
-                    }
-                    labelKey="category"
-                    valueKey="net_revenue"
-                    height={275}
-                  />
-                  <div className="space-y-2">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Nhấp vào một ngành hàng để đi sâu xem chi tiết SKU:
-                    </p>
-                    {data.by_category.map((cat) => (
+          <SIASectionTabs>
+            <SIASection value="trend" label="revenue">
+              <SIAPanel
+                title="Diễn biến doanh thu thuần"
+                action={
+                  <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                    {(
+                      [
+                        ["day", "Theo Ngày"],
+                        ["week", "Theo Tuần"],
+                        ["month", "Theo Tháng"],
+                      ] as const
+                    ).map(([code, lbl]) => (
                       <button
-                        key={cat.category}
+                        key={code}
                         type="button"
-                        onClick={() => setDrillCategory(cat.category)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs transition hover:border-brand-400 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-900/50"
+                        onClick={() => setGranularity(code)}
+                        className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                          granularity === code
+                            ? "bg-white text-brand-600 shadow-xs dark:bg-brand-500 dark:text-white"
+                            : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                        }`}
                       >
-                        <span className="truncate font-semibold text-slate-900 dark:text-white">
-                          {cat.category}
-                        </span>
-                        <span className="shrink-0 font-bold whitespace-nowrap tabular-nums text-brand-600 dark:text-indigo-400">
-                          {formatVnd(cat.net_revenue, true)} →
-                        </span>
+                        {lbl}
                       </button>
                     ))}
                   </div>
-                </div>
-              ) : (
-                <SIAPaginatedSection rows={data.sku_table} pageSize={10}>
-                  {(pageDrillSkus) => (
+                }
+              >
+                <SmartBITrendChart
+                  data={
+                    data.trend_series as unknown as Record<string, unknown>[]
+                  }
+                  xKey="period"
+                  series={[
+                    {
+                      key: "net_revenue",
+                      name: "Doanh thu thuần kỳ này",
+                      color: "#4F46E5",
+                    },
+                    {
+                      key: "yoy_revenue",
+                      name: "Cùng kỳ năm trước",
+                      color: "#10B981",
+                    },
+                  ]}
+                />
+              </SIAPanel>
+            </SIASection>
+            <SIASection value="breakdown" label="salesBreakdown">
+              <div className="sia-aligned-grid grid grid-cols-12 gap-4">
+                <SIAPanel
+                  className="col-span-12 @4xl:col-span-6"
+                  title="Doanh thu thuần theo Cửa hàng"
+                >
+                  <SmartBIBarChart
+                    data={data.by_store as unknown as Record<string, unknown>[]}
+                    xKey="location_code"
+                    series={
+                      hideCostProfit
+                        ? [
+                            {
+                              key: "net_revenue",
+                              name: "Doanh thu thuần",
+                              color: "#4F46E5",
+                            },
+                          ]
+                        : [
+                            {
+                              key: "net_revenue",
+                              name: "Doanh thu thuần",
+                              color: "#4F46E5",
+                            },
+                            {
+                              key: "gross_profit",
+                              name: "Lợi nhuận gộp",
+                              color: "#10B981",
+                            },
+                          ]
+                    }
+                  />
+                </SIAPanel>
+
+                <SIAPanel
+                  className="col-span-12 @4xl:col-span-6"
+                  title="Doanh thu từng mặt hàng theo ngành hàng"
+                  action={
+                    drillCategory ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => setDrillCategory("")}
+                      >
+                        ← Quay lại Ngành hàng
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  <div className="mb-3 flex items-center gap-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setDrillCategory("")}
+                      className={`font-semibold ${
+                        drillCategory
+                          ? "text-brand-500 hover:underline dark:text-indigo-400"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      Tất cả Ngành hàng
+                    </button>
+                    {drillCategory && (
+                      <>
+                        <span className="text-slate-400">/</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {drillCategory}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {!drillCategory ? (
+                    <div className="grid grid-cols-1 items-start gap-3 @xl:grid-cols-2">
+                      <SmartBIDonutChart
+                        data={
+                          data.by_category as unknown as Record<
+                            string,
+                            unknown
+                          >[]
+                        }
+                        labelKey="category"
+                        valueKey="net_revenue"
+                        height={210}
+                        showLegend={false}
+                      />
+                      <SIAPaginatedSection
+                        rows={data.by_category}
+                        searchable={false}
+                      >
+                        {(pageCategories) => (
+                          <div className="space-y-2">
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              Chọn ngành hàng để xem chi tiết từng sản phẩm
+                            </p>
+                            {pageCategories.map((cat) => (
+                              <button
+                                key={cat.category}
+                                type="button"
+                                onClick={() => setDrillCategory(cat.category)}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 text-xs transition hover:border-brand-400 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-900/50"
+                              >
+                                <span className="truncate font-semibold text-slate-900 dark:text-white">
+                                  {cat.category}
+                                </span>
+                                <span className="shrink-0 font-bold whitespace-nowrap text-brand-600 tabular-nums dark:text-indigo-400">
+                                  {formatVnd(cat.net_revenue, true)} →
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </SIAPaginatedSection>
+                    </div>
+                  ) : (
+                    <SIAPaginatedSection
+                      key={drillCategory}
+                      rows={data.sku_table.filter(
+                        (item) => item.category === drillCategory,
+                      )}
+                    >
+                      {(pageDrillSkus) => (
+                        <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th className="text-start">Mã hàng</th>
+                                <th className="text-start">Sản phẩm</th>
+                                <th className="text-end">Số lượng bán</th>
+                                <th className="text-end">Doanh thu thuần</th>
+                                {!hideCostProfit && (
+                                  <th className="text-end">Biên lợi nhuận</th>
+                                )}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                              {pageDrillSkus.map((row) => (
+                                <tr key={row.sku}>
+                                  <td className="font-mono text-xs font-semibold whitespace-nowrap">
+                                    {row.sku}
+                                  </td>
+                                  <td className="min-w-44 font-medium">
+                                    {row.product_name}
+                                  </td>
+                                  <td className="text-end whitespace-nowrap">
+                                    {formatNum(row.units_sold, 0)}
+                                  </td>
+                                  <td className="text-end font-semibold whitespace-nowrap">
+                                    {formatVnd(row.net_revenue)}
+                                  </td>
+                                  {!hideCostProfit && (
+                                    <td className="text-end whitespace-nowrap">
+                                      {formatPct(row.gross_margin_pct)}
+                                    </td>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </SIAPaginatedSection>
+                  )}
+                </SIAPanel>
+              </div>
+            </SIASection>
+            <SIASection value="ranking" label="ranking">
+              <SIAPanel
+                title={`Xếp hạng ${rankMode === "top" ? "cao nhất" : "Nhóm thấp nhất"} (${topN} sản phẩm)`}
+                action={
+                  <div className="flex flex-wrap gap-2">
+                    <SIASelect
+                      value={rankMode}
+                      onChange={(e) =>
+                        setRankMode(e.target.value as "top" | "bottom")
+                      }
+                      aria-label="Chế độ xếp hạng sản phẩm"
+                      className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      <option value="top">Cao nhất</option>
+                      <option value="bottom">Thấp nhất</option>
+                    </SIASelect>
+                    <SIASelect
+                      value={topN}
+                      onChange={(e) =>
+                        setTopN(Number(e.target.value) as 5 | 10 | 20)
+                      }
+                      aria-label="Số lượng mặt hàng xếp hạng"
+                      className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      <option value={5}>5 mặt hàng</option>
+                      <option value={10}>10 mặt hàng</option>
+                      <option value={20}>20 mặt hàng</option>
+                    </SIASelect>
+                  </div>
+                }
+              >
+                <SIAPaginatedSection rows={rankedSkus}>
+                  {(pageRankedSkus) => (
                     <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
                       <table>
                         <thead>
                           <tr>
-                            <th className="text-start">Mã SKU</th>
-                            <th className="text-start">Sản phẩm</th>
-                            <th className="text-end">SL bán</th>
+                            <th className="text-start">Mã hàng</th>
+                            <th className="text-start">Tên sản phẩm</th>
+                            <th className="text-start">Ngành hàng</th>
+                            <th className="text-end">Số lượng bán</th>
                             <th className="text-end">Doanh thu thuần</th>
                             {!hideCostProfit && (
-                              <th className="text-end">Biên LN</th>
+                              <th className="text-end">Lợi nhuận gộp</th>
                             )}
+                            <th className="text-end">So kỳ trước</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                          {pageDrillSkus.map((row) => (
-                            <tr key={row.sku}>
+                          {pageRankedSkus.map((item) => (
+                            <tr key={item.sku}>
                               <td className="font-mono text-xs font-semibold whitespace-nowrap">
-                                {row.sku}
+                                {item.sku}
                               </td>
-                              <td className="min-w-44 font-medium">
-                                {row.product_name}
+                              <td className="min-w-48 font-medium">
+                                {item.product_name}
+                              </td>
+                              <td className="whitespace-nowrap">
+                                {item.category}
                               </td>
                               <td className="text-end whitespace-nowrap">
-                                {formatNum(row.units_sold, 0)}
+                                {formatNum(item.units_sold, 0)}
                               </td>
                               <td className="text-end font-semibold whitespace-nowrap">
-                                {formatVnd(row.net_revenue)}
+                                {formatVnd(item.net_revenue, true)}
                               </td>
                               {!hideCostProfit && (
                                 <td className="text-end whitespace-nowrap">
-                                  {formatPct(row.gross_margin_pct)}
+                                  {formatVnd(item.gross_profit, true)}
                                 </td>
                               )}
+                              <td className="text-end whitespace-nowrap">
+                                <SIATrendPill value={item.growth_pct} />
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -669,141 +910,66 @@ export function SIASalesPage() {
                     </div>
                   )}
                 </SIAPaginatedSection>
-              )}
-            </SIAPanel>
-          </div>
-
-          <SIAPanel
-            title={`Xếp hạng ${rankMode === "top" ? "Top cao nhất" : "Nhóm thấp nhất"} (${topN} sản phẩm)`}
-            action={
-              <div className="flex flex-wrap gap-2">
-                <SIASelect
-                  value={rankMode}
-                  onChange={(e) =>
-                    setRankMode(e.target.value as "top" | "bottom")
-                  }
-                  aria-label="Chế độ xếp hạng sản phẩm"
-                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                >
-                  <option value="top">Cao nhất</option>
-                  <option value="bottom">Thấp nhất</option>
-                </SIASelect>
-                <SIASelect
-                  value={topN}
-                  onChange={(e) =>
-                    setTopN(Number(e.target.value) as 5 | 10 | 20)
-                  }
-                  aria-label="Số lượng mặt hàng xếp hạng"
-                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                >
-                  <option value={5}>5 mặt hàng</option>
-                  <option value={10}>10 mặt hàng</option>
-                  <option value={20}>20 mặt hàng</option>
-                </SIASelect>
-              </div>
-            }
-          >
-            <SIAPaginatedSection rows={rankedSkus} pageSize={10}>
-              {(pageRankedSkus) => (
+              </SIAPanel>
+            </SIASection>
+            <SIASection value="heatmap" label="heatmap">
+              <SIAPanel
+                title="Bản đồ nhiệt Doanh thu: Thứ trong tuần × Tháng"
+                subtitle="Doanh thu theo thứ và tháng trong kỳ đã chọn"
+              >
                 <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
                   <table>
                     <thead>
                       <tr>
-                        <th className="text-start">SKU</th>
-                        <th className="text-start">Tên sản phẩm</th>
-                        <th className="text-start">Ngành hàng</th>
-                        <th className="text-end">SL bán</th>
-                        <th className="text-end">Doanh thu thuần</th>
-                        {!hideCostProfit && (
-                          <th className="text-end">Lợi nhuận gộp</th>
-                        )}
-                        <th className="text-end">So kỳ trước</th>
+                        <th className="text-start">Thứ</th>
+                        {data.heatmap.months.map((m) => (
+                          <th key={m} className="text-end">
+                            {m}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageRankedSkus.map((item) => (
-                        <tr key={item.sku}>
-                          <td className="font-mono text-xs font-semibold whitespace-nowrap">
-                            {item.sku}
-                          </td>
-                          <td className="min-w-48 font-medium">
-                            {item.product_name}
-                          </td>
-                          <td className="whitespace-nowrap">{item.category}</td>
-                          <td className="text-end whitespace-nowrap">
-                            {formatNum(item.units_sold, 0)}
-                          </td>
-                          <td className="text-end font-semibold whitespace-nowrap">
-                            {formatVnd(item.net_revenue, true)}
-                          </td>
-                          {!hideCostProfit && (
-                            <td className="text-end whitespace-nowrap">
-                              {formatVnd(item.gross_profit, true)}
+                      {data.heatmap.rows.map((row) => {
+                        const maxCell = Math.max(
+                          1,
+                          ...row.cells.map((c) => c.net_revenue),
+                        );
+                        return (
+                          <tr
+                            key={
+                              row.weekday === "CN" ? "Chủ nhật" : row.weekday
+                            }
+                          >
+                            <td className="font-semibold whitespace-nowrap">
+                              {row.weekday}
                             </td>
-                          )}
-                          <td className="text-end whitespace-nowrap">
-                            <SIATrendPill value={item.growth_pct} />
-                          </td>
-                        </tr>
-                      ))}
+                            {row.cells.map((c) => {
+                              const ratio = c.net_revenue / maxCell;
+                              const bg =
+                                ratio > 0.85
+                                  ? "bg-indigo-500/20 font-bold"
+                                  : ratio > 0.6
+                                    ? "bg-indigo-500/10"
+                                    : "bg-transparent";
+                              return (
+                                <td
+                                  key={c.month}
+                                  className={`px-2.5 py-2 text-end whitespace-nowrap ${bg}`}
+                                >
+                                  {formatVnd(c.net_revenue, true)}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </SIAPaginatedSection>
-          </SIAPanel>
-
-          <SIAPanel
-            title="Bản đồ nhiệt Doanh thu: Thứ trong tuần × Tháng"
-            subtitle="Nhận diện quy luật sức mua tăng mạnh vào Thứ 7 và Chủ nhật"
-          >
-            <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
-              <table>
-                <thead>
-                  <tr>
-                    <th className="text-start">Thứ</th>
-                    {data.heatmap.months.map((m) => (
-                      <th key={m} className="text-end">
-                        {m}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {data.heatmap.rows.map((row) => {
-                    const maxCell = Math.max(
-                      1,
-                      ...row.cells.map((c) => c.net_revenue),
-                    );
-                    return (
-                      <tr key={row.weekday}>
-                        <td className="font-semibold whitespace-nowrap">
-                          {row.weekday}
-                        </td>
-                        {row.cells.map((c) => {
-                          const ratio = c.net_revenue / maxCell;
-                          const bg =
-                            ratio > 0.85
-                              ? "bg-indigo-500/20 font-bold"
-                              : ratio > 0.6
-                                ? "bg-indigo-500/10"
-                                : "bg-transparent";
-                          return (
-                            <td
-                              key={c.month}
-                              className={`px-2.5 py-2 text-end whitespace-nowrap ${bg}`}
-                            >
-                              {formatVnd(c.net_revenue, true)}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </SIAPanel>
+              </SIAPanel>
+            </SIASection>
+          </SIASectionTabs>
         </div>
       )}
     </>
@@ -830,7 +996,7 @@ export function SIAInventoryPage() {
     export: "xlsx",
   })}`;
   const excelFile = buildExportFilename(
-    "SIA_Lite_Ton_Kho",
+    "MartVi_Insight_Ton_Kho",
     { startDate: effStart, endDate: effEnd, location: filters.location },
     "xlsx",
   );
@@ -838,7 +1004,7 @@ export function SIAInventoryPage() {
   return (
     <>
       <PageMeta
-        title="Tồn kho | SIA-Lite"
+        title="Tồn kho | MartVi Insight"
         description="Theo dõi giá trị tồn, vòng quay kho, số ngày đủ bán và mặt hàng tồn đọng"
       />
       <SIAPageHeader
@@ -853,12 +1019,13 @@ export function SIAInventoryPage() {
       />
 
       <SmartBIFilterBar />
+      <DataNotes data={siaData} />
 
       {siaLoading && !siaData && <SIASkeletonDashboard />}
 
       {siaData && inv && (
-        <div className="space-y-5">
-          <div className="grid auto-rows-fr grid-cols-1 gap-4 @sm:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-5">
+        <div className="space-y-4">
+          <div className="sia-metrics sia-five">
             {!hideCostProfit ? (
               <SIAKpiCard
                 label="Giá trị tồn cuối kỳ"
@@ -868,14 +1035,14 @@ export function SIAInventoryPage() {
             ) : (
               <SIAKpiCard
                 label="Tổng lượng tồn kho"
-                value={`${formatNum(inv.ending_inventory_units, 0)} đv`}
+                value={`${formatNum(inv.ending_inventory_units, 0)} đơn vị`}
                 subtext="Tồn thực tế tại cửa hàng"
               />
             )}
 
             <SIAKpiCard
               label="Mặt hàng đang còn tồn"
-              value={`${inv.skus_in_stock} SKU`}
+              value={`${inv.skus_in_stock} mặt hàng`}
               subtext={`Tổng ${formatNum(inv.ending_inventory_units, 0)} đơn vị`}
             />
 
@@ -892,259 +1059,365 @@ export function SIAInventoryPage() {
             />
 
             <SIAKpiCard
-              label="Tỷ lệ hết hàng"
+              label="Hết hàng theo điểm bán"
               value={formatPct(inv.stockout_rate_pct)}
               badge={
                 <Badge
                   color={inv.low_stock_count > 0 ? "warning" : "success"}
                   size="sm"
                 >
-                  {inv.low_stock_count} dòng cần nhập
+                  {inv.low_stock_count} mục cần bổ sung
                 </Badge>
               }
-              subtext="Tỷ lệ mã chạm tồn 0"
+              subtext={`${inv.stockout_pairs}/${inv.stock_pairs} cặp mặt hàng và cửa hàng có tồn cuối bằng 0`}
             />
           </div>
 
-          <div className="grid grid-cols-12 gap-5">
-            <SIAPanel
-              className="col-span-12 @5xl:col-span-8"
-              title="Xu hướng Số lượng Tồn kho so với Sản lượng Bán ra theo Thời gian"
-            >
-              <SmartBITrendChart
-                data={
-                  siaData.trend_series as unknown as Record<string, unknown>[]
-                }
-                xKey="period"
-                isCurrency={false}
-                series={[
-                  {
-                    key: "inventory_units",
-                    name: "Lượng tồn cuối ngày",
-                    color: "#F59E0B",
-                  },
-                  {
-                    key: "units_sold",
-                    name: "Sản lượng bán trong ngày",
-                    color: "#4F46E5",
-                  },
-                ]}
-              />
-            </SIAPanel>
-
-            <SIAPanel
-              className="col-span-12 @5xl:col-span-4"
-              title="Phân tích Tuổi tồn kho"
-              subtitle="Phân nhóm theo độ phủ ngày tồn DOH"
-            >
-              <SmartBIBarChart
-                data={
-                  siaData.inventory_aging as unknown as Record<
-                    string,
-                    unknown
-                  >[]
-                }
-                xKey="bucket"
-                isCurrency={false}
-                height={215}
-                series={[
-                  {
-                    key: "units",
-                    name: "Số lượng tồn",
-                    color: "#4F46E5",
-                  },
-                ]}
-              />
-              <div className="mt-3 space-y-1.5 text-xs tabular-nums">
-                {siaData.inventory_aging.map((b) => (
-                  <div
-                    key={b.bucket}
-                    className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300"
-                  >
-                    <span className="truncate">
-                      {b.bucket} · {b.sku_count} SKU
-                    </span>
-                    <strong className="shrink-0 whitespace-nowrap text-slate-900 dark:text-white">
-                      {formatNum(b.units, 0)} đv
-                      {!hideCostProfit && b.value !== null
-                        ? ` · ${formatVnd(b.value, true)}`
-                        : ""}
-                    </strong>
-                  </div>
-                ))}
-              </div>
-            </SIAPanel>
-          </div>
-
-          <SIAPanel
-            title="Danh sách Mặt hàng Đang hết hàng & Sắp hết hàng (Tồn ≤ ROP)"
-            subtitle="Cảnh báo sớm kèm số ngày dự kiến cạn kệ để lập đề xuất bổ sung kịp thời"
-            action={
-              !hideCostProfit ? (
-                <Link
-                  to="/replenishment"
-                  className="text-xs font-semibold text-brand-500 hover:text-brand-600 dark:text-indigo-400"
-                >
-                  Chuyển sang Đề xuất Đặt hàng →
-                </Link>
-              ) : undefined
-            }
-          >
-            <SIAPaginatedSection rows={siaData.low_stock_skus} pageSize={10}>
-              {(pageLowStock) => (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th className="text-start">CH</th>
-                        <th className="text-start">Mã SKU</th>
-                        <th className="text-start">Sản phẩm</th>
-                        <th className="text-center">Nhóm</th>
-                        <th className="text-end">Tồn hiện tại</th>
-                        <th className="text-end">Đang về</th>
-                        <th className="text-end">ROP</th>
-                        <th className="text-end">Đủ bán</th>
-                        <th className="text-end">SL đề xuất</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageLowStock.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={9}
-                            className="py-8 text-center text-slate-500"
-                          >
-                            Tất cả mặt hàng hiện duy trì tồn kho trên ngưỡng an toàn
-                            ROP.
-                          </td>
-                        </tr>
-                      ) : (
-                        pageLowStock.map((item) => (
-                          <tr key={`${item.location_code}-${item.sku}`}>
-                            <td className="font-mono text-xs font-semibold whitespace-nowrap">
-                              {item.location_code}
-                            </td>
-                            <td className="font-mono text-xs font-semibold whitespace-nowrap">
-                              {item.sku}
-                            </td>
-                            <td className="min-w-36 font-medium">
-                              {item.product_name}
-                            </td>
-                            <td className="text-center whitespace-nowrap">
-                              <Badge color="info" size="sm">
-                                {item.abc_xyz}
-                              </Badge>
-                            </td>
-                            <td className="text-end font-bold whitespace-nowrap text-rose-600 dark:text-rose-400">
-                              {formatNum(item.current_stock, 0)}
-                            </td>
-                            <td className="text-end whitespace-nowrap">
-                              {formatNum(item.in_transit_qty, 0)}
-                            </td>
-                            <td className="text-end font-semibold whitespace-nowrap">
-                              {formatNum(item.rop, 0)}
-                            </td>
-                            <td className="text-end whitespace-nowrap">
-                              <Badge
-                                size="sm"
-                                color={
-                                  item.days_until_stockout <= 2
-                                    ? "error"
-                                    : "warning"
+          {siaData.expiry && (
+            <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
+              <summary className="cursor-pointer font-semibold">
+                Lô hàng và hạn sử dụng · {siaData.expiry.rows.length} dòng có
+                thông tin · {siaData.expiry.untracked} mặt hàng tại điểm bán
+                chưa rõ lô
+              </summary>
+              <p className="my-3 text-xs leading-5">
+                Đối chiếu theo ngày cuối kỳ. Tách riêng hàng quá hạn và ưu tiên
+                xuất lô còn dùng được có hạn gần nhất. Số ngày đủ bán không phải
+                hạn sử dụng. Dòng chưa có ngày dựa vào số lượng cận hạn do cửa
+                hàng cung cấp.
+              </p>
+              {!siaData.expiry.rows.length ? (
+                <p>
+                  Chưa có dữ liệu lô. Khi nhập tồn kho, bổ sung cột lots và
+                  unit_name.
+                </p>
+              ) : (
+                <SIAPaginatedSection rows={siaData.expiry.rows}>
+                  {(rows) => (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr>
+                            <th>Cửa hàng · Ngày chốt</th>
+                            <th>Sản phẩm</th>
+                            <th>Mã lô</th>
+                            <th>Hạn dùng</th>
+                            <th>Số lượng</th>
+                            <th>Xử lý</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((r) => (
+                            <tr
+                              key={r.store + "-" + r.sku + "-" + r.code}
+                              className="border-t border-slate-200 dark:border-slate-800"
+                            >
+                              <td className="py-3">
+                                {r.store} ·{" "}
+                                {r.snapshot.split("-").reverse().join("/")}
+                              </td>
+                              <td>
+                                {r.sku} · {r.product}
+                              </td>
+                              <td>{r.code ?? "Chưa rõ"}</td>
+                              <td>
+                                {r.expiry?.split("-").reverse().join("/") ??
+                                  "Chưa rõ"}
+                              </td>
+                              <td>
+                                {r.qty} {r.unit}
+                              </td>
+                              <td
+                                className={
+                                  r.days != null && r.days < 0
+                                    ? "font-semibold text-rose-600"
+                                    : "font-medium"
                                 }
                               >
-                                {formatNum(item.days_until_stockout, 1)} ngày
-                              </Badge>
-                            </td>
-                            <td className="text-end font-bold whitespace-nowrap text-brand-600 dark:text-indigo-400">
-                              {formatNum(item.suggested_qty, 0)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                                {r.days == null
+                                  ? "Kiểm tra nhãn lô"
+                                  : r.days < 0
+                                    ? "Quá hạn · Tách riêng"
+                                    : r.days === 0
+                                      ? "Đến hạn hôm nay"
+                                      : r.days <= 30
+                                        ? "Ưu tiên xuất · còn " +
+                                          r.days +
+                                          " ngày"
+                                        : "Còn " + r.days + " ngày"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </SIAPaginatedSection>
               )}
-            </SIAPaginatedSection>
-          </SIAPanel>
+            </details>
+          )}
+          <SIASectionTabs>
+            <SIASection value="trend" label="inventoryTrend">
+              <div className="sia-aligned-grid grid grid-cols-12 gap-4">
+                <SIAPanel
+                  className="col-span-12 @4xl:col-span-8"
+                  title="Tồn kho và lượng bán theo thời gian"
+                  subtitle={
+                    siaData.trend_series.some(
+                      (point) => point.inventory_units == null,
+                    )
+                      ? "Khoảng trống trên đường tồn kho là thời gian chưa có số liệu. Số 0 nghĩa là đã ghi nhận hết hàng."
+                      : "Tồn kho tính theo số dư gần nhất đã ghi nhận."
+                  }
+                >
+                  <SmartBITrendChart
+                    data={
+                      siaData.trend_series as unknown as Record<
+                        string,
+                        unknown
+                      >[]
+                    }
+                    xKey="period"
+                    isCurrency={false}
+                    series={[
+                      {
+                        key: "inventory_units",
+                        name: "Lượng tồn cuối ngày",
+                        color: "#F59E0B",
+                      },
+                      {
+                        key: "units_sold",
+                        name: "Sản lượng bán trong ngày",
+                        color: "#4F46E5",
+                      },
+                    ]}
+                  />
+                </SIAPanel>
 
-          <SIAPanel
-            title="Hàng tồn đọng & chậm luân chuyển"
-            subtitle="Không phát sinh doanh số trong 90 ngày hoặc số ngày tồn vượt ngưỡng cấu hình"
-          >
-            <SIAPaginatedSection
-              rows={siaData.dead_and_slow_stock}
-              pageSize={10}
-            >
-              {(pageDeadStock) => (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th className="text-start">Mã SKU</th>
-                        <th className="text-start">Tên sản phẩm</th>
-                        <th className="text-start">Ngành hàng</th>
-                        <th className="text-center">ABC/XYZ</th>
-                        <th className="text-end">Số lượng tồn</th>
-                        {!hideCostProfit && (
-                          <th className="text-end">Giá trị vốn đọng</th>
-                        )}
-                        <th className="text-end">DOH</th>
-                        <th className="text-start">Tình trạng</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {pageDeadStock.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={hideCostProfit ? 7 : 8}
-                            className="py-8 text-center text-xs text-slate-400"
-                          >
-                            Hiện không có mặt hàng tồn đọng hoặc chậm luân chuyển vượt ngưỡng cấu hình.
-                          </td>
-                        </tr>
-                      ) : (
-                        pageDeadStock.map((row) => (
-                        <tr key={row.sku}>
-                          <td className="font-mono text-xs font-semibold whitespace-nowrap">
-                            {row.sku}
-                          </td>
-                          <td className="min-w-48 font-medium">
-                            {row.product_name}
-                          </td>
-                          <td className="whitespace-nowrap">{row.category}</td>
-                          <td className="text-center whitespace-nowrap">
-                            {row.abc_xyz}
-                          </td>
-                          <td className="text-end font-semibold whitespace-nowrap">
-                            {formatNum(row.closing_stock, 0)}
-                          </td>
-                          {!hideCostProfit && (
-                            <td className="text-end font-semibold whitespace-nowrap">
-                              {formatVnd(row.inventory_value)}
-                            </td>
+                <SIAPanel
+                  className="col-span-12 @4xl:col-span-4"
+                  title="Số ngày còn đủ bán"
+                  subtitle="Phân nhóm theo số ngày hàng trong kho còn đủ bán"
+                >
+                  <div className="space-y-4 text-xs tabular-nums">
+                    {siaData.inventory_aging.map((b) => (
+                      <div key={b.bucket}>
+                        <div className="mb-1.5 flex flex-wrap justify-between gap-x-2">
+                          <strong>{b.bucket}</strong>
+                          <strong>{formatNum(b.units, 0)} đơn vị</strong>
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"
+                        >
+                          <div
+                            className="h-full rounded-full bg-indigo-500"
+                            style={{
+                              width:
+                                (100 * b.units) /
+                                  Math.max(
+                                    1,
+                                    ...siaData.inventory_aging.map(
+                                      (x) => x.units,
+                                    ),
+                                  ) +
+                                "%",
+                            }}
+                          />
+                        </div>
+                        <div className="mt-1 text-slate-500 dark:text-slate-400">
+                          {b.sku_count} mặt hàng
+                          {!hideCostProfit && b.value !== null
+                            ? " · " + formatVnd(b.value, true)
+                            : ""}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </SIAPanel>
+              </div>
+            </SIASection>
+            <SIASection value="low-stock" label="lowStock">
+              <SIAPanel
+                title="Mặt hàng hết hoặc sắp hết"
+                subtitle="Cảnh báo sớm kèm số ngày dự kiến cạn kệ để lập đề xuất bổ sung kịp thời"
+                action={
+                  !hideCostProfit ? (
+                    <Link
+                      to="/replenishment"
+                      className="text-xs font-semibold text-brand-500 hover:text-brand-600 dark:text-indigo-400"
+                    >
+                      Chuyển sang Đề xuất Đặt hàng →
+                    </Link>
+                  ) : undefined
+                }
+              >
+                <SIAPaginatedSection rows={siaData.low_stock_skus}>
+                  {(pageLowStock) => (
+                    <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th className="text-start">Cửa hàng</th>
+                            <th className="text-start">Mã hàng</th>
+                            <th className="text-start">Sản phẩm</th>
+                            <th className="text-center">Nhóm</th>
+                            <th className="text-end">Tồn hiện tại</th>
+                            <th className="text-end">Đang về</th>
+                            <th className="text-end">Ngưỡng đặt thêm</th>
+                            <th className="text-end">Đủ bán</th>
+                            <th className="text-end">Số lượng đề xuất</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {pageLowStock.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={9}
+                                className="py-8 text-center text-slate-500"
+                              >
+                                Tất cả mặt hàng hiện duy trì tồn kho trên ngưỡng
+                                đặt thêm.
+                              </td>
+                            </tr>
+                          ) : (
+                            pageLowStock.map((item) => (
+                              <tr key={`${item.location_code}-${item.sku}`}>
+                                <td className="font-mono text-xs font-semibold whitespace-nowrap">
+                                  {item.location_code}
+                                </td>
+                                <td className="font-mono text-xs font-semibold whitespace-nowrap">
+                                  {item.sku}
+                                </td>
+                                <td className="min-w-36 font-medium">
+                                  {item.product_name}
+                                </td>
+                                <td className="text-center whitespace-nowrap">
+                                  <Badge color="info" size="sm">
+                                    {item.abc_xyz}
+                                  </Badge>
+                                </td>
+                                <td className="text-end font-bold whitespace-nowrap text-rose-600 dark:text-rose-400">
+                                  {formatNum(item.current_stock, 0)}
+                                </td>
+                                <td className="text-end whitespace-nowrap">
+                                  {formatNum(item.in_transit_qty, 0)}
+                                </td>
+                                <td className="text-end font-semibold whitespace-nowrap">
+                                  {formatNum(item.rop, 0)}
+                                </td>
+                                <td className="text-end whitespace-nowrap">
+                                  <Badge
+                                    size="sm"
+                                    color={
+                                      item.days_until_stockout != null &&
+                                      item.days_until_stockout <= 2
+                                        ? "error"
+                                        : "warning"
+                                    }
+                                  >
+                                    {item.days_until_stockout == null
+                                      ? "Chưa đủ dữ liệu"
+                                      : formatNum(item.days_until_stockout, 1) +
+                                        " ngày"}
+                                  </Badge>
+                                </td>
+                                <td className="text-end font-bold whitespace-nowrap text-brand-600 dark:text-indigo-400">
+                                  {formatNum(item.suggested_qty, 0)}
+                                </td>
+                              </tr>
+                            ))
                           )}
-                          <td className="text-end whitespace-nowrap">
-                            {row.doh >= 999 ? "> 90 ngày" : `${row.doh} ngày`}
-                          </td>
-                          <td className="whitespace-nowrap">
-                            <Badge
-                              color={row.is_dead_stock ? "error" : "warning"}
-                              size="sm"
-                            >
-                              {row.classification}
-                            </Badge>
-                          </td>
-                        </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </SIAPaginatedSection>
-          </SIAPanel>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </SIAPaginatedSection>
+              </SIAPanel>
+            </SIASection>
+            <SIASection value="slow-stock" label="slowStock">
+              <SIAPanel
+                title="Hàng tồn đọng & chậm luân chuyển"
+                subtitle="Không phát sinh doanh số trong 90 ngày hoặc số ngày tồn vượt ngưỡng cấu hình"
+              >
+                <SIAPaginatedSection rows={siaData.dead_and_slow_stock}>
+                  {(pageDeadStock) => (
+                    <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-slate-800">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th className="text-start">Mã hàng</th>
+                            <th className="text-start">Tên sản phẩm</th>
+                            <th className="text-start">Ngành hàng</th>
+                            <th className="text-center">Nhóm hàng</th>
+                            <th className="text-end">Số lượng tồn</th>
+                            {!hideCostProfit && (
+                              <th className="text-end">Giá trị vốn đọng</th>
+                            )}
+                            <th className="text-end">Số ngày đủ bán</th>
+                            <th className="text-start">Tình trạng</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {pageDeadStock.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={hideCostProfit ? 7 : 8}
+                                className="py-8 text-center text-xs text-slate-400"
+                              >
+                                Hiện không có mặt hàng tồn đọng hoặc chậm luân
+                                chuyển vượt ngưỡng cấu hình.
+                              </td>
+                            </tr>
+                          ) : (
+                            pageDeadStock.map((row) => (
+                              <tr key={row.sku}>
+                                <td className="font-mono text-xs font-semibold whitespace-nowrap">
+                                  {row.sku}
+                                </td>
+                                <td className="min-w-48 font-medium">
+                                  {row.product_name}
+                                </td>
+                                <td className="whitespace-nowrap">
+                                  {row.category}
+                                </td>
+                                <td className="text-center whitespace-nowrap">
+                                  {row.abc_xyz}
+                                </td>
+                                <td className="text-end font-semibold whitespace-nowrap">
+                                  {formatNum(row.closing_stock, 0)}
+                                </td>
+                                {!hideCostProfit && (
+                                  <td className="text-end font-semibold whitespace-nowrap">
+                                    {formatVnd(row.inventory_value)}
+                                  </td>
+                                )}
+                                <td className="text-end whitespace-nowrap">
+                                  {row.doh == null
+                                    ? "Chưa có sức bán"
+                                    : `${row.doh} ngày`}
+                                </td>
+                                <td className="whitespace-nowrap">
+                                  <Badge
+                                    color={
+                                      row.is_dead_stock ? "error" : "warning"
+                                    }
+                                    size="sm"
+                                  >
+                                    {row.classification}
+                                  </Badge>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </SIAPaginatedSection>
+              </SIAPanel>
+            </SIASection>
+          </SIASectionTabs>
         </div>
       )}
     </>

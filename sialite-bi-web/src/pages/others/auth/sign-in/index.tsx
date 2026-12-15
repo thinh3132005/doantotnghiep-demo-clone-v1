@@ -6,23 +6,6 @@ import { apiPost } from "@/services/smartbi-api";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router";
 
-const ACCESS_PORTALS = [
-  {
-    key: "store_manager",
-    label: "Chủ cửa hàng",
-    scope: "Phạm vi 1 cửa hàng",
-    desc: "Xem doanh số, tồn kho & dự báo riêng cửa hàng mình",
-    buttonLabel: "Đăng nhập Chủ cửa hàng",
-  },
-  {
-    key: "system_admin",
-    label: "Quản trị hệ thống",
-    scope: "Toàn hệ thống",
-    desc: "Giám sát tất cả cửa hàng, tài khoản & dữ liệu",
-    buttonLabel: "Đăng nhập Quản trị hệ thống",
-  },
-] as const;
-
 interface ForgotSendResponse {
   status: string;
   email: string;
@@ -40,9 +23,11 @@ export default function SignIn() {
   const navigate = useNavigate();
 
   const [mode, setMode] = useState<"signin" | "forgot">("signin");
+  const [portal, setPortal] = useState<"owner" | "system_admin" | "auto">(
+    "auto",
+  );
   const [forgotStep, setForgotStep] = useState<"email" | "verify">("email");
 
-  const [selectedPortal, setSelectedPortal] = useState<"store_manager" | "system_admin">("store_manager");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -86,13 +71,13 @@ export default function SignIn() {
     e.preventDefault();
     setError("");
     setSigninSuccess("");
-    if (!username.trim().toLowerCase().endsWith("@gmail.com")) {
-      setError("Vui lòng đăng nhập bằng tài khoản Gmail (@gmail.com).");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(username.trim())) {
+      setError("Vui lòng nhập địa chỉ email hợp lệ.");
       return;
     }
     setBusy(true);
     try {
-      await signIn(username.trim(), password, selectedPortal);
+      await signIn(username.trim(), password, portal);
       void navigate("/", { replace: true });
     } catch (err: unknown) {
       setError(
@@ -130,6 +115,10 @@ export default function SignIn() {
 
   const handleVerifyAndReset = async (e: FormEvent) => {
     e.preventDefault();
+    if (newPassword.length < 8 || newPassword !== confirmPassword) {
+      setResetError("Mật khẩu cần ít nhất 8 ký tự và hai lần nhập phải khớp.");
+      return;
+    }
     setResetBusy(true);
     setResetError("");
     try {
@@ -162,8 +151,8 @@ export default function SignIn() {
     return (
       <>
         <PageMeta
-          title="Quên mật khẩu | SIA-Lite"
-          description="Nhận mã xác thực 6 chữ số qua email để đặt lại mật khẩu tài khoản SIA-Lite"
+          title="Quên mật khẩu | MartVi Insight"
+          description="Nhận mã xác thực 6 chữ số qua email để đặt lại mật khẩu tài khoản MartVi Insight"
         />
         <div className="mx-auto w-full max-w-[400px]">
           <button
@@ -236,7 +225,7 @@ export default function SignIn() {
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
                   placeholder="Nhập địa chỉ email của bạn"
-                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 caret-brand-500 placeholder:text-slate-500 transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
+                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 caret-brand-500 transition placeholder:text-slate-500 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
                 />
               </div>
 
@@ -283,7 +272,7 @@ export default function SignIn() {
                     setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
                   }
                   placeholder="Nhập mã 6 số từ email"
-                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-base font-semibold tracking-widest text-slate-900 caret-brand-500 placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-500 transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
+                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-base font-semibold tracking-widest text-slate-900 caret-brand-500 transition placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-500 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
                 />
               </div>
 
@@ -301,16 +290,18 @@ export default function SignIn() {
                     type={showNewPassword ? "text" : "password"}
                     autoComplete="new-password"
                     required
-                    minLength={6}
+
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Tối thiểu 6 ký tự"
-                    className="h-11 w-full rounded-lg border border-slate-300 bg-white ps-3.5 pe-11 text-sm text-slate-900 caret-brand-500 placeholder:text-slate-500 transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
+                    placeholder="Tối thiểu 8 ký tự"
+                    className="h-11 w-full rounded-lg border border-slate-300 bg-white ps-3.5 pe-11 text-sm text-slate-900 caret-brand-500 transition placeholder:text-slate-500 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword((v) => !v)}
-                    aria-label={showNewPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    aria-label={
+                      showNewPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"
+                    }
                     className="absolute inset-y-0 end-1 my-auto flex size-9 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                   >
                     {showNewPassword ? (
@@ -335,11 +326,11 @@ export default function SignIn() {
                   type={showNewPassword ? "text" : "password"}
                   autoComplete="new-password"
                   required
-                  minLength={6}
+
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Nhập lại mật khẩu mới"
-                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 caret-brand-500 placeholder:text-slate-500 transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
+                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 caret-brand-500 transition placeholder:text-slate-500 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
                 />
               </div>
 
@@ -360,56 +351,65 @@ export default function SignIn() {
   return (
     <>
       <PageMeta
-        title="Đăng nhập | SIA-Lite"
-        description="Đăng nhập hệ thống phân tích bán hàng và tồn kho SIA-Lite"
+        title="Đăng nhập | MartVi Insight"
+        description="Đăng nhập hệ thống phân tích bán hàng và tồn kho MartVi Insight"
       />
       <div className="mx-auto w-full max-w-[420px]">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Đăng nhập hệ thống
+          Đăng nhập MartVi Insight
         </h1>
-        <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-          Chọn đúng phạm vi truy cập bên dưới rồi nhập tài khoản Gmail của bạn.
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+          Nhập email và mật khẩu để tự nhận diện vai trò. Bạn cũng có thể chọn
+          vai trò bên dưới.
         </p>
-
-        {/* 2 ô chọn phạm vi người dùng đặt ngay phía trên */}
-        <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {ACCESS_PORTALS.map((portal) => {
-            const active = selectedPortal === portal.key;
+        <div
+          className="mt-5 grid grid-cols-2 gap-x-3 gap-y-1"
+          role="group"
+          aria-label="Vai trò đăng nhập"
+        >
+          {(
+            [
+              {
+                key: "owner",
+                label: "Chủ cửa hàng",
+                scope: "Cửa hàng được cấp quyền",
+                desc: "Theo dõi doanh thu, tồn kho và báo cáo của cửa hàng.",
+              },
+              {
+                key: "system_admin",
+                label: "Quản trị hệ thống",
+                scope: "Toàn hệ thống",
+                desc: "Quản lý các cửa hàng, tài khoản và dữ liệu.",
+              },
+            ] as const
+          ).map((item) => {
+            const active = portal === item.key;
             return (
               <button
-                key={portal.key}
+                key={item.key}
                 type="button"
-                onClick={() => {
-                  setSelectedPortal(portal.key);
-                  setError("");
-                }}
                 aria-pressed={active}
-                className={`flex flex-col items-start rounded-xl border p-3 text-start transition focus-visible:ring-3 focus-visible:ring-brand-500/20 focus-visible:outline-none ${
-                  active
-                    ? "border-brand-500 bg-brand-50/85 text-slate-900 ring-2 ring-brand-500/15 dark:border-brand-400 dark:bg-brand-500/15 dark:text-white"
-                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:border-slate-700 dark:hover:bg-slate-800/70"
-                }`}
+                disabled={busy}
+                onClick={() => {
+                  setShowPassword(false);
+                  setPortal(active ? "auto" : item.key);
+                  setError("");
+                  setSigninSuccess("");
+                }}
+                className={`row-span-3 grid grid-rows-subgrid items-start justify-items-start rounded-xl border p-3 text-start transition focus-visible:ring-3 focus-visible:ring-brand-500/20 focus-visible:outline-none ${active ? "border-brand-500 bg-brand-50/85 text-slate-900 ring-2 ring-brand-500/15 dark:border-brand-400 dark:bg-brand-500/15 dark:text-white" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:border-slate-700 dark:hover:bg-slate-800/70"}`}
               >
-                <span className="text-xs font-bold leading-snug">
-                  {portal.label}
+                <span className="text-xs leading-snug font-bold">
+                  {item.label}
                 </span>
                 <span
-                  className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    active
-                      ? "bg-brand-500 text-white"
-                      : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
-                  }`}
+                  className={`inline-flex rounded-lg px-2 py-0.5 text-[11px] font-semibold ${active ? "bg-brand-500 text-white" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}
                 >
-                  {portal.scope}
+                  {item.scope}
                 </span>
                 <span
-                  className={`mt-1.5 w-full text-[11px] leading-snug ${
-                    active
-                      ? "text-brand-700 dark:text-brand-200"
-                      : "text-slate-500 dark:text-slate-400"
-                  }`}
+                  className={`mt-0.5 w-full text-xs leading-snug ${active ? "text-brand-700 dark:text-brand-200" : "text-slate-500 dark:text-slate-400"}`}
                 >
-                  {portal.desc}
+                  {item.desc}
                 </span>
               </button>
             );
@@ -434,16 +434,13 @@ export default function SignIn() {
           </div>
         )}
 
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="mt-6 space-y-4"
-        >
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-6 space-y-4">
           <div>
             <label
               htmlFor="signin-username"
               className="mb-1.5 block text-xs font-semibold text-slate-800 dark:text-slate-200"
             >
-              Tài khoản Gmail
+              {portal === "owner" ? "Email chủ cửa hàng" : "Email đăng nhập"}
             </label>
             <input
               id="signin-username"
@@ -453,8 +450,10 @@ export default function SignIn() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="tenban@gmail.com"
-              className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 caret-brand-500 placeholder:text-slate-500 transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
+              placeholder={
+                portal === "owner" ? "tenban@gmail.com" : "tenban@congty.vn"
+              }
+              className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 caret-brand-500 transition placeholder:text-slate-500 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
             />
           </div>
 
@@ -475,7 +474,7 @@ export default function SignIn() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Nhập mật khẩu của bạn"
-                className="h-11 w-full rounded-lg border border-slate-300 bg-white ps-3.5 pe-11 text-sm text-slate-900 caret-brand-500 placeholder:text-slate-500 transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
+                className="h-11 w-full rounded-lg border border-slate-300 bg-white ps-3.5 pe-11 text-sm text-slate-900 caret-brand-500 transition placeholder:text-slate-500 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400"
               />
               <button
                 type="button"
@@ -509,8 +508,11 @@ export default function SignIn() {
           >
             {busy
               ? "Đang xác thực…"
-              : ACCESS_PORTALS.find((p) => p.key === selectedPortal)
-                  ?.buttonLabel || "Đăng nhập"}
+              : portal === "owner"
+                ? "Đăng nhập Chủ cửa hàng"
+                : portal === "system_admin"
+                  ? "Đăng nhập Quản trị hệ thống"
+                  : "Đăng nhập MartVi Insight"}
           </Button>
         </form>
       </div>

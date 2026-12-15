@@ -44,7 +44,7 @@ interface SmartBIContextValue {
   signIn: (
     username: string,
     password: string,
-    portal?: "store_manager" | "system_admin",
+    portal?: "auto" | "owner" | "system_admin",
   ) => Promise<void>;
   signOut: () => Promise<void>;
   quickQuestion: string;
@@ -260,8 +260,8 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
 
     const hasInvalidDates = Boolean(
       filters.start_date &&
-        filters.end_date &&
-        filters.start_date > filters.end_date,
+      filters.end_date &&
+      filters.start_date > filters.end_date,
     );
     const query = buildQueryString({
       preset:
@@ -301,9 +301,13 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
       ];
       if (!skipDashboardPoll) {
         tasks.push(
-          apiGet<SIADashboardPayload>(`/api/sia/dashboard/?${query}`, undefined, {
-            bypassCache: true,
-          }).then((siaRes) => {
+          apiGet<SIADashboardPayload>(
+            `/api/sia/dashboard/?${query}`,
+            undefined,
+            {
+              bypassCache: true,
+            },
+          ).then((siaRes) => {
             setSiaData(siaRes);
             ingestIncomingNotifications(
               siaRes.quick_alerts || [],
@@ -416,8 +420,7 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
         },
       );
       return (
-        res.message ||
-        "Đã gửi báo cáo sự cố tới Đội ngũ phụ trách hệ thống."
+        res.message || "Đã gửi báo cáo sự cố tới Đội ngũ phụ trách hệ thống."
       );
     },
     [session?.csrf_token],
@@ -427,7 +430,7 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
     async (
       username: string,
       password: string,
-      portal?: "store_manager" | "system_admin",
+      portal?: "auto" | "owner" | "system_admin",
     ) => {
       let token = session?.csrf_token || "";
       if (!token) {
@@ -473,8 +476,8 @@ export function SmartBIProvider({ children }: { children: ReactNode }) {
 
   const isAdmin = Boolean(
     session?.can_manage_system ||
-      session?.sia_role === "ADMIN" ||
-      session?.profiles.includes("ADMINISTRATION"),
+    session?.sia_role === "ADMIN" ||
+    session?.profiles.includes("ADMINISTRATION"),
   );
   const canManageData = Boolean(session?.analytics_manage_access || isAdmin);
   const hideCostProfit = Boolean(session?.hide_cost_profit);

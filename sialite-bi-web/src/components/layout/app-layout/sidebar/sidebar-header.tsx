@@ -27,7 +27,7 @@ export default function AppSidebarHeader({
         {showContent && (
           <div className="min-w-0">
             <span className="block truncate text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">
-              SIA-Lite
+              MartVi Insight
             </span>
             <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">
               {tr("Bán hàng & Tồn kho")}

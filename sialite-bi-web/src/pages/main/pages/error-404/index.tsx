@@ -5,9 +5,9 @@ import { Link } from "react-router";
 import type { Error404Props } from "./types";
 
 export default function Error404({
-  title = "ERROR",
-  description = "We can’t seem to find the page you are looking for!",
-  homeLinkText = "Back to Home Page",
+  title = "Không tìm thấy trang",
+  description = "Trang bạn tìm không tồn tại hoặc đã được chuyển.",
+  homeLinkText = "Về trang chủ",
   homeHref = "/",
   className,
 }: Error404Props) {
@@ -55,7 +55,7 @@ export default function Error404({
       </div>
 
       <p className="absolute inset-s-1/2 bottom-6 -translate-x-1/2 text-center text-sm text-gray-500 rtl:translate-x-1/2 dark:text-gray-400">
-        &copy; {new Date().getFullYear()} - TailAdmin
+        &copy; {new Date().getFullYear()} - MartVi Insight
       </p>
     </div>
   );

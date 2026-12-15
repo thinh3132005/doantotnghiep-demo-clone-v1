@@ -51,7 +51,7 @@ function formatCompactAxis(val: number, isCurrency: boolean): string {
     return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, "")}tr`;
   }
   if (abs >= 1_000) {
-    return `${Math.round(val / 1_000)}k`;
+    return `${Number((val / 1_000).toFixed(2))}k`;
   }
   return isCurrency ? `${Math.round(val)}` : formatNum(val, 0);
 }
@@ -83,7 +83,7 @@ export function SmartBITrendChart({
   data,
   xKey,
   series,
-  height = 310,
+  height,
   isCurrency = true,
 }: {
   data: Record<string, unknown>[];
@@ -103,22 +103,33 @@ export function SmartBITrendChart({
     );
   }
 
+  series = series.filter((item) => data.some((r) => r[item.key] != null));
   const chartData = data.map((r) => {
-    const row: Record<string, string | number> = {
+    const row: Record<string, string | number | null> = {
       __label: formatShortDate(String(r[xKey] || "")),
     };
     for (const s of series) {
-      row[s.key] = Math.round(toNum(r[s.key]));
+      row[s.key] = r[s.key] == null ? null : Math.round(toNum(r[s.key]));
     }
     return row;
   });
 
-  const palette = series.map((s, idx) => s.color || COLORS[idx % COLORS.length]);
+  const palette = series.map(
+    (s, idx) => s.color || COLORS[idx % COLORS.length],
+  );
 
   return (
-    <div style={{ width: "100%", height }}>
+    <div
+      style={{
+        width: "100%",
+        height: height ?? "clamp(200px, calc(100dvh - 580px), 340px)",
+      }}
+    >
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={chartData} margin={{ top: 10, right: 14, left: 4, bottom: 2 }}>
+        <AreaChart
+          data={chartData}
+          margin={{ top: 10, right: 14, left: 4, bottom: 2 }}
+        >
           <defs>
             {series.map((s, idx) => (
               <linearGradient
@@ -134,7 +145,11 @@ export function SmartBITrendChart({
               </linearGradient>
             ))}
           </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke={ct.gridColor} vertical={false} />
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke={ct.gridColor}
+            vertical={false}
+          />
           <XAxis
             dataKey="__label"
             tick={{ fontSize: 11, fill: ct.axisColor }}
@@ -174,7 +189,11 @@ export function SmartBITrendChart({
               stroke={palette[idx]}
               strokeWidth={2.3}
               fill={`url(#grad-${uid}-${idx})`}
-              activeDot={{ r: 5, strokeWidth: 2, stroke: ct.isDark ? "#0F172A" : "#FFFFFF" }}
+              activeDot={{
+                r: 5,
+                strokeWidth: 2,
+                stroke: ct.isDark ? "#0F172A" : "#FFFFFF",
+              }}
               animationDuration={450}
             />
           ))}
@@ -189,11 +208,13 @@ export function SmartBIDonutChart({
   labelKey,
   valueKey,
   height = 300,
+  showLegend = true,
 }: {
   data: Record<string, unknown>[];
   labelKey: string;
   valueKey: string;
   height?: number;
+  showLegend?: boolean;
 }) {
   const ct = useChartTheme();
   const items = data
@@ -247,28 +268,33 @@ export function SmartBIDonutChart({
         </ResponsiveContainer>
       </div>
 
-      <div className="mt-2 space-y-1.5 text-xs">
-        {items.map((item) => {
-          const pct = ((item.value / total) * 100).toFixed(1);
-          return (
-            <div key={item.name} className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: item.color }}
-                />
-                <span className="truncate text-slate-700 dark:text-slate-300">
-                  {item.name}
+      {showLegend && (
+        <div className="mt-2 space-y-1.5 text-xs">
+          {items.map((item) => {
+            const pct = ((item.value / total) * 100).toFixed(1);
+            return (
+              <div
+                key={item.name}
+                className="flex items-center justify-between gap-2"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span className="truncate text-slate-700 dark:text-slate-300">
+                    {item.name}
+                  </span>
+                </div>
+                <span className="shrink-0 font-semibold text-slate-900 tabular-nums dark:text-white">
+                  {formatVnd(item.value)}{" "}
+                  <span className="font-normal text-slate-400">({pct}%)</span>
                 </span>
               </div>
-              <span className="shrink-0 font-semibold text-slate-900 tabular-nums dark:text-white">
-                {formatVnd(item.value)}{" "}
-                <span className="font-normal text-slate-400">({pct}%)</span>
-              </span>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -277,7 +303,7 @@ export function SmartBIBarChart({
   data,
   xKey,
   series,
-  height = 300,
+  height,
   isCurrency = true,
 }: {
   data: Record<string, unknown>[];
@@ -306,10 +332,22 @@ export function SmartBIBarChart({
   });
 
   return (
-    <div style={{ width: "100%", height }}>
+    <div
+      style={{
+        width: "100%",
+        height: height ?? "clamp(200px, calc(100dvh - 580px), 340px)",
+      }}
+    >
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={rows} margin={{ top: 10, right: 12, left: 4, bottom: 2 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={ct.gridColor} vertical={false} />
+        <BarChart
+          data={rows}
+          margin={{ top: 10, right: 12, left: 4, bottom: 2 }}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke={ct.gridColor}
+            vertical={false}
+          />
           <XAxis
             dataKey="__label"
             tick={{ fontSize: 11, fill: ct.axisColor }}
@@ -324,7 +362,11 @@ export function SmartBIBarChart({
             tickFormatter={(v) => formatCompactAxis(Number(v), isCurrency)}
           />
           <Tooltip
-            cursor={{ fill: ct.isDark ? "rgba(148,163,184,0.08)" : "rgba(15,118,110,0.06)" }}
+            cursor={{
+              fill: ct.isDark
+                ? "rgba(148,163,184,0.08)"
+                : "rgba(15,118,110,0.06)",
+            }}
             contentStyle={ct.tooltipStyle}
             labelStyle={ct.labelStyle}
             formatter={(val: unknown, name: unknown) => [
@@ -408,11 +450,18 @@ export function SmartBIScatterChart({
           <Tooltip
             contentStyle={ct.tooltipStyle}
             formatter={(val: unknown, name: unknown) => [
-              name === yLabel && yIsCurrency ? formatVnd(toNum(val)) : formatNum(toNum(val), 2),
+              name === yLabel && yIsCurrency
+                ? formatVnd(toNum(val))
+                : formatNum(toNum(val), 2),
               String(name ?? ""),
             ]}
           />
-          <Legend verticalAlign="top" align="left" iconType="circle" wrapperStyle={{ fontSize: 12, paddingBottom: 6 }} />
+          <Legend
+            verticalAlign="top"
+            align="left"
+            iconType="circle"
+            wrapperStyle={{ fontSize: 12, paddingBottom: 6 }}
+          />
           {groups.map((g, idx) => (
             <Scatter
               key={g}
@@ -476,14 +525,21 @@ export function SmartBIForecastChart({
   return (
     <div style={{ width: "100%", height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={chartData} margin={{ top: 10, right: 14, left: 4, bottom: 2 }}>
+        <ComposedChart
+          data={chartData}
+          margin={{ top: 10, right: 14, left: 4, bottom: 2 }}
+        >
           <defs>
             <linearGradient id={`fcBand-${uid}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="#0284C7" stopOpacity={0.22} />
               <stop offset="95%" stopColor="#0284C7" stopOpacity={0.03} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke={ct.gridColor} vertical={false} />
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke={ct.gridColor}
+            vertical={false}
+          />
           <XAxis
             dataKey="label"
             tick={{ fontSize: 11, fill: ct.axisColor }}
@@ -510,7 +566,12 @@ export function SmartBIForecastChart({
               String(name ?? ""),
             ]}
           />
-          <Legend verticalAlign="top" align="left" iconType="circle" wrapperStyle={{ fontSize: 12, paddingBottom: 8 }} />
+          <Legend
+            verticalAlign="top"
+            align="left"
+            iconType="circle"
+            wrapperStyle={{ fontSize: 12, paddingBottom: 8 }}
+          />
           <Area
             type="monotone"
             dataKey="upper_bound"
@@ -602,8 +663,15 @@ export function SmartBIWaterfallChart({
   return (
     <div style={{ width: "100%", height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={rows} margin={{ top: 10, right: 12, left: 4, bottom: 2 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={ct.gridColor} vertical={false} />
+        <BarChart
+          data={rows}
+          margin={{ top: 10, right: 12, left: 4, bottom: 2 }}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke={ct.gridColor}
+            vertical={false}
+          />
           <XAxis
             dataKey="label"
             tick={{ fontSize: 11, fill: ct.axisColor }}
@@ -625,8 +693,21 @@ export function SmartBIWaterfallChart({
               return [formatVnd(toNum(val)), "Giá trị đóng góp"];
             }}
           />
-          <Bar dataKey="base" name="__base" stackId="wf" fill="transparent" isAnimationActive={false} />
-          <Bar dataKey="value" name="Đóng góp" stackId="wf" radius={[6, 6, 0, 0]} maxBarSize={44} animationDuration={450}>
+          <Bar
+            dataKey="base"
+            name="__base"
+            stackId="wf"
+            fill="transparent"
+            isAnimationActive={false}
+          />
+          <Bar
+            dataKey="value"
+            name="Đóng góp"
+            stackId="wf"
+            radius={[6, 6, 0, 0]}
+            maxBarSize={44}
+            animationDuration={450}
+          >
             {rows.map((entry, idx) => (
               <Cell key={idx} fill={entry.fill} />
             ))}

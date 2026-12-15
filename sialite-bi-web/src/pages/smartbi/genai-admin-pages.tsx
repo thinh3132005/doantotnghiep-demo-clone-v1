@@ -1,3 +1,4 @@
+import { businessText } from "@/services/business-text";
 import { PageMeta } from "@/components/shared/page-meta";
 import {
   ExcelExportLink,
@@ -10,6 +11,9 @@ import {
 import SmartBIFilterBar from "@/components/shared/smartbi-filter-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { useTranslations } from "@/i18n";
+import { ReportSheet, type ReportSheets } from "./report-sheets";
 import { useSmartBI } from "@/contexts";
 import {
   apiDelete,
@@ -23,7 +27,6 @@ import {
   formatPct,
   formatViEnum,
   formatVnd,
-  peekApiCache,
   type AIInsightsPayload,
   type AssistantResponse,
   type ReportPayload,
@@ -45,10 +48,6 @@ const SUGGESTED_QUESTIONS = [
   "Vì sao doanh thu biến động so với kỳ trước theo biểu đồ thác nước?",
 ];
 
-const SAMPLE_CSV = `date,store_code,sku,quantity_sold,unit_price,discount_amount,unit_cost,orders_count,return_quantity
-2026-12-02,SBI-CH-Q1,SBI-DRK-001,30,42000,20000,28500,12,0
-2026-12-02,SBI-CH-Q7,SBI-MLK-001,26,36000,0,26500,10,0`;
-
 function formatRunMetrics(metrics: Record<string, number | null>): string {
   const parts: string[] = [];
   if (metrics.wape_pct !== undefined && metrics.wape_pct !== null) {
@@ -63,23 +62,15 @@ function formatRunMetrics(metrics: Record<string, number | null>): string {
   if (metrics.silhouette !== undefined && metrics.silhouette !== null) {
     parts.push(`Silhouette: ${formatNum(metrics.silhouette, 4)}`);
   }
-  if (
-    metrics.davies_bouldin !== undefined &&
-    metrics.davies_bouldin !== null
-  ) {
+  if (metrics.davies_bouldin !== undefined && metrics.davies_bouldin !== null) {
     parts.push(`Davies–Bouldin: ${formatNum(metrics.davies_bouldin, 4)}`);
   }
   return parts.join(" · ") || "Đã lưu kết quả";
 }
 
 export function AIAssistantPage() {
-  const {
-    session,
-    filters,
-    workspace,
-    quickQuestion,
-    setQuickQuestion,
-  } = useSmartBI();
+  const { session, filters, workspace, quickQuestion, setQuickQuestion } =
+    useSmartBI();
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AssistantResponse | null>(null);
@@ -149,7 +140,10 @@ export function AIAssistantPage() {
 
   const handleDeleteChart = async (id: number) => {
     if (!session?.csrf_token) return;
-    await apiDelete(`/api/analytics/saved-charts/?id=${id}`, session.csrf_token);
+    await apiDelete(
+      `/api/analytics/saved-charts/?id=${id}`,
+      session.csrf_token,
+    );
     setSavedCharts((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -191,7 +185,10 @@ export function AIAssistantPage() {
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-col gap-3 sm:flex-row"
+        >
           <input
             type="text"
             value={question}
@@ -301,82 +298,76 @@ export function AIAssistantPage() {
   );
 }
 
+type OnlineReport = ReportPayload & { sheets: ReportSheets };
+const sheetNames = ["sku", "sales", "inventory"] as const;
+
 export function SmartReportsPage() {
-  const { filters, siaData } = useSmartBI();
-  const effStart = filters.start_date || siaData?.meta.start_date || "";
-  const effEnd = filters.end_date || siaData?.meta.end_date || "";
+  const { filters, session, siaData } = useSmartBI();
+  const t = useTranslations("siaReports");
+  const [tab, setTab] = useState("sku");
   const exportQuery = buildQueryString({
     preset: filters.preset === "custom" ? "" : filters.preset,
     location: filters.location,
     category: filters.category,
     source_kind: filters.source_kind,
-    start_date: effStart,
-    end_date: effEnd,
+    start_date: filters.start_date,
+    end_date: filters.end_date,
     section: "report",
   });
-  const reportUrl = `/api/analytics/reports/?${exportQuery}`;
-  const [report, setReport] = useState<ReportPayload | null>(() =>
-    peekApiCache<ReportPayload>(reportUrl),
-  );
+  const reportUrl = `/api/analytics/reports/?${exportQuery}&preview=1`;
+  const [attempt, setAttempt] = useState(0);
+  const requestKey = JSON.stringify([
+    reportUrl,
+    siaData?.meta.revision,
+    session?.username,
+    session?.hide_cost_profit,
+    session?.permitted_store_codes,
+    attempt,
+  ]);
+  const [result, setResult] = useState<{
+    key: string;
+    data: OnlineReport | null;
+  }>();
+  const report = result?.key === requestKey ? result.data : undefined;
 
   const fileOpts = {
-    startDate: report?.filters.start_date || effStart,
-    endDate: report?.filters.end_date || effEnd,
+    startDate: report?.filters.start_date || filters.start_date,
+    endDate: report?.filters.end_date || filters.end_date,
     location: filters.location,
   };
   const xlsxFile = buildExportFilename(
-    "SIA_Lite_Bao_Cao_Tong_Hop",
+    "MartVi_Insight_Bao_Cao_Tong_Hop",
     fileOpts,
     "xlsx",
   );
-  const pdfFile = buildExportFilename(
-    "SIA_Lite_Bao_Cao_Tong_Hop",
-    fileOpts,
-    "pdf",
-  );
-  const csvFile = buildExportFilename("SIA_Lite_Du_Lieu_KPI", fileOpts, "csv");
-
   useEffect(() => {
-    const cached = peekApiCache<ReportPayload>(reportUrl);
-    if (cached) {
-      setReport(cached);
-      return;
-    }
     const controller = new AbortController();
-    apiGet<ReportPayload>(reportUrl, controller.signal)
+    apiGet<OnlineReport>(reportUrl, controller.signal, { bypassCache: true })
       .then((res) => {
-        if (!controller.signal.aborted) setReport(res);
+        if (!controller.signal.aborted)
+          setResult({ key: requestKey, data: res?.sheets ? res : null });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setResult({ key: requestKey, data: null });
+      });
     return () => controller.abort();
-  }, [reportUrl]);
+  }, [reportUrl, requestKey]);
 
   return (
     <>
       <PageMeta
-        title="Báo cáo Tổng hợp & Xuất PDF/Excel | SIA-Lite"
-        description="Báo cáo phân tích tổng hợp tiếng Việt, đề xuất chiến lược và xuất PDF/Excel"
+        title={`${t("title")} | MartVi Insight`}
+        description={t("description")}
       />
       <SIAPageHeader
-        title="Báo cáo tổng hợp"
+        title={t("title")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <ExcelExportLink
               href={`/api/analytics/reports/?${exportQuery}&export=xlsx`}
               downloadName={xlsxFile}
-              label="Xuất Excel"
-            />
-            <a
-              href={`/api/analytics/reports/?${exportQuery}&export=pdf`}
-              download={pdfFile}
-              className="inline-flex h-9 items-center rounded-lg bg-brand-600 px-3.5 text-xs font-semibold text-white transition hover:bg-brand-700"
-            >
-              Xuất PDF
-            </a>
-            <ExcelExportLink
-              href={`/api/analytics/reports/?${exportQuery}&export=csv`}
-              downloadName={csvFile}
-              label="Xuất CSV"
+              label={t("excel")}
             />
           </div>
         }
@@ -384,64 +375,111 @@ export function SmartReportsPage() {
 
       <SmartBIFilterBar />
 
-      {!report && <SIASkeletonDashboard />}
-
-      {report && (
-        <div className="grid grid-cols-12 gap-5">
-          <div className="col-span-12 @5xl:col-span-7">
-            <SIAPanel
-              title={report.report.title}
-              subtitle={report.report.disclaimer}
+      <Tabs
+        value={tab}
+        onValueChange={(next) => setTab(String(next))}
+        className="min-w-0 gap-3"
+      >
+        <TabsList
+          aria-label={t("tabs")}
+          className="sticky top-14 z-10 grid w-full scroll-mt-16 grid-cols-2 group-data-[orientation=horizontal]/tabs:h-auto sm:static sm:inline-flex sm:w-fit"
+        >
+          {[...sheetNames, "analysis"].map((name) => (
+            <TabsTrigger key={name} value={name} className="text-xs">
+              {t(name)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {report === undefined && <SIASkeletonDashboard />}
+        {report === null && (
+          <SIAPanel>
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-center gap-3 py-5 text-sm text-slate-700 dark:text-slate-200"
             >
-              <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                {report.report.sections.map((sec) => (
-                  <div key={sec.heading} className="py-4 first:pt-0 last:pb-0">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {sec.heading}
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      {sec.body}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </SIAPanel>
-          </div>
-
-          <div className="col-span-12 @5xl:col-span-5">
-            <SIAPanel title="Khuyến nghị xử lý">
-              <SIAPaginatedSection
-                rows={report.report.recommendations}
-                pageSize={10}
+              {t("failed")}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAttempt((n) => n + 1)}
               >
-                {(pageRecs) => (
-                  <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                    {pageRecs.map((rec, idx) => (
-                      <div key={idx} className="py-4 first:pt-0 last:pb-0">
-                        <Badge color="warning" size="sm">
-                          {formatViEnum(rec.priority)} · {rec.category}
-                        </Badge>
-                        <h4 className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
-                          {rec.title}
-                        </h4>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                          <strong className="text-slate-800 dark:text-slate-100">
-                            Căn cứ:
-                          </strong>{" "}
-                          {rec.evidence}
-                        </p>
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          {rec.boundary_note}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </SIAPaginatedSection>
-            </SIAPanel>
-          </div>
-        </div>
-      )}
+                {t("retry")}
+              </Button>
+            </div>
+          </SIAPanel>
+        )}
+        {sheetNames.map((name) => (
+          <TabsContent key={name} value={name} className="min-w-0">
+            {report && (
+              <ReportSheet
+                key={requestKey}
+                sheets={report.sheets}
+                sheet={name}
+                hideCosts={session?.hide_cost_profit ?? true}
+                period={`${formatFullDate(report.filters.start_date)} – ${formatFullDate(report.filters.end_date)}`}
+              />
+            )}
+          </TabsContent>
+        ))}
+        <TabsContent value="analysis" className="min-w-0">
+          {report && (
+            <div className="sia-aligned-grid grid grid-cols-12 gap-4">
+              <SIAPanel
+                className="col-span-12 @5xl:col-span-6"
+                title={report.report.title}
+                subtitle={report.report.disclaimer}
+              >
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                  {report.report.sections.map((sec) => (
+                    <div
+                      key={businessText(sec.heading)}
+                      className="py-4 first:pt-0 last:pb-0"
+                    >
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {businessText(sec.heading)}
+                      </h3>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {businessText(sec.body)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </SIAPanel>
+
+              <SIAPanel
+                title={t("recommendations")}
+                className="col-span-12 @5xl:col-span-6"
+              >
+                <SIAPaginatedSection rows={report.report.recommendations}>
+                  {(pageRecs) => (
+                    <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                      {pageRecs.map((rec, idx) => (
+                        <div key={idx} className="py-4 first:pt-0 last:pb-0">
+                          <Badge color="warning" size="sm">
+                            {formatViEnum(rec.priority)} · {rec.category}
+                          </Badge>
+                          <h4 className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
+                            {businessText(rec.title)}
+                          </h4>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                            <strong className="text-slate-800 dark:text-slate-100">
+                              {t("evidence")}
+                            </strong>{" "}
+                            {businessText(rec.evidence)}
+                          </p>
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {businessText(rec.boundary_note)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SIAPaginatedSection>
+              </SIAPanel>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
     </>
   );
 }
@@ -515,10 +553,7 @@ export function DataSourcesPage() {
   const [excelPath, setExcelPath] = useState(
     "C:\\datn\\datn-retail-management-system\\SmartBI_Du_Lieu_So_Luong_Hang_Hoa.xlsx",
   );
-  const [csvMode, setCsvMode] = useState<"csv_sales" | "csv_inventory">(
-    "csv_sales",
-  );
-  const [csvText, setCsvText] = useState(SAMPLE_CSV);
+
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -604,7 +639,9 @@ export function DataSourcesPage() {
       refreshWorkspace();
       loadLogs();
     } catch (errObj: unknown) {
-      setErr(errObj instanceof Error ? errObj.message : "Tải File Excel thất bại.");
+      setErr(
+        errObj instanceof Error ? errObj.message : "Tải File Excel thất bại.",
+      );
     } finally {
       setBusy(false);
       e.target.value = "";
@@ -615,7 +652,7 @@ export function DataSourcesPage() {
     <>
       <PageMeta
         title="Quản trị Nguồn & Chất lượng Dữ liệu | SmartBI AI"
-        description="Quản trị đồng bộ dữ liệu, nhập CSV chống trùng lặp và kiểm tra chất lượng dữ liệu"
+        description="Quản trị đồng bộ dữ liệu, nhập Excel chống trùng lặp và kiểm tra chất lượng dữ liệu"
       />
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -667,7 +704,7 @@ export function DataSourcesPage() {
             </h3>
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
               Đường dẫn tệp chuẩn trong dự án:{" "}
-              <strong className="break-all font-mono text-gray-900 dark:text-white">
+              <strong className="font-mono break-all text-gray-900 dark:text-white">
                 {excelPath}
               </strong>
             </p>
@@ -709,46 +746,11 @@ export function DataSourcesPage() {
         </div>
       </div>
 
-      <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/3">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white">
-            Nhập & Kiểm định Chất lượng Dữ liệu CSV
-          </h3>
-          <div className="flex gap-2">
-            <SIASelect
-              value={csvMode}
-              aria-label="Chọn loại dữ liệu CSV"
-              onChange={(e) =>
-                setCsvMode(e.target.value as "csv_sales" | "csv_inventory")
-              }
-              className="h-9 rounded-lg border border-gray-200 bg-transparent px-3 text-xs dark:border-gray-700 dark:bg-gray-900"
-            >
-              <option value="csv_sales">Dữ liệu Bán hàng</option>
-              <option value="csv_inventory">Dữ liệu Tồn kho</option>
-            </SIASelect>
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => void runSync(csvMode, { csv_text: csvText })}
-            >
-              Kiểm tra & Nạp dữ liệu
-            </Button>
-          </div>
-        </div>
-        <textarea
-          value={csvText}
-          onChange={(e) => setCsvText(e.target.value)}
-          rows={4}
-          className="w-full rounded-xl border border-gray-200 bg-gray-50 p-3 font-mono text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
-        />
-      </div>
-
       <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/3">
         <h3 className="mb-4 text-base font-semibold text-gray-900 dark:text-white">
           Nhật ký Đồng bộ & Đối soát Chất lượng Dữ liệu
         </h3>
-        <SIAPaginatedSection rows={logs} pageSize={10}>
+        <SIAPaginatedSection rows={logs}>
           {(pageLogs) => (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-gray-800 dark:text-white">
@@ -759,7 +761,9 @@ export function DataSourcesPage() {
                     <th className="py-2.5 text-end">Đã đọc</th>
                     <th className="py-2.5 text-end">Hợp lệ</th>
                     <th className="py-2.5 text-end">Bản ghi lỗi</th>
-                    <th className="py-2.5 text-start ps-4">Trạng thái & Ghi chú</th>
+                    <th className="py-2.5 ps-4 text-start">
+                      Trạng thái & Ghi chú
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
@@ -781,7 +785,8 @@ export function DataSourcesPage() {
                         {log.records_rejected}
                       </td>
                       <td className="py-3 ps-4 text-gray-700 dark:text-white">
-                        <strong>{log.status}</strong> — {(log.notes || []).join(" ")}
+                        <strong>{log.status}</strong> —{" "}
+                        {(log.notes || []).join(" ")}
                       </td>
                     </tr>
                   ))}
@@ -838,12 +843,14 @@ export function ModelRegistryPage() {
           disabled={busy}
           onClick={() => loadModels(true)}
         >
-          {busy ? "Đang đánh giá & ghi nhận…" : "Chấm điểm & Lưu phiên chạy mới"}
+          {busy
+            ? "Đang đánh giá & ghi nhận…"
+            : "Chấm điểm & Lưu phiên chạy mới"}
         </Button>
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/3">
-        <SIAPaginatedSection rows={payload?.model_runs || []} pageSize={10}>
+        <SIAPaginatedSection rows={payload?.model_runs || []}>
           {(pageRuns) => (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-gray-800 dark:text-white">
@@ -860,14 +867,18 @@ export function ModelRegistryPage() {
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                   {pageRuns.map((run) => (
                     <tr key={run.id}>
-                      <td className="py-3 font-mono dark:text-white">#{run.id}</td>
+                      <td className="py-3 font-mono dark:text-white">
+                        #{run.id}
+                      </td>
                       <td className="py-3 font-semibold uppercase dark:text-white">
                         {run.task_type === "forecast" ? "Dự báo" : "Phân cụm"}
                       </td>
                       <td className="py-3 font-semibold text-gray-900 dark:text-white">
                         {run.model_name} · {run.model_version}
                       </td>
-                      <td className="py-3 dark:text-white">{run.source_kind}</td>
+                      <td className="py-3 dark:text-white">
+                        {run.source_kind}
+                      </td>
                       <td className="py-3 font-medium text-brand-600 dark:text-white">
                         {formatRunMetrics(run.metrics)}
                       </td>
@@ -952,7 +963,9 @@ export function AccessControlPage() {
         },
       );
       setLookup(updated);
-      setNotice("Đã cập nhật phân quyền và lưu vào nhật ký kiểm toán hệ thống.");
+      setNotice(
+        "Đã cập nhật phân quyền và lưu vào nhật ký kiểm toán hệ thống.",
+      );
       setReason("");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Cập nhật quyền thất bại.");
@@ -1021,7 +1034,8 @@ export function AccessControlPage() {
                         {p.label} · {p.code}
                       </strong>
                       <p className="mt-1 text-gray-500 dark:text-gray-300">
-                        Quyền: {p.actions.join(", ") || "Chưa gán quyền thao tác"}
+                        Quyền:{" "}
+                        {p.actions.join(", ") || "Chưa gán quyền thao tác"}
                       </p>
                     </li>
                   ))}

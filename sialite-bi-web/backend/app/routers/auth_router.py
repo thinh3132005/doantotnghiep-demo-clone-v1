@@ -6,15 +6,17 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import secrets
+import time
 from typing import Any
 from urllib import request as urllib_request
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import desc, func, or_, select, update
+from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (
+    LoginSession,
     ActivityLog,
     AppUser,
     DimProduct,
@@ -38,6 +40,7 @@ from ..security import (
     build_session_payload,
     create_signed_session_token,
     get_optional_user,
+    permitted_stores_for_user,
     hash_password,
     require_user,
     verify_password,
@@ -56,9 +59,11 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
-def _sync_account_to_pos(user: AppUser) -> None:
+def _sync_account_to_pos(user: AppUser, *, required: bool = False, status_only: bool = False, owner: AppUser | None = None, previous_email: str = "", provision: bool = False) -> None:
     pos_url = os.getenv("RETAILPRO_SYNC_URL", "http://127.0.0.1:8010/api/auth/sync-from-sialite").strip()
     if not pos_url:
+        if required:
+            raise HTTPException(status_code=503, detail="Chưa cấu hình kết nối tài khoản với trang bán hàng.")
         return
     try:
         payload = json.dumps(
@@ -68,6 +73,12 @@ def _sync_account_to_pos(user: AppUser) -> None:
                 "full_name": user.full_name or user.username,
                 "phone": user.phone or "",
                 "password_hash": user.password_hash,
+                "is_active": user.is_active and user.role in (SIARole.PLANNER, SIARole.MANAGER),
+                "status_only": status_only or user.role not in (SIARole.PLANNER, SIARole.MANAGER),
+                "sia_role": user.role,
+                "previous_email": previous_email,
+                "owner_email": owner.email if owner else "",
+                "provision": provision,
             }
         ).encode("utf-8")
         req = urllib_request.Request(
@@ -79,9 +90,13 @@ def _sync_account_to_pos(user: AppUser) -> None:
             },
             method="POST",
         )
-        urllib_request.urlopen(req, timeout=3)
-    except Exception:
-        pass
+        with urllib_request.urlopen(req, timeout=3) as reply:
+            result = json.load(reply)
+        if required and result.get("status") != "synced" and not ((status_only or user.role not in (SIARole.PLANNER, SIARole.MANAGER)) and result.get("status") == "not_found"):
+            raise ValueError("Không tìm thấy tài khoản trên trang bán hàng.")
+    except Exception as exc:
+        if required:
+            raise HTTPException(status_code=502, detail="Không đồng bộ được trạng thái tài khoản sang trang bán hàng. Vui lòng thử lại.") from exc
 
 
 def _ensure_personal_store_for_user(db: Session, user: AppUser, custom_store_name: str = "") -> DimStore:
@@ -135,6 +150,8 @@ async def sync_store_account(
         )
     )
     if existing:
+        if not existing.is_active or existing.role != SIARole.MANAGER:
+            raise HTTPException(status_code=403, detail="Tài khoản không thuộc chủ cửa hàng đang hoạt động.")
         existing.password_hash = password_hash
         if full_name:
             existing.full_name = full_name
@@ -142,7 +159,6 @@ async def sync_store_account(
             existing.email = email
         if phone:
             existing.phone = phone
-        existing.is_active = True
         target_user = existing
     else:
         target_user = AppUser(
@@ -195,6 +211,12 @@ async def sync_store_event(
 
     store = _ensure_personal_store_for_user(db, user)
     today = vn_today()
+    from ..services.live_store import enabled
+    if enabled():
+        # Act on the committed POS data, never apply event quantities twice.
+        db.commit()
+        request.app.state.pos_changed.set()
+        return {"status":"queued", "store_code":store.code, "synced_items":0}
     src = active_source_kind(db)
     synced_count = 0
 
@@ -357,7 +379,7 @@ def get_session(
     user: AppUser | None = Depends(get_optional_user),
 ) -> dict[str, Any]:
     csrf = request.cookies.get(CSRF_COOKIE) or secrets.token_hex(16)
-    response.set_cookie(CSRF_COOKIE, csrf, max_age=SESSION_TTL_SECONDS, httponly=False, samesite="lax")
+    response.set_cookie(CSRF_COOKIE, csrf, max_age=SESSION_TTL_SECONDS, httponly=False, secure=request.url.scheme == "https", samesite="lax")
     response.headers["Cache-Control"] = "no-store"
     return build_session_payload(db, user, csrf)
 
@@ -374,35 +396,37 @@ async def login(
     portal = str(body.get("portal") or "").strip().lower()
 
     ident = username.lower()
-    if not ident.endswith("@gmail.com"):
+    import re
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", ident):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Vui lòng đăng nhập bằng tài khoản Gmail (@gmail.com).",
+            detail="Vui lòng đăng nhập bằng email hợp lệ.",
         )
     user = db.scalar(select(AppUser).where(func.lower(AppUser.email) == ident))
     if not user or not user.is_active or not verify_password(password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Tài khoản Gmail hoặc mật khẩu không hợp lệ.",
+            detail="Email hoặc mật khẩu không hợp lệ.",
         )
-    if portal == "store_manager" and user.role == SIARole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản này thuộc quyền Quản trị hệ thống. Vui lòng chọn mục 'Quản trị hệ thống' ở bên dưới để đăng nhập.",
-        )
-    if portal == "system_admin" and user.role != SIARole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản này là Chủ cửa hàng, không có quyền Quản trị hệ thống. Vui lòng chọn mục 'Quản lý cửa hàng' để đăng nhập.",
-        )
+    if user.role == SIARole.ADMIN:
+        if portal not in ("", "auto", "system_admin"):
+            raise HTTPException(status_code=403, detail="Vui lòng đăng nhập ở mục Quản trị hệ thống.")
+    elif user.role in (SIARole.MANAGER, SIARole.STORE_MANAGER):
+        if portal not in ("auto", "owner", "store_manager"):
+            raise HTTPException(status_code=403, detail="Vui lòng đăng nhập ở mục Chủ cửa hàng.")
+        if not permitted_stores_for_user(db, user):
+            raise HTTPException(status_code=403, detail="Chưa có cửa hàng đang hoạt động được cấp quyền. Vui lòng liên hệ quản trị viên.")
+    else:
+        raise HTTPException(status_code=403, detail="Vui lòng vào trang bán hàng và chọn Nhân viên để đăng nhập.")
 
-    sess_tok = create_signed_session_token(user.id, user.username)
+    sess_tok = create_signed_session_token(user.id, user.username, user.role, db, request)
     csrf = secrets.token_hex(16)
     response.set_cookie(
         SESSION_COOKIE,
         sess_tok,
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
+        secure=request.url.scheme == "https",
         samesite="lax",
     )
     response.set_cookie(
@@ -410,6 +434,7 @@ async def login(
         csrf,
         max_age=SESSION_TTL_SECONDS,
         httponly=False,
+        secure=request.url.scheme == "https",
         samesite="lax",
     )
     db.add(
@@ -427,11 +452,13 @@ async def login(
 
 @router.post("/logout/")
 def logout(
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
     user: AppUser | None = Depends(get_optional_user),
 ) -> dict[str, Any]:
     if user:
+        db.execute(delete(LoginSession).where(LoginSession.id == request.state.session_id))
         db.add(
             ActivityLog(
                 actor=user.username,
@@ -443,7 +470,7 @@ def logout(
         db.commit()
     csrf = secrets.token_hex(16)
     response.delete_cookie(SESSION_COOKIE)
-    response.set_cookie(CSRF_COOKIE, csrf, max_age=SESSION_TTL_SECONDS, httponly=False, samesite="lax")
+    response.set_cookie(CSRF_COOKIE, csrf, max_age=SESSION_TTL_SECONDS, httponly=False, secure=request.url.scheme == "https", samesite="lax")
     response.headers["Cache-Control"] = "no-store"
     return build_session_payload(db, None, csrf)
 
@@ -521,7 +548,7 @@ async def request_password_reset_otp(
     return {
         "status": "OK",
         "email": matched_user.email,
-        "message": f"Đã gửi mã xác thực 6 chữ số tới email {matched_user.email}. Vui lòng mở gmail.com để kiểm tra hộp thư đến.",
+        "message": f"Đã gửi mã xác thực 6 chữ số tới email {matched_user.email}. Vui lòng mở ứng dụng email để kiểm tra hộp thư đến.",
     }
 
 
@@ -579,10 +606,10 @@ async def verify_otp_and_reset_password(
             detail="Mã xác thực 6 chữ số không chính xác.",
         )
 
-    if len(new_pwd) < 6:
+    if len(new_pwd) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Mật khẩu mới phải có ít nhất 6 ký tự.",
+            detail="Mật khẩu mới phải có ít nhất 8 ký tự.",
         )
     if new_pwd != confirm_pwd:
         raise HTTPException(
@@ -591,6 +618,7 @@ async def verify_otp_and_reset_password(
         )
 
     matched_user.password_hash = hash_password(new_pwd)
+    db.execute(delete(LoginSession).where(LoginSession.user_id == matched_user.id))
     otp_row.used = True
     db.add(
         ActivityLog(
@@ -675,10 +703,30 @@ def _serialize_account(db: Session, user: AppUser) -> dict[str, Any]:
 
 @router.get("/account/")
 def get_my_account(
+    request: Request, response: Response,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_user),
 ) -> dict[str, Any]:
-    return _serialize_account(db, user)
+    response.headers["Cache-Control"] = "no-store"
+    sessions = db.scalars(select(LoginSession).where(LoginSession.user_id == user.id, LoginSession.expires > int(time.time())).order_by(desc(LoginSession.created_at)))
+    return {**_serialize_account(db, user), "sessions": [
+        {"id": row.id, "current": row.id == request.state.session_id, "device": row.device,
+         "address": row.address, "created_at": format_vn_dt(row.created_at)}
+        for row in sessions]}
+
+
+@router.post("/account/sessions/revoke/")
+async def revoke_session(request: Request, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    sid = str((await request.json()).get("id") or "")
+    if sid == request.state.session_id:
+        raise HTTPException(400, "Dùng nút Đăng xuất để kết thúc phiên hiện tại.")
+    row = db.get(LoginSession, sid)
+    if not row or row.user_id != user.id:
+        raise HTTPException(404, "Phiên đăng nhập không còn tồn tại.")
+    db.delete(row)
+    db.add(ActivityLog(actor=user.username, action_type="REVOKE_SESSION", target_summary=user.username, detail="Đăng xuất một thiết bị khác"))
+    db.commit()
+    return {"status": "OK"}
 
 
 @router.post("/account/profile/")
@@ -762,7 +810,7 @@ def request_email_change_otp(
     return {
         "status": "OK",
         "old_email": old_email,
-        "message": f"Đã gửi mã OTP 6 chữ số về hộp thư {old_email} trên gmail.com. Vui lòng mở email để lấy mã xác nhận.",
+        "message": f"Đã gửi mã OTP 6 chữ số về hộp thư {old_email}. Vui lòng mở email để lấy mã xác nhận.",
     }
 
 
@@ -893,7 +941,7 @@ async def request_email_recovery_otp(
     return {
         "status": "OK",
         "new_email": new_email,
-        "message": f"Đã gửi mã OTP 6 chữ số tới hộp thư mới ({new_email}) trên gmail.com. Vui lòng nhập mã để hoàn tất khôi phục.",
+        "message": f"Đã gửi mã OTP 6 chữ số tới hộp thư mới ({new_email}). Vui lòng nhập mã để hoàn tất khôi phục.",
     }
 
 
@@ -1015,7 +1063,7 @@ async def request_email_recovery_otp(
     return {
         "status": "OK",
         "new_email": new_email,
-        "message": f"Đã gửi mã OTP 6 chữ số tới hộp thư mới ({new_email}) trên gmail.com. Vui lòng nhập mã để hoàn tất khôi phục.",
+        "message": f"Đã gửi mã OTP 6 chữ số tới hộp thư mới ({new_email}). Vui lòng nhập mã để hoàn tất khôi phục.",
     }
 
 
@@ -1087,12 +1135,13 @@ async def change_my_password(
 
     if not verify_password(current_pwd, user.password_hash):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác.")
-    if len(new_pwd) < 6:
-        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 6 ký tự.")
+    if len(new_pwd) < 8:
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 8 ký tự.")
     if new_pwd != confirm_pwd:
         raise HTTPException(status_code=400, detail="Mật khẩu xác nhận không khớp.")
 
     user.password_hash = hash_password(new_pwd)
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user.id, LoginSession.id != request.state.session_id))
     db.add(
         ActivityLog(
             actor=user.username,

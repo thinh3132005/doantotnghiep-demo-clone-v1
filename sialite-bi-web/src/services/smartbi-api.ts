@@ -36,6 +36,7 @@ export interface FilterState {
 export interface SIADashboardPayload {
   meta: {
     last_updated_label: string;
+    revision?: string;
     source_kind: string;
     source_label: string;
     start_date: string;
@@ -61,7 +62,42 @@ export interface SIADashboardPayload {
     can_manage_system: boolean;
     permitted_store_codes: string[];
   };
+  quality?: {
+    days: number;
+    current: number;
+    previous: number;
+    comparable: boolean;
+    daily_comparison?: {
+      stores: string[];
+      current_days: number;
+      previous_days: number;
+      current_avg: number;
+      previous_avg: number;
+      change: number;
+    } | null;
+    returns: number;
+    gap_count: number;
+    inventory_gaps: string[];
+  };
+  expiry: {
+    rows: {
+      store: string;
+      sku: string;
+      product: string;
+      snapshot: string;
+      unit: string;
+      qty: number;
+      code: string | null;
+      expiry: string | null;
+      days: number | null;
+    }[];
+    soon: number;
+    expired: number;
+    untracked: number;
+  };
   sales_kpis: {
+    basket_size: number | null;
+    discount_amount: number;
     net_revenue: number;
     net_revenue_pop_pct: number | null;
     net_revenue_yoy_pct: number | null;
@@ -85,17 +121,19 @@ export interface SIADashboardPayload {
     skus_in_stock: number;
     inventory_turnover: number | null;
     doh: number | null;
-    stockout_rate_pct: number;
+    stockout_rate_pct: number | null;
+    stockout_pairs: number;
+    stock_pairs: number;
     low_stock_count: number;
     dead_stock_count: number;
   };
   trend_series: {
     period: string;
     net_revenue: number;
-    yoy_revenue: number;
+    yoy_revenue: number | null;
     units_sold: number;
     inventory_value: number | null;
-    inventory_units: number;
+    inventory_units: number | null;
   }[];
   by_store: {
     location_code: string;
@@ -127,7 +165,7 @@ export interface SIADashboardPayload {
     units_sold: number;
     closing_stock: number;
     inventory_value: number | null;
-    doh: number;
+    doh: number | null;
     growth_pct: number | null;
   }[];
   top_skus: SIADashboardPayload["sku_table"];
@@ -135,7 +173,10 @@ export interface SIADashboardPayload {
   top_stores: SIADashboardPayload["by_store"];
   heatmap: {
     months: string[];
-    rows: { weekday: string; cells: { month: string; net_revenue: number }[] }[];
+    rows: {
+      weekday: string;
+      cells: { month: string; net_revenue: number }[];
+    }[];
   };
   low_stock_skus: {
     location_code: string;
@@ -146,7 +187,7 @@ export interface SIADashboardPayload {
     in_transit_qty: number;
     rop: number;
     safety_stock: number;
-    days_until_stockout: number;
+    days_until_stockout: number | null;
     suggested_qty: number;
     urgency: string;
   }[];
@@ -157,7 +198,7 @@ export interface SIADashboardPayload {
     abc_xyz: string;
     closing_stock: number;
     inventory_value: number | null;
-    doh: number;
+    doh: number | null;
     classification: string;
     is_dead_stock: boolean;
   }[];
@@ -472,12 +513,7 @@ export interface AIInsightsPayload {
 
 export interface ChartSpec {
   chart_type:
-    | "line"
-    | "forecast_line"
-    | "bar"
-    | "donut"
-    | "scatter"
-    | "waterfall";
+    "line" | "forecast_line" | "bar" | "donut" | "scatter" | "waterfall";
   title: string;
   unit?: string;
   x_key?: string;
@@ -529,6 +565,7 @@ export interface ReportPayload {
 }
 
 export interface SyncLogRow {
+  can_undo?: boolean;
   id: number;
   source_name: string;
   source_kind: string;
@@ -552,10 +589,14 @@ export function buildQueryString(
 }
 
 const API_CACHE_TTL_MS = 60_000;
-const apiResponseCache = new Map<string, { data: unknown; expiresAt: number }>();
+const apiResponseCache = new Map<
+  string,
+  { data: unknown; expiresAt: number }
+>();
 const inflightGetMap = new Map<string, Promise<unknown>>();
 
 const shouldBypassGetCache = (url: string) =>
+  (url.startsWith("/api/analytics/reports/") && url.includes("preview=1")) ||
   url.startsWith("/api/admin/session/") ||
   url.startsWith("/api/sia/notifications/poll/");
 
@@ -589,9 +630,6 @@ export function prefetchRouteData(path: string, location = ""): void {
       break;
     case "/alerts":
       prefetchApi(`/api/sia/alerts/?${buildQueryString({ location })}`);
-      break;
-    case "/reports":
-      prefetchApi(`/api/analytics/reports/?${buildQueryString({ location })}`);
       break;
     case "/admin/settings":
       prefetchApi("/api/sia/admin/");
@@ -704,10 +742,7 @@ export async function apiUpload<T>(
   return payload as T;
 }
 
-export async function apiDelete(
-  url: string,
-  csrfToken: string,
-): Promise<void> {
+export async function apiDelete(url: string, csrfToken: string): Promise<void> {
   const response = await fetch(url, {
     method: "DELETE",
     credentials: "same-origin",
@@ -779,7 +814,7 @@ export function buildExportFilename(
     location?: string | null;
     supplier?: string | null;
   },
-  ext: "xlsx" | "pdf" | "csv",
+  ext: "xlsx",
 ): string {
   const fmtDash = (iso?: string | null) => {
     if (!iso) return "";
@@ -821,17 +856,17 @@ const VI_COLUMN_LABELS: Record<string, string> = {
   location_name: "Tên cửa hàng",
   ten_cua_hang: "Tên cửa hàng",
   location_id: "Mã kho",
-  product_id: "Mã định danh SP",
-  sku: "Mã sản phẩm (SKU)",
-  ma_san_pham: "Mã sản phẩm (SKU)",
+  product_id: "Mã sản phẩm",
+  sku: "Mã hàng",
+  ma_san_pham: "Mã hàng",
   product_name: "Tên sản phẩm",
   ten_san_pham: "Tên sản phẩm",
   category: "Ngành hàng",
   category_name: "Ngành hàng",
   nganh_hang: "Ngành hàng",
-  abc_class: "Nhóm ABC",
+  abc_class: "Nhóm theo doanh thu",
   xyz_class: "Nhóm XYZ",
-  abc_xyz: "Phân nhóm ABC/XYZ",
+  abc_xyz: "Nhóm hàng",
   supplier_code: "Mã nhà cung cấp",
   supplier_name: "Nhà cung cấp",
   proposal_code: "Mã đề xuất",
@@ -864,15 +899,15 @@ const VI_COLUMN_LABELS: Record<string, string> = {
   units_sold: "Số lượng bán",
   total_qty: "Tổng số lượng",
   so_luong_ban: "Số lượng bán",
-  return_quantity: "SL hoàn trả",
-  aov: "Giá trị đơn TB",
+  return_quantity: "Số lượng hoàn trả",
+  aov: "Giá trị đơn trung bình",
   unit_price: "Đơn giá bán",
   default_unit_price: "Giá bán niêm yết",
 
   // Chỉ số Tồn kho & Đặt hàng
   opening_stock: "Tồn đầu kỳ",
-  quantity_in: "SL nhập kho",
-  quantity_out: "SL xuất kho",
+  quantity_in: "Số lượng nhập kho",
+  quantity_out: "Số lượng xuất kho",
   closing_stock: "Tồn cuối kỳ",
   current_stock: "Tồn hiện tại",
   total_units: "Tổng lượng tồn",
@@ -882,19 +917,19 @@ const VI_COLUMN_LABELS: Record<string, string> = {
   default_unit_cost: "Giá vốn chuẩn",
   inventory_value: "Giá trị tồn kho",
   gia_tri_ton_kho: "Giá trị tồn kho",
-  expiring_soon_qty: "SL cận hạn",
+  expiring_soon_qty: "Số lượng cận hạn",
   stockout_flag: "Hết hàng",
-  safety_stock: "Tồn an toàn (SS)",
-  rop: "Điểm đặt lại (ROP)",
+  safety_stock: "Tồn an toàn",
+  rop: "Mức cần đặt thêm",
   target_stock: "Tồn mục tiêu",
   raw_needed_qty: "Nhu cầu đặt thô",
-  suggested_qty: "SL đề xuất",
-  adjusted_qty: "SL điều chỉnh",
-  final_qty: "SL chốt đặt",
+  suggested_qty: "Số lượng đề xuất",
+  adjusted_qty: "Số lượng điều chỉnh",
+  final_qty: "Số lượng chốt đặt",
   total_value: "Thành tiền đặt hàng",
   thanh_tien: "Thành tiền",
   lead_time_days: "Thời gian giao (ngày)",
-  moq: "Đặt tối thiểu (MOQ)",
+  moq: "Đặt tối thiểu",
   pack_size: "Quy cách đóng gói",
   doh: "Số ngày đủ bán",
   urgency: "Mức khẩn cấp",
@@ -926,11 +961,12 @@ const VI_ENUM_VALUES: Record<string, string> = {
   NEW: "Mới phát sinh",
   SEEN: "Đã xem",
   HANDLED: "Đã xử lý",
-  RESOLVED: "Đã giải quyết",
+  RESOLVED: "Hệ thống đã đóng",
   FALSE_ALARM: "Cảnh báo sai",
   BUSINESS: "Bất thường kinh doanh",
   DATA_QUALITY: "Nghi lỗi dữ liệu",
   SECURITY: "Bảo mật tài khoản",
+  STOCKOUT: "Hết hàng",
   LOW_STOCK: "Sắp hết hàng",
   ORDER: "Đơn đặt hàng",
   SHIPMENT: "Gửi hàng & Kho",
@@ -938,8 +974,9 @@ const VI_ENUM_VALUES: Record<string, string> = {
   FALSE_POSITIVE: "Cảnh báo sai",
   UNREVIEWED: "Chưa xác nhận",
   ALL: "Toàn chuỗi",
-  synthetic: "Dữ liệu chuẩn hệ thống",
-  csv_import: "Dữ liệu Excel / CSV",
+  pos_live: "Bán hàng và tồn kho thực tế",
+  synthetic: "Dữ liệu mẫu 400 ngày",
+  csv_import: "Dữ liệu Excel",
   operational: "Sổ kho vận hành",
   P1: "Ưu tiên 1",
   P2: "Ưu tiên 2",
@@ -993,15 +1030,16 @@ const VI_ACTIVITY_ACTIONS: Record<string, string> = {
 const VI_SYNC_SOURCES: Record<string, string> = {
   synthetic_sialite_400d: "Bộ dữ liệu chuẩn 400 ngày",
   synthetic_demo: "Bộ dữ liệu mẫu hệ thống",
-  excel_upload: "Tải lên File Excel",
-  project_excel: "File Excel dự án",
+  excel_upload: "Tải lên tệp Excel",
+  project_excel: "Tệp Excel dự án",
   operational_sync: "Đồng bộ sổ tồn kho",
-  operational_rest_api: "Đồng bộ API POS / Kho",
-  operational_shared_db: "Đồng bộ CSDL Vận hành",
-  webhook_push: "Nhận Webhook POS / Kho",
-  webhook_test_push: "Kiểm tra cổng Webhook",
-  csv_sales: "Nhập CSV Bán hàng",
-  csv_inventory: "Nhập CSV Tồn kho",
+  operational_rest_api: "Đồng bộ bán hàng và kho",
+  operational_shared_db: "Đồng bộ dữ liệu vận hành",
+  webhook_push: "Nhận cập nhật bán hàng và kho",
+  webhook_test_push: "Kiểm tra kết nối tức thời",
+  UNDO_CSV: "Hoàn tác nhập dữ liệu",
+  csv_sales: "Nhập dữ liệu bán hàng",
+  csv_inventory: "Nhập dữ liệu tồn kho",
 };
 
 const VI_SYNC_STATUSES: Record<string, string> = {
@@ -1028,9 +1066,7 @@ export function formatViEnum(val: string | null | undefined): string {
   if (!val) return "—";
   const trimmed = val.trim();
   return (
-    VI_ENUM_VALUES[trimmed] ||
-    VI_ENUM_VALUES[trimmed.toUpperCase()] ||
-    trimmed
+    VI_ENUM_VALUES[trimmed] || VI_ENUM_VALUES[trimmed.toUpperCase()] || trimmed
   );
 }
 

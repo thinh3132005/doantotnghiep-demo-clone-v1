@@ -33,6 +33,13 @@ export const navItems: NavItem[] = [
     path: "/inventory",
   },
   {
+    icon: <BarChartIcon className="size-4.5" />,
+    key: "forecast",
+    label: "Dự báo 8 tuần",
+    path: "/forecast",
+    hideForStoreManager: true,
+  },
+  {
     icon: <CartIcon className="size-4.5" />,
     key: "replenishment",
     label: "Đề xuất đặt hàng",
@@ -42,7 +49,7 @@ export const navItems: NavItem[] = [
   {
     icon: <PieChartIcon className="size-4.5" />,
     key: "abcXyz",
-    label: "Phân nhóm ABC/XYZ",
+    label: "Phân nhóm hàng hóa",
     path: "/abc-xyz",
     hideForStoreManager: true,
   },
