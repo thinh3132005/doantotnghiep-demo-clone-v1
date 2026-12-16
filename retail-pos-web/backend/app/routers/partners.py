@@ -3,6 +3,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.routers.tills import post as till_post
 from app.models import Customer, DebtPayment, Supplier, User
 from app.schemas import (
     CustomerCreate,
@@ -102,6 +103,7 @@ def pay_customer_debt(
     if customer.debt <= 0:
         raise HTTPException(status_code=400, detail="Khách hàng hiện không có công nợ")
     pay = min(body.amount, customer.debt)
+    till_post(db,current_user,"DEBT_IN",body.payment_method,customer.code,pay)
     customer.debt = max(0.0, round(customer.debt - pay, 0))
     db.add(
         DebtPayment(
@@ -200,6 +202,7 @@ def pay_supplier_debt(
     if supplier.debt <= 0:
         raise HTTPException(status_code=400, detail="Nhà cung cấp hiện không có công nợ")
     pay = min(body.amount, supplier.debt)
+    till_post(db,current_user,"DEBT_OUT",body.payment_method,supplier.code,-pay)
     supplier.debt = max(0.0, round(supplier.debt - pay, 0))
     db.add(
         DebtPayment(

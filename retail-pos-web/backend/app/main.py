@@ -115,6 +115,8 @@ app.include_router(inventory.router)
 app.include_router(invoices.router)
 app.include_router(partners.router)
 app.include_router(staff.router)
+from app.routers import tills
+app.include_router(tills.router)
 app.include_router(shifts.router)
 app.include_router(reports.router)
 app.include_router(ai.router)

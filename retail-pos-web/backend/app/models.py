@@ -157,6 +157,7 @@ class Invoice(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True, nullable=False)
 
     customer: Mapped[Customer | None] = relationship("Customer")
+    duty: Mapped["InvoiceDuty | None"] = relationship("InvoiceDuty",uselist=False,lazy="selectin",cascade="all, delete-orphan")
     cashier: Mapped[User | None] = relationship("User", foreign_keys=[cashier_id])
     items: Mapped[list["InvoiceItem"]] = relationship("InvoiceItem", back_populates="invoice", cascade="all, delete-orphan")
 
@@ -399,3 +400,44 @@ class ShiftCancellation(Base):
     slot: Mapped[str] = mapped_column(String(16))
     actor_id: Mapped[int] = mapped_column(Integer)
     cancelled_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc)
+
+
+class Till(Base):
+    __tablename__ = "pos_tills"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner: Mapped[int] = mapped_column(index=True)
+    cashier: Mapped[int] = mapped_column(index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    shift: Mapped[int | None] = mapped_column(unique=True)
+    active: Mapped[str | None] = mapped_column(String(64), unique=True)
+    label: Mapped[str] = mapped_column(String(60))
+    opened: Mapped[datetime] = mapped_column(DateTime)
+    opening: Mapped[int]
+    closed: Mapped[datetime | None] = mapped_column(DateTime)
+    counted: Mapped[int | None]
+    note: Mapped[str] = mapped_column(Text,default="")
+    receiver: Mapped[int | None]
+    recipient: Mapped[str | None] = mapped_column(String(160))
+    accepted: Mapped[datetime | None] = mapped_column(DateTime)
+    closed_by: Mapped[int | None]
+    source: Mapped[int | None] = mapped_column(unique=True)
+
+
+class TillLine(Base):
+    __tablename__ = "pos_till_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    till: Mapped[int] = mapped_column(ForeignKey("pos_tills.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    method: Mapped[str] = mapped_column(String(20))
+    ref: Mapped[str] = mapped_column(String(120))
+    amount: Mapped[float]
+
+
+class InvoiceDuty(Base):
+    __tablename__ = "invoice_duties"
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id",ondelete="CASCADE"),primary_key=True)
+    seller_id: Mapped[int] = mapped_column(index=True)
+    seller_name: Mapped[str] = mapped_column(String(255))
+    till_id: Mapped[int | None] = mapped_column(ForeignKey("pos_tills.id"),index=True)
+    shift_id: Mapped[int | None] = mapped_column(index=True)
+    label: Mapped[str] = mapped_column(String(120))

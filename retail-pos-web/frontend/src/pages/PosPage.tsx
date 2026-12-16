@@ -1,3 +1,4 @@
+import { useAuth } from "../context/AuthContext";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ShoppingCart,
@@ -45,7 +46,7 @@ interface CartLine {
 interface CartTab {
   id: number;
   label: string;
-  eventId: string;
+  eventId: string; pending?: boolean;
   items: CartLine[];
   customerId: number | null;
   discountAmount: number;
@@ -86,15 +87,41 @@ function normalizeSearch(s: string): string {
 }
 
 export function PosPage() {
+  const { user } = useAuth();
+  const key = "pos:cart:v1:" + (user?.parent_owner_id ?? user?.id) + ":" + user?.id;
+  return user ? <Counter key={key} storageKey={key}/> : null;
+}
+function Counter({storageKey}:{storageKey:string}) {
   const { showToast } = useToast();
+  const [till,setTill]=useState<{id:number|null;label:string;overdue:boolean}>()
+  async function checkTill(){
+    try {setTill(await apiRequest("/api/tills/current"))}catch{setTill(undefined)}
+  }
+  useEffect(()=>{void checkTill()},[])
+  useLiveSync(checkTill,15000)
   const [point, setPoint] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState("");
   const [selectedCat, setSelectedCat] = useState<number | null>(null);
-  const [tabs, setTabs] = useState<CartTab[]>([createEmptyTab(1)]);
-  const [activeTabId, setActiveTabId] = useState<number>(1);
+  const [initial] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+      if (Array.isArray(saved?.tabs) && saved.tabs.length && saved.tabs.every((t:CartTab)=>t?.eventId && Array.isArray(t.items)))
+        return saved as {tabs:CartTab[];active:number};
+    } catch {}
+    return {tabs:[createEmptyTab(1)],active:1};
+  });
+  const [tabs,setTabs]=useState<CartTab[]>(initial.tabs);
+  const [activeTabId,setActiveTabId]=useState(initial.active);
+  const lock=useRef(false);
+  const save=(list:CartTab[],active:number)=>{
+    sessionStorage.setItem(storageKey,JSON.stringify({tabs:list,active}));
+  };
+  React.useLayoutEffect(()=>{
+    try {save(tabs,activeTabId)} catch {showToast("Không thể lưu giỏ. Kiểm tra bộ nhớ trình duyệt.","error")}
+  },[tabs,activeTabId]);
   const [submitting, setSubmitting] = useState(false);
   const [completedInvoice, setCompletedInvoice] = useState<Invoice | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -175,8 +202,9 @@ export function PosPage() {
     // Keep stock_qty and sale_price fresh inside active cart tabs without dropping user's cart
     const prodMap = new Map(p.map((item) => [item.id, item]));
     setTabs((prev) =>
-      prev.map((tab) => ({
+      prev.map((tab) => tab.pending ? tab : ({
         ...tab,
+        transferVerified: tab.transferVerified && !tab.items.some(i=>prodMap.get(i.product.id)?.sale_price !== i.product.sale_price),
         items: tab.items.map((line) => {
           const latest = prodMap.get(line.product.id);
           return latest ? { ...line, product: latest } : line;
@@ -233,10 +261,10 @@ export function PosPage() {
 
   const updateActiveTab = (updater: (tab: CartTab) => CartTab) => {
     setTabs((prev) => prev.map((t) => {
-      if (t.id !== activeTab.id) return t;
+      if (t.pending || t.id !== activeTab.id) return t;
       const next = updater(t);
       if (next.customerId !== t.customerId || next.discountAmount !== t.discountAmount || next.items !== t.items) {
-        return { ...next, redeemPoints: 0 };
+        return { ...next, redeemPoints: 0, transferVerified:false, paidAmount:"" };
       }
       return next;
     }));
@@ -455,6 +483,12 @@ export function PosPage() {
       showToast("Bán tại quầy cần ghi nhận đủ tiền mặt hoặc chuyển khoản đã kiểm tra", "error");
       return;
     }
+    if(lock.current)return;
+    const mark=(pending:boolean)=>tabs.map(t=>t.id===targetTab.id?{...targetTab,pending}:t);
+    const waiting=mark(true);
+    try {save(waiting,targetTab.id)} catch {showToast("Không thể lưu giỏ trước khi thanh toán.","error");return}
+    lock.current=true;
+    setTabs(waiting);
     setSubmitting(true);
     try {
       const inv = await apiRequest<Invoice>("/api/invoices", {
@@ -479,16 +513,14 @@ export function PosPage() {
       showToast(`Thanh toán thành công hóa đơn ${inv.code}`);
       setCompletedInvoice(inv);
       setMobilePane("catalog");
-      // Clear current tab and reload stock
-      updateActiveTab((tab) => ({
-        ...createEmptyTab(tab.id),
-        label: tab.label,
-      }));
-      loadData();
+      const done=tabs.map(t=>t.id===targetTab.id?createEmptyTab(t.id):t);
+      setTabs(done);
+      void loadData().catch(()=>showToast("Đã thanh toán. Hãy tải lại tồn kho.","error"));
     } catch (err) {
+      if ([400,404,409,422].includes((err as {status?:number}).status ?? 0)) setTabs(mark(false));
       showToast(err instanceof Error ? err.message : "Thanh toán thất bại", "error");
     } finally {
-      setSubmitting(false);
+      lock.current=false; setSubmitting(false);
     }
   };
 
@@ -502,7 +534,7 @@ export function PosPage() {
 
   const closeTab = (id: number) => {
     const draft = tabs.find(t=>t.id===id);
-    if (!draft || submitting) return;
+    if (!draft || draft.pending || submitting) return;
     if (draft.items.length && !confirm(`Bỏ giỏ hàng chưa thanh toán của ${draft.label}? Thao tác này không thay đổi tồn kho.`)) return;
     if (tabs.length === 1) {
       setTabs([createEmptyTab(id)]);
@@ -522,6 +554,14 @@ export function PosPage() {
 
   return (
     <div className="sale-view h-full flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
+      {tabs.some(t=>t.pending) && <div className="fixed inset-0 z-[9999] bg-slate-900/50 flex items-center justify-center p-4">
+        <section role="dialog" aria-modal="true" className="bg-white rounded-2xl p-5 max-w-sm space-y-3">
+          <h2 className="font-bold">{submitting?"Đang xử lý...":"Chưa xác định kết quả thanh toán"}</h2>
+          <p>{tabs.find(t=>t.pending)?.label} · {formatVND(totalAmount)}</p>
+          {!submitting && <><p>Không thu thêm tiền. Gửi lại cùng mã để lấy hóa đơn hoặc hoàn tất giao dịch.</p>
+          <button className="bg-teal-700 text-white rounded-xl px-4 py-3" onClick={()=>executeCheckout(tabs.find(t=>t.pending)!)}>Kiểm tra và thử lại</button></>}
+        </section>
+      </div>}
       {/* Mobile-only pane switcher (Products <-> Cart) */}
       <div className="lg:hidden grid grid-cols-2 bg-white border-b border-slate-200 shrink-0">
         <button
@@ -555,6 +595,9 @@ export function PosPage() {
         } sale-catalog min-h-0 lg:flex lg:col-span-7 xl:col-span-8 flex-col bg-slate-100 border-r border-slate-200 overflow-hidden`}
       >
         <div className="p-3 bg-white border-b border-slate-200 space-y-2.5">
+          <a href="/shifts" className={"block text-sm font-semibold "+(till?.id&&!till.overdue?"text-teal-700":"text-amber-800")}>
+            {!till?"Kiểm tra quỹ":till.id?"Quỹ #"+till.id+" · "+till.label+(till.overdue?" đã hết giờ · Cần đóng quỹ":" · Kiểm quỹ"):"Đang bán ngoài ca · Mở quỹ"}
+          </a>
           {point && <div className="text-xs font-semibold text-teal-700">{point === "POS" ? "Tồn kho tại POS" : "Kho · " + point}</div>}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">

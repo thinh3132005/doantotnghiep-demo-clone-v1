@@ -269,6 +269,10 @@ class InvoiceItemOut(BaseModel):
 
 
 class InvoiceOut(BaseModel):
+    cashier_id: int | None = None
+    till_id: int | None = None
+    shift_id: int | None = None
+    shift_label: str = "Chưa có dữ liệu ca"
     redeemed_points: int = 0
     earned_points: int | None = None
     id: int
@@ -309,6 +313,7 @@ class ReturnOrderCreate(BaseModel):
 
 
 class ReturnRefundUpdate(BaseModel):
+    payout_method: str | None = Field(default=None, pattern="^(CASH|TRANSFER|CARD)$")
     note: str | None = Field(default=None, max_length=500)
     expected_status: str | None = None
 

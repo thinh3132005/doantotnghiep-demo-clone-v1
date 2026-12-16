@@ -1,4 +1,4 @@
-﻿import "./InvoicesPage.css";
+import "./InvoicesPage.css";
 import React, { useEffect, useState } from "react";
 import {
   SlidersHorizontal,
@@ -46,11 +46,15 @@ export function InvoicesPage() {
   const [ticket, setTicket] = useState<ReturnOrder | null>(null);
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const [method,setMethod]=useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [returnReason, setReturnReason] = useState("");
 
   const [period, setPeriod] = useState("all");
   const [payment, setPayment] = useState("");
+  const [duty,setDuty]=useState("");
+  const staffKey=(i:Invoice)=>i.cashier_id ? String(i.cashier_id) : "old-"+i.cashier_name;
+  const dutyName=(i:Invoice)=>i.shift_label || "Chưa có dữ liệu ca";
   const [staff, setStaff] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -169,12 +173,12 @@ export function InvoicesPage() {
   const filtered = sales.filter(
     (i) =>
       (!payment || payment === i.payment_method) &&
-      (!staff || staff === i.cashier_name) &&
+      (!staff || staff === staffKey(i)) && (!duty || dutyName(i)===duty) &&
       (!statusFilter || i.status === statusFilter) &&
       (!anomaliesOnly || risk(i.id)) &&
       (!key ||
         norm(
-          [i.code, i.customer_name, ...i.items.map((it) => it.product_name + " " + it.sku)].join(" "),
+          [i.code, i.customer_name, i.cashier_name, dutyName(i), ...i.items.map((it) => it.product_name + " " + it.sku)].join(" "),
         ).includes(key) ||
         (needPhone && search === query && matches?.has(i.id))),
   );
@@ -197,7 +201,7 @@ export function InvoicesPage() {
   const current = Math.min(page, pages);
   const offset = (current - 1) * size;
   function clearFilters() {
-    setStaff("");
+    setStaff(""); setDuty("");
     setSearch("");
     setPayment("");
     setStatusFilter("");
@@ -363,6 +367,7 @@ export function InvoicesPage() {
       await apiRequest("/api/returns/" + ticket.id + "/refund", {
         method: "PUT",
         body: JSON.stringify({
+          payout_method: nextStatus==="REFUNDED"?method:undefined,
           refund_status: nextStatus,
           expected_status: ticket.refund_status || "PENDING",
           refund_ref: reference.trim(),
@@ -520,7 +525,7 @@ export function InvoicesPage() {
           </label>
           <button className="sm:hidden inline-flex gap-1 items-center rounded-xl border border-slate-200 px-2 text-teal-800 text-xs font-semibold"
             aria-expanded={filtersOpen} aria-controls="invoice-options" onClick={() => setFiltersOpen(!filtersOpen)}>
-            <SlidersHorizontal size={16}/> Lọc {[staff,payment,statusFilter].filter(Boolean).length || ""}
+            <SlidersHorizontal size={16}/> Lọc {[staff,duty,payment,statusFilter].filter(Boolean).length || ""}
           </button>
           <div id="invoice-options" className={filtersOpen ? "contents" : "hidden sm:contents"}>
           {salesTab && (
@@ -532,9 +537,12 @@ export function InvoicesPage() {
                 onChange={(e) => setStaff(e.target.value)}
               >
                 <option value="">Thu ngân</option>
-                {[...new Set(invoices.map((i) => i.cashier_name).filter(Boolean))].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
+                {[...new Map(invoices.map(i=>[staffKey(i),i])).entries()].map(([id,i])=>
+                  <option key={id} value={id}>{i.cashier_name}{i.cashier_id?" · #"+id:""}</option>)}
+              </select>
+              <select aria-label="Ca bán và quỹ" value={duty} className={field+" grow min-w-0 max-w-full"} onChange={e=>setDuty(e.target.value)}>
+                <option value="">Tất cả ca và quỹ</option>
+                {[...new Set(invoices.map(dutyName))].map(s=><option key={s}>{s}</option>)}
               </select>
               <select
                 className={field + " grow"}
@@ -600,7 +608,7 @@ export function InvoicesPage() {
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
                   <th className="text-left px-4 py-3 font-semibold">Mã HĐ / Thời gian</th>
                   <th className="text-left px-4 py-3 font-semibold">Khách hàng</th>
-                  <th className="text-left px-4 py-3 font-semibold">Thu ngân</th>
+                  <th className="text-left px-4 py-3 font-semibold">Thu ngân / Ca bán</th>
                   <th className="text-left px-4 py-3 font-semibold">Thanh toán</th>
                   <th className="text-right px-4 py-3 font-semibold">Tổng tiền</th>
                   <th className="text-center px-4 py-3 font-semibold">Trạng thái &amp; AI</th>
@@ -631,7 +639,7 @@ export function InvoicesPage() {
                         <div className="text-xs text-slate-400">{formatDateTime(inv.created_at)}</div>
                       </td>
                       <td className="px-4 py-3 text-slate-800">{inv.customer_name}</td>
-                      <td className="px-4 py-3 text-slate-600 text-xs">{inv.cashier_name}</td>
+                      <td className="px-4 py-3 text-slate-600 text-xs"><strong>{inv.cashier_name}{inv.cashier_id?" · #"+inv.cashier_id:""}</strong><div className="mt-1 text-teal-700">{dutyName(inv)}</div></td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {PAYMENT_LABELS[inv.payment_method] || inv.payment_method}
                       </td>
@@ -765,7 +773,7 @@ export function InvoicesPage() {
                             }}>Kiểm tra với Kho</button>
                         ) : <button type="button" className="text-left" onClick={() => {
                           setTicket(r);
-                          setConfirmed(false);
+                          setConfirmed(false);setMethod("");
                           setReference(r.refund_ref || "");
                           setNote("");
                         }}>
@@ -884,7 +892,10 @@ export function InvoicesPage() {
                 <textarea className={field + " block w-full mt-1"} maxLength={500} value={note} onChange={e => setNote(e.target.value)} />
               </label>
               <p className="bg-amber-50 rounded-lg p-3 text-amber-900">Ứng dụng chỉ ghi nhận kết quả, không chuyển tiền. Sau khi xác nhận, phiếu sẽ bị khóa.</p>
-              <label className="flex gap-2 items-center"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+              <select className={field} aria-label="Phương thức hoàn tiền" value={method} onChange={e=>{setMethod(e.target.value);setConfirmed(false)}}>
+                <option value="">Chọn phương thức hoàn tiền</option><option value="CASH">Tiền mặt</option><option value="TRANSFER">Chuyển khoản</option><option value="CARD">Thẻ</option>
+              </select>
+              <label className="flex gap-2 items-center"><input type="checkbox" disabled={!method} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
                 Tôi đã hoàn {formatVND(ticket.refund_amount)} cho khách
               </label>
               <div className="flex flex-wrap gap-2">

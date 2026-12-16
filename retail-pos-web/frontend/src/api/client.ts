@@ -102,7 +102,7 @@ export async function apiRequest<T>(
     } catch {
       // ignore json parse failure
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), {status:res.status});
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

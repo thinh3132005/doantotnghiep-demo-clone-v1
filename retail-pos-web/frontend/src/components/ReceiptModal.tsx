@@ -35,6 +35,10 @@ export function ReceiptModal({ invoice, onClose }: ReceiptModalProps) {
             <span className="text-slate-500">Thu ngân:</span>
             <span className="font-medium">{invoice.cashier_name}</span>
           </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">Ca bán:</span>
+            <span className="text-right">{invoice.shift_label || "Chưa có dữ liệu ca"}</span>
+          </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Thanh toán:</span>
             <span className="font-medium">{PAYMENT_LABELS[invoice.payment_method] || invoice.payment_method}</span>

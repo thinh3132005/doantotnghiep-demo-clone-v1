@@ -82,6 +82,10 @@ export interface InvoiceItem {
 }
 
 export interface Invoice {
+  cashier_id?: number | null;
+  shift_id?: number | null;
+  till_id?: number | null;
+  shift_label?: string;
   redeemed_points?: number;
   earned_points?: number | null;
   id: number;

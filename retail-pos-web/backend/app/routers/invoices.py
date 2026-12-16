@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app import warehouse_sync as wh
+from app.routers.tills import post as till_post
 from app.models import RefundEvent, Customer, Invoice, InvoiceItem, Product, ReturnItem, ReturnOrder, StockLedger, User
 from app.schemas import (
     InvoiceCreate,
@@ -73,7 +74,11 @@ def _serialize_invoice(inv: Invoice, mask_cost: bool = False) -> InvoiceOut:
         code=inv.code,
         customer_id=inv.customer_id,
         customer_name=inv.customer.name if inv.customer else "Khách lẻ",
-        cashier_name=inv.cashier.full_name if inv.cashier else "",
+        cashier_id=inv.duty.seller_id if inv.duty else inv.cashier_id,
+        cashier_name=inv.duty.seller_name if inv.duty else (inv.cashier.full_name if inv.cashier else "Không xác định"),
+        till_id=inv.duty.till_id if inv.duty else None,
+        shift_id=inv.duty.shift_id if inv.duty else None,
+        shift_label=inv.duty.label if inv.duty else "Chưa có dữ liệu ca",
         subtotal=inv.subtotal,
         redeemed_points=inv.redeemed_points,
         earned_points=inv.earned_points,
@@ -241,13 +246,14 @@ def create_invoice(
     current_user: User = Depends(require_permission("pos")),
 ):
     oid = get_store_owner_id(current_user)
-    if wh.binding(oid):
-        if len({it.product_id for it in body.items}) != len(body.items):
-            raise HTTPException(422, "Gộp số lượng của cùng một mã hàng vào một dòng.")
-        if db.get_bind().dialect.name == "sqlite":
-            db.execute(update(User).where(User.id == oid).values(username=User.username))
-        else:
-            db.scalar(select(User.id).where(User.id == oid).with_for_update())
+    if len({it.product_id for it in body.items}) != len(body.items):
+        raise HTTPException(422, "Gộp số lượng của cùng một mã hàng vào một dòng.")
+    if body.payment_method == "TRANSFER" and not body.transfer_verified:
+        raise HTTPException(409, "Cần xác nhận đã nhận chuyển khoản.")
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(User).where(User.id == oid).values(username=User.username))
+    else:
+        db.scalar(select(User.id).where(User.id == oid).with_for_update())
     _lock_balance(db, oid, body.customer_id)
     owner_user = get_store_owner(db, current_user)
     mask_cost = not is_store_owner(current_user)
@@ -263,10 +269,10 @@ def create_invoice(
         if dup_inv:
             if dup_inv.cashier_id != current_user.id and "invoices" not in get_user_permissions(current_user):
                 raise HTTPException(409, "Mã giao dịch đã được sử dụng.")
-            if pair and (dup_inv.customer_id != body.customer_id or dup_inv.payment_method != body.payment_method
+            if (dup_inv.cashier_id != current_user.id or dup_inv.customer_id != body.customer_id or dup_inv.payment_method != body.payment_method
                          or dup_inv.redeemed_points != body.redeem_points
                          or dup_inv.discount_amount != body.discount_amount + body.redeem_points * POINT_VALUE
-                         or dup_inv.paid_amount != (body.paid_amount or dup_inv.total_amount)
+                         or dup_inv.paid_amount != (min(body.paid_amount, dup_inv.total_amount) if body.payment_method == "DEBT" else body.paid_amount or dup_inv.total_amount)
                          or any(r.unit_price is not None and not any(
                              x.product_id == r.product_id and x.unit_price == r.unit_price for x in dup_inv.items)
                              for r in body.items)
@@ -317,6 +323,10 @@ def create_invoice(
 
     change_amount = max(0.0, round(paid_amount - total_amount, 0))
     debt_amount = max(0.0, round(total_amount - paid_amount, 0))
+    if body.payment_method != "DEBT" and (debt_amount > 0 or (total_amount > 0 and body.paid_amount <= 0 and "paid_amount" in body.model_fields_set)):
+        raise HTTPException(409, "Số tiền nhận chưa đủ để thanh toán.")
+    if body.payment_method == "TRANSFER" and body.paid_amount != total_amount:
+        raise HTTPException(409, "Số tiền chuyển khoản phải khớp hóa đơn.")
     if reward and debt_amount > 0:
         raise HTTPException(400, "Cần thanh toán đủ sau khi đổi điểm.")
     if debt_amount > 0 and not customer:
@@ -367,7 +377,14 @@ def create_invoice(
         )
         if pair:
             continue
-        prod.stock_qty -= qty
+        changed = db.execute(update(Product).where(
+            Product.id == prod.id, Product.owner_id == oid, Product.is_active.is_(True),
+            Product.stock_qty >= qty).values(stock_qty=Product.stock_qty - qty)
+            .execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "Tồn kho đã thay đổi. Vui lòng kiểm tra lại giỏ hàng.")
+        db.refresh(prod, ["stock_qty"])
         db.add(
             StockLedger(
                 owner_id=oid,
@@ -389,6 +406,7 @@ def create_invoice(
             customer.debt = round(customer.debt + debt_amount, 0)
 
     db.flush()
+    till_post(db,current_user,"SALE","CASH" if body.payment_method=="DEBT" else body.payment_method,code,paid_amount-change_amount,invoice=inv)
     net = allocate_net(inv)
     net_sales = [net[it.id] for it in sorted(inv.items, key=lambda it: it.id)]
     try:
@@ -754,6 +772,8 @@ def update_return_refund(
         if (invoice.owner_id != oid or ret.refund_amount < 0 or any(x < 0 for x in amounts)
                 or sum(amounts) + ret.refund_amount > paid):
             raise HTTPException(409, "Số tiền hoàn không hợp lệ hoặc vượt thực thu. Cần đối soát.")
+    if body.refund_status=="REFUNDED":
+        till_post(db,current_user,"REFUND",body.payout_method,ret.code,-ret.refund_amount)
     ret.refund_status = body.refund_status
     if body.refund_ref is not None:
         ret.refund_ref = body.refund_ref.strip() or None

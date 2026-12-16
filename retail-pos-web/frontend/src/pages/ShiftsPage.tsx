@@ -1,3 +1,4 @@
+import TillPanel from "./TillPanel";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Moon, Sun, Sunrise } from "lucide-react";
 import { apiRequest } from "../api/client";
@@ -167,6 +168,7 @@ export function ShiftsPage() {
         <button className={btn} disabled={busy} onClick={()=>date ? setDate("") : void load()}>Hôm nay</button>
       </div>
     </header>
+    <TillPanel owner={owner}/>
     {!!day && <nav aria-label="Chọn ngày trong tuần" className="grid grid-cols-7 gap-1">
       {Array.from({length:7},(_,i)=>{
         const value=move(weekStart,i);
