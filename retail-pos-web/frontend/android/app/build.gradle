@@ -14,8 +14,8 @@ android {
         applicationId "com.retailpro.pos"
         manifestPlaceholders = [posLabel: "@string/app_name"]
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 10010
-        versionName "1.0.010"
+        versionCode 10011
+        versionName "1.0.011"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
