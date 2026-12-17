@@ -6,8 +6,8 @@
 |---|---|
 | Tên đề tài lớn | Xây dựng hệ thống quản lý bán hàng và chuỗi kho hàng tích hợp trí tuệ nhân tạo hỗ trợ dự báo nhu cầu và tối ưu hóa tồn kho |
 | Tên đề tài nhánh | Nghiên cứu và xây dựng hệ thống quản lý kho hàng tích hợp trí tuệ nhân tạo hỗ trợ dự báo nhu cầu và gợi ý nhập hàng |
-| Phiên bản | 0.74 |
-| Trạng thái | MVP gồm ba web nội bộ: Bán hàng tại quầy, Quản lý kho và Phân tích. Web Phân tích đọc dữ liệu từ Bán hàng và Kho. Quyết định hiện hành ở mục 17, các chi tiết cần thiết kế ở mục 18. |
+| Phiên bản | 0.76 |
+| Trạng thái | MVP gồm ba web nội bộ với ba cơ sở dữ liệu riêng. Bán hàng gọi Kho qua HTTP khi hoàn tất bán. Phân tích đọc dữ liệu từ Bán hàng và Kho. Quyết định hiện hành ở mục 17, các chi tiết cần thiết kế ở mục 18. |
 | Phạm vi | Bán hàng tại cửa hàng, Kho và Phân tích trong hệ thống bán lẻ nhiều điểm |
 | Phương pháp | Spec-Driven Development; các phần đã chốt có thể triển khai trước; hoàn thiện hợp đồng tích hợp chi tiết cho từng phần trong giai đoạn thiết kế |
 
@@ -57,13 +57,13 @@ Phần mềm giúp doanh nghiệp nối giao dịch tại quầy với sổ tồ
 | Quản lý chuỗi | Theo dõi nhiều kho/cửa hàng, duyệt đề xuất nhập và điều chuyển |
 | Quản lý kho/cửa hàng | Theo dõi tồn, kiểm kê, tiếp nhận và xử lý đề xuất tại địa điểm được giao |
 | Nhân viên kho | Nhập, xuất, kiểm kê, soạn hàng và xác nhận điều chuyển |
-| Nhân viên mua hàng | Quản lý bảng giá/hợp đồng nhà cung cấp đã duyệt, lập/ghi nhận đơn mua theo giá hiệu lực, phối hợp nhà cung cấp và theo dõi hàng đang về |
+| Phụ trách mua hàng thuộc hồ sơ Quản lý kho | Quản lý nhà cung cấp và bảng giá, lập PO theo giá hiệu lực, phối hợp nhà cung cấp và theo dõi hàng đang về |
 | Nhân viên nhận hàng trung tâm | Đối chiếu giao hàng với đơn mua đã duyệt, ghi nhận số lượng thực nhận, SKU, lô và hạn sử dụng; không được sửa giá/điều khoản đơn mua hoặc tự duyệt chất lượng |
-| Nhân viên kiểm tra chất lượng | Ghi nhận checklist và bằng chứng kiểm tra; giải phóng hoặc cách ly/từ chối hàng theo quyền được cấp; tách quyền với thao tác nhận hàng khi có thể |
+| Phụ trách kiểm tra chất lượng thuộc hồ sơ Quản lý kho | Ghi nhận checklist và bằng chứng kiểm tra; giải phóng hoặc cách ly/từ chối hàng theo quyền được cấp; tách quyền với thao tác nhận hàng khi có thể |
 | Nhân viên bán hàng tại cửa hàng | Lập giao dịch, ghi nhận thanh toán, hoàn tất bán và xử lý hàng trả theo quyền tại điểm được giao |
 | Khách mua tại quầy | Thanh toán và nhận hàng tại cửa hàng. Không cần tài khoản hoặc hồ sơ để mua lẻ |
 
-**Ánh xạ hồ sơ quyền trong ứng dụng nội bộ:** Nhiệm vụ nội bộ được gom thành năm hồ sơ quyền: Quản trị, Quản lý, Mua hàng, Vận hành tại điểm và Kiểm tra chất lượng (QC). Việc gom hồ sơ không bỏ nhiệm vụ chuyên biệt tại bảng này. Mỗi tài khoản cá nhân được gán một hoặc nhiều hồ sơ quyền và phạm vi một hoặc nhiều kho/cửa hàng theo phân công; cùng hồ sơ có thể dùng cho nhiều tài khoản nhưng phạm vi được gán riêng. Không gán kết hợp hồ sơ làm mất nguyên tắc tách người lập/người duyệt; Quản trị viên quản lý việc gán/thu hồi hồ sơ và phạm vi trong mục quản lý truy cập của Admin Panel, thay đổi phải có nhật ký kiểm toán. Quyền duyệt được giới hạn theo nghiệp vụ và phạm vi tại FR-10, FR-13, FR-14, FR-22 và FR-24; người lập/yêu cầu không tự duyệt trong các trường hợp yêu cầu tách biệt. Vị trí giao diện không tự cấp thêm quyền. (FR-02, FR-12–14, FR-22, FR-24–25; D-18–D-20, D-38, D-40, D-43–D-44.)
+**Phân quyền Web Kho:** Web Kho có ba hồ sơ Quản trị, Quản lý kho và Nhân viên kho. Quản trị quản lý tài khoản, phạm vi và danh mục; các quyền nghiệp vụ hoặc duyệt được kiểm tra riêng. Quản lý kho thực hiện công việc quản lý tồn, mua hàng, QC và phê duyệt theo phân công. Nhân viên kho thực hiện nghiệp vụ vận hành tại điểm được giao. Khi tạo tài khoản Kho mới, hồ sơ có bộ quyền mặc định, có thể giới hạn hoặc bổ sung trong phạm vi hồ sơ. Quản lý kho mặc định có phạm vi toàn bộ điểm, kể cả điểm tạo mới, và có thể giới hạn theo danh sách. Nhân viên kho chỉ thao tác tại điểm được giao. Tài khoản cũ giữ quyền thao tác và phạm vi đã cấp trong quá trình chuyển đổi. Danh mục dùng chung được tra cứu theo quyền danh mục; quyền xem tồn, lập chứng từ và phê duyệt vẫn được kiểm tra theo hành động và điểm khi áp dụng. Giữ tách người lập và người duyệt, lưu audit khi cấp hoặc thu hồi quyền. Hồ sơ xác thực dùng chung và phạm vi đọc của Bán hàng/Phân tích tiếp tục dùng hợp đồng hiện hành. (FR-02, FR-10, FR-12–14, FR-24–25; D-18–D-20, D-38, D-44.)
 
 ## 5. Phạm vi MVP
 
@@ -108,24 +108,34 @@ Các phân hệ dùng chung mã SKU, mã điểm tồn, đơn vị cơ sở và 
 
 Trong MVP, AI chỉ dự báo nhu cầu thuộc phân hệ kho; đề xuất bổ sung dựa trên quy tắc nghiệp vụ có thể giải thích. RFM/phân nhóm khách, gợi ý voucher hoặc sản phẩm bằng AI và phát hiện bất thường bằng AI nằm ngoài MVP.
 
+### 6.1. Quy tắc danh mục dùng trong Web Kho
+
+- Quyền tra cứu Danh mục cho phép xem mã và thông tin nhận diện chuẩn. Hệ thống kiểm tra riêng quyền xem tồn, lịch sử, chỉnh sửa và thao tác nghiệp vụ tại từng điểm. Khi người có quyền tạo điểm tồn lưu thành công, hồ sơ mới xuất hiện ngay trong Danh mục mà không phát sinh quyền xem số dư tại điểm đó.
+
+- Mỗi đối tượng có một mã định danh duy nhất trong danh mục tương ứng.
+- Khi người dùng nhập chính xác mã hợp lệ trong phạm vi được phép, hệ thống chọn hồ sơ tương ứng và tự điền thông tin tham chiếu vào biểu mẫu.
+- Khi người dùng nhập một phần mã hoặc tên, hệ thống hiển thị danh sách gợi ý trong phạm vi được phép để người dùng chọn.
+- Người có quyền khai báo và cập nhật hồ sơ tại danh mục do phân hệ tương ứng quản lý. Biểu mẫu nghiệp vụ chọn mã đã được khai báo trong danh mục chuẩn. Ví dụ, SKU dùng khi lập đơn mua, điều chuyển, kiểm kê và tra cứu tồn là cùng một mã sản phẩm chuẩn.
+- Không xóa cứng đối tượng đã phát sinh giao dịch. Khi cần dừng sử dụng, người có quyền chuyển trạng thái theo quy tắc của danh mục tương ứng. Hồ sơ, chứng từ và lịch sử liên quan vẫn tra cứu được theo quyền.
+
 ## 7. Yêu cầu chức năng
 
 | ID | Yêu cầu |
 |---|---|
 | FR-01 | Hệ thống tham chiếu danh mục sản phẩm và đơn vị cơ sở do phân hệ bán hàng sở hữu; không tạo một danh mục sản phẩm độc lập gây lệch mã. Mọi số lượng gửi giữa phân hệ bán hàng, kho và phân tích đều dùng đơn vị cơ sở chung của SKU. |
-| FR-02 | Người có quyền tạo, cập nhật trạng thái và phân quyền truy cập kho/điểm tồn. |
+| FR-02 | Người có quyền tạo, cập nhật trạng thái và phân quyền truy cập kho/điểm tồn. Người tạo thấy ngay hồ sơ mới trong Danh mục theo mục 6.1. |
 | FR-03 | Hệ thống hiển thị tồn thực tế, đã giữ chỗ, khả dụng, cách ly và đang về theo sản phẩm, kho, và lô khi có áp dụng. |
 | FR-04 | Nhập, xuất, kiểm kê, điều chỉnh và tiếp nhận/kiểm tra hàng trả phải tạo giao dịch có thời điểm, người thực hiện, lý do và tham chiếu chứng từ. Hàng trả được chấp thuận nhưng chưa nhận phải được theo dõi riêng và không làm tăng tồn. Sau khi kiểm tra, kho gửi số lượng thực nhận và kết quả nhập lại tồn/cách ly về bán hàng để cập nhật yêu cầu trả. |
 | FR-05 | Khi nhập sản phẩm quản lý hạn sử dụng, người dùng ghi nhận số lô và ngày hết hạn; khi xuất/soạn, hệ thống ưu tiên lô hết hạn sớm nhất còn hợp lệ (FEFO). |
 | FR-06 | Người dùng lập và theo dõi điều chuyển giữa hai kho bất kỳ; việc điều chuyển không làm tăng tồn kho đích trước khi xác nhận nhận hàng. |
-| FR-07 | Hoàn tất giao dịch tại điểm tồn ánh xạ của một cửa hàng. Kho kiểm tra toàn bộ giỏ và xuất theo FEFO trong cùng giao dịch cơ sở dữ liệu với việc hoàn tất bán. Thiếu bất kỳ dòng nào thì không hoàn tất và không xuất một phần. Mã sự kiện chống ghi lặp. |
+| FR-07 | POS gửi yêu cầu xuất toàn giỏ đến Kho tại điểm tồn ánh xạ. Kho kiểm tra và ghi xuất theo FEFO trong một giao dịch của Kho. Thiếu bất kỳ dòng nào thì chặn hoàn tất và không xuất một phần. POS chỉ báo thành công khi Kho xác nhận đã xuất và POS đã lưu hóa đơn. Gửi lại cùng mã và nội dung không ghi lặp. Ca Kho đã xuất nhưng POS chưa có hóa đơn được xử lý theo mục 8.2 và 13.1. |
 | FR-08 | Tạo, lưu và tra cứu dự báo theo ngày cho từng SKU–cửa hàng trong 30 ngày. Nhu cầu bổ sung kho trung tâm suy ra từ các cửa hàng. Nguồn lịch sử nghiệp vụ là dòng giao dịch bán tại cửa hàng đã hoàn tất. Giao dịch nháp/hủy không tính, hàng trả theo dõi riêng. |
 | FR-09 | Hệ thống tạo đề xuất điều chuyển hoặc mua bổ sung, lưu căn cứ đầu vào và trạng thái xử lý. |
 | FR-10 | Quản lý chuỗi trong phạm vi được giao chấp nhận, điều chỉnh hoặc từ chối đề xuất điều chuyển/mua bổ sung; hệ thống không tự phê duyệt hoặc tự phát hành đơn mua. |
 | FR-11 | Kho cung cấp dữ liệu tồn, lịch sử, dự báo và đề xuất cho Phân tích. Bán hàng cung cấp từng dòng giao dịch tại cửa hàng đã hoàn tất theo hợp đồng dữ liệu. |
 | FR-12 | Người có quyền xem tổng quan toàn chuỗi và tìm kiếm/lọc theo kho/điểm tồn; nhân viên chỉ xem hoặc thao tác tại phạm vi được phân quyền. |
-| FR-13 | Hệ thống quản lý bảng giá/hợp đồng nhà cung cấp đã được duyệt theo phiên bản và thời hạn hiệu lực; không sửa hồi tố mức giá đã áp dụng. Đơn mua do nhân viên Mua hàng lập theo giá đang có hiệu lực và phải được Quản lý có quyền trên phạm vi mua hàng của chuỗi duyệt trước khi phát hành; người lập không tự duyệt PO của mình. Giá ngoài mức hiệu lực bị chặn; chỉ được lập ngoại lệ kèm chứng từ và do Quản lý chuỗi có quyền mua hàng, khác người lập ngoại lệ, duyệt. Khi PO được duyệt, SKU, số lượng và giá mua bị khóa; người nhận hàng không được sửa. Hàng nhà cung cấp giao phải được nhận tại kho trung tâm và đối chiếu với PO, chứng từ giao. Sai lệch bị chặn để xử lý; không âm thầm ghi nhận theo giá do người nhận nhập. |
-| FR-14 | Hàng nhận tại kho trung tâm ở trạng thái chờ kiểm tra/cách ly. Với mỗi lô, hệ thống bắt buộc hoàn thành checklist QC điện tử gồm đối chiếu SKU, số lượng, bao bì/niêm phong, mã lô và hạn sử dụng; lưu ảnh hoặc quét mã khi áp dụng. Hệ thống so sánh hạn sử dụng còn lại với ngưỡng tối thiểu cấu hình theo SKU/nhóm hàng. Nhân viên có hồ sơ QC tại điểm nhận được giải phóng lô đạt checklist và ngưỡng. Hàng dưới ngưỡng tiếp tục cách ly; chỉ được giải phóng khi có ngoại lệ kèm lý do do Quản lý có phạm vi tại kho trung tâm duyệt, khác người yêu cầu. Hệ thống ghi nhật ký yêu cầu ngoại lệ, lý do, quyết định duyệt/từ chối, người yêu cầu/người duyệt và thời điểm. Chỉ lượng có checklist đầy đủ, đạt ngưỡng hoặc có ngoại lệ được duyệt mới được giải phóng vào tồn khả dụng. Hàng không đạt, checklist thiếu hoặc chưa rõ phải tiếp tục cách ly/từ chối. Tách người nhận hàng với QC khi có thể. Kiểm nghiệm phòng thí nghiệm ngoài MVP. |
+| FR-13 | Hệ thống quản lý bảng giá/hợp đồng nhà cung cấp đã được duyệt theo phiên bản và thời hạn hiệu lực; không sửa hồi tố mức giá đã áp dụng. Quản lý kho có quyền lập PO dùng giá đang có hiệu lực. Trước khi phát hành, một Quản lý kho khác có quyền duyệt PO cấp chuỗi phải duyệt đơn. Giá ngoài mức hiệu lực bị chặn; chỉ được lập ngoại lệ kèm chứng từ và do Quản lý chuỗi có quyền mua hàng, khác người lập ngoại lệ, duyệt. Khi PO được duyệt, SKU, số lượng và giá mua bị khóa; người nhận hàng không được sửa. Hàng nhà cung cấp giao phải được nhận tại kho trung tâm và đối chiếu với PO, chứng từ giao. Sai lệch bị chặn để xử lý; không âm thầm ghi nhận theo giá do người nhận nhập. |
+| FR-14 | Hàng nhận tại kho trung tâm ở trạng thái chờ kiểm tra/cách ly. Với mỗi lô, hệ thống bắt buộc hoàn thành checklist QC điện tử gồm đối chiếu SKU, số lượng, bao bì/niêm phong, mã lô và hạn sử dụng; lưu ảnh hoặc quét mã khi áp dụng. Hệ thống so sánh hạn sử dụng còn lại với ngưỡng tối thiểu cấu hình theo SKU/nhóm hàng. Quản lý kho có quyền QC tại điểm nhận được giải phóng lô đạt checklist và ngưỡng. Hàng dưới ngưỡng tiếp tục cách ly; chỉ được giải phóng khi có ngoại lệ kèm lý do do Quản lý có phạm vi tại kho trung tâm duyệt, khác người yêu cầu. Hệ thống ghi nhật ký yêu cầu ngoại lệ, lý do, quyết định duyệt/từ chối, người yêu cầu/người duyệt và thời điểm. Chỉ lượng có checklist đầy đủ, đạt ngưỡng hoặc có ngoại lệ được duyệt mới được giải phóng vào tồn khả dụng. Hàng không đạt, checklist thiếu hoặc chưa rõ phải tiếp tục cách ly/từ chối. Tách người nhận hàng với QC khi có thể. Kiểm nghiệm phòng thí nghiệm ngoài MVP. |
 | FR-15 | Nhân viên chỉ lập giao dịch tại cửa hàng được cấp quyền. Mỗi giao dịch gắn một cửa hàng và điểm tồn tương ứng, không chia giỏ qua nhiều cửa hàng. |
 | FR-16 | Nhân viên có quyền lập, xem và hoàn tất giao dịch tại cửa hàng trong phạm vi được giao. Giao dịch có trạng thái nháp, hoàn tất hoặc hủy nháp. Hệ thống lưu người thao tác và thời điểm. |
 | FR-17 | Nhân viên ghi nhận thanh toán tiền mặt đã nhận hoặc chuyển khoản đã kiểm tra trước khi hoàn tất bán. Khách nhận hàng tại quầy. Giao dịch hoàn tất và xuất tồn có cùng kết quả thành công hoặc thất bại. |
@@ -163,9 +173,10 @@ Tồn thực tế là lượng tại điểm tồn. Lượng đang giữ hoặc 
 | Thao tác | Tác động |
 |---|---|
 | Lập, sửa hoặc hủy giỏ nháp | Chưa giữ, chưa xuất và chưa ghi doanh số |
-| Hoàn tất bán sau khi nhân viên ghi nhận thanh toán | Kho kiểm tra lại tại đúng điểm tồn và xuất đủ giỏ theo FEFO trong cùng giao dịch với việc hoàn tất bán. Khách nhận hàng tại quầy |
-| Kho thiếu hoặc chưa xác nhận xuất | Không hoàn tất bán, không ghi xuất một phần. Nhân viên kiểm tra lại giỏ và đối soát khoản tiền đã nhận nếu có |
-| Gửi lại thao tác hoàn tất | Cùng mã và cùng nội dung trả kết quả đã ghi. Không xuất hoặc ghi doanh số lặp |
+| Hoàn tất bán sau khi nhân viên ghi nhận thanh toán | POS gọi Kho đồng bộ. Kho kiểm tra lại tại đúng điểm tồn, ghi xuất đủ giỏ theo FEFO và xác nhận. POS lưu hóa đơn rồi báo thành công để giao hàng tại quầy |
+| Kho từ chối xuất vì thiếu hàng hoặc sai ánh xạ | Không hoàn tất bán và không xuất một phần. Bán hàng đối soát khoản đã nhận nếu có trước khi thu thêm hoặc hoàn tiền |
+| Chưa rõ kết quả hoặc Kho đã xuất nhưng POS chưa có hóa đơn | Giữ nguyên giao dịch và dùng **Kiểm tra và thử lại** trên đúng giỏ với cùng mã, cùng nội dung. Kho trả kết quả đã ghi nếu đã xuất. Nhân viên tránh thu thêm tiền |
+| Mất giỏ gốc hoặc không thể thử lại | Quản lý được cấp quyền tra và đánh dấu **Cần đối soát** tại Kho. Đối chiếu mã giao dịch, số lượng, chứng từ thanh toán và tình trạng giao hàng với Bán hàng. Không tự đảo xuất hoặc ghi doanh số |
 | Khách trả hàng sau khi mua | Tạo hồ sơ trả liên kết giao dịch gốc. Kho ghi thực nhận, nhập lại lượng còn bán được và cách ly lượng không đủ điều kiện |
 
 Bán hàng sở hữu giao dịch và thanh toán. Kho sở hữu sổ tồn. Không dùng trạng thái giao vận khách để xác định thời điểm xuất hoặc dữ liệu bán hoàn tất.
@@ -250,11 +261,14 @@ Người có quyền phải duyệt. Hệ thống không tự gửi đơn mua ho
 
 ### 12.2. Điều kiện nghiệm thu MVP
 
+- Kiểm tra độc lập quyền tra cứu Danh mục và quyền nghiệp vụ. Nhân viên thấy mã điểm dùng chung nhưng bị chặn đọc tồn hoặc ghi chứng từ tại điểm ngoài phạm vi. Quản lý kho có phạm vi toàn bộ được áp dụng quyền đã cấp cho cả điểm mới. Tài khoản chuyển đổi giữ quyền nghiệp vụ và phạm vi cũ.
 - Nhân viên dùng Web Bán hàng tại quầy và Web Quản lý kho theo phạm vi được cấp. Tổng quan Admin chỉ đọc. Quản trị viên quản lý quyền tại mục riêng và thay đổi có audit.
 - Số dư từng sản phẩm/kho/lô khớp với sổ giao dịch; không có thay đổi tồn không truy vết được.
 - Nhân viên có quyền lập giao dịch khách lẻ tại cửa hàng được phân công, chọn SKU và số lượng, ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra.
 - Giỏ nháp và hủy nháp không làm biến động tồn. Nếu thiếu bất kỳ dòng nào, không hoàn tất bán và không xuất tồn một phần.
-- Giao dịch hoàn tất và xuất kho phải cùng thành công. Gửi lại cùng mã sự kiện không tạo giao dịch hoặc bút toán xuất lần hai.
+- Bán bình thường trên cấu hình ba cơ sở dữ liệu phải có đúng một hóa đơn hoàn tất và đúng một lần xuất toàn giỏ. Hóa đơn tham chiếu được lần xuất đúng điểm và sổ tồn khớp số lượng theo lô. POS chỉ báo thành công sau khi Kho xác nhận và hóa đơn đã lưu.
+- Giả lập mất phản hồi và lỗi POS lúc lưu hóa đơn sau khi Kho đã ghi xuất. Kiểm chứng trạng thái trung gian có bút toán xuất nhưng chưa có hóa đơn. Gửi lại cùng mã và nội dung phải khôi phục đúng một hóa đơn, giữ nguyên bút toán và lượng khả dụng sau lần xuất đầu. Cùng mã nhưng nội dung khác phải bị từ chối.
+- Nếu mất giỏ và không thể gửi lại, người có quyền tra được lần xuất theo mã và điểm, đối chiếu với POS và lưu ghi chú **Cần đối soát** có audit. Thao tác ghi chú, chờ xử lý hoặc hết thời gian chờ không tự tăng tồn, tạo hóa đơn hay ghi hoàn tiền. Chi tiết 11 ca ở [hợp đồng nghiệm thu POS–Kho](../warehouse/POS_WAREHOUSE_CONTRACT.md#5-ca-nghiệm-thu).
 - Khách nhận hàng tại quầy. Không có màn hình hoặc trạng thái giao vận, phí giao hàng, OTP hay tích hợp cổng thanh toán.
 
 
@@ -285,13 +299,13 @@ Người có quyền phải duyệt. Hệ thống không tự gửi đơn mua ho
 
 Bán hàng gửi tham chiếu giao dịch, dòng bán, mã sự kiện, mã cửa hàng, điểm tồn, SKU và lượng theo đơn vị cơ sở. Máy chủ kiểm tra quyền tại điểm và ánh xạ cửa hàng–điểm tồn.
 
-Kho kiểm tra lại toàn bộ giỏ tại thời điểm hoàn tất và xuất đủ theo FEFO. Nếu không đủ hoặc ánh xạ sai, giao dịch chưa hoàn tất và không ghi xuất một phần. Bán hàng và Kho dùng cùng giao dịch cơ sở dữ liệu cho bước hoàn tất.
+Ba phân hệ giữ cơ sở dữ liệu riêng. POS gọi API Kho qua HTTP trong thao tác hoàn tất. Kho ghi xuất toàn giỏ cùng kết quả chống lặp trong giao dịch của Kho. POS lưu hóa đơn trong giao dịch riêng sau khi nhận xác nhận xuất. Phân tích đọc dữ liệu nguồn ngoài luồng hoàn tất bán.
 
-Kết quả xuất tham chiếu giao dịch bán và mã sự kiện, cho phép gửi lại an toàn. Hồ sơ trả hàng là yêu cầu riêng, tham chiếu giao dịch gốc và chỉ ghi tăng tồn theo kết quả thực nhận/kiểm tra.
+Kết quả xuất tham chiếu giao dịch bán và mã sự kiện. Khi chưa rõ kết quả, thử lại cùng mã và nội dung theo mục 8.2. Khi không thể thử lại, tra sổ Kho theo mã và điểm, kiểm tra hóa đơn và chứng từ ở POS, rồi ghi nhận đối soát có audit. Chỉ dùng quy trình điều chỉnh có quyền và lý do sau khi đã xác minh tình trạng hàng, khoản thanh toán và giao dịch gốc đã ngừng gửi lại. Hồ sơ trả hàng tham chiếu giao dịch gốc và chỉ ghi tăng tồn theo kết quả thực nhận và kiểm tra.
 
 ### 13.2. Kho → Bán hàng (kết quả tiếp nhận hàng trả)
 
-Sau khi cửa hàng thực nhận và kiểm tra hàng trả, kho gửi kết quả về bán hàng theo mã yêu cầu trả. Kết quả tối thiểu cho biết số lượng thực nhận, số lượng được nhập lại tồn khả dụng, số lượng phải cách ly và thời điểm xử lý. Bán hàng dùng kết quả để cập nhật trạng thái yêu cầu trả; kho vẫn là nguồn dữ liệu chuẩn về số dư và tình trạng tồn.
+Sau khi cửa hàng thực nhận và kiểm tra hàng trả, Kho cung cấp kết quả để POS tra theo mã yêu cầu trả. Kết quả tối thiểu cho biết số lượng thực nhận, số lượng được nhập lại tồn khả dụng, số lượng phải cách ly và thời điểm xử lý. Bán hàng dùng kết quả để cập nhật trạng thái yêu cầu trả. Kho là nguồn dữ liệu chuẩn về số dư và tình trạng tồn.
 
 ### 13.3. Bán hàng → Phân tích
 
@@ -371,9 +385,9 @@ Chiến lược dữ liệu, nguồn công khai dự kiến, dữ liệu mô ph�
 | D-15 | Sau khi nhận và kiểm tra hàng trả, kho gửi số lượng thực nhận, số lượng nhập lại tồn và số lượng cách ly về bán hàng để cập nhật trạng thái yêu cầu trả. Kho là nguồn chuẩn về số dư và tình trạng tồn. |
 | D-16 | Web Phân tích nội bộ riêng đọc dòng bán tại cửa hàng đã hoàn tất từ Bán hàng và dữ liệu tồn/dự báo/đề xuất từ Kho qua hợp đồng. Phân tích quản lý dashboard, KPI và dữ liệu tổng hợp. Chỉ Bán hàng và Kho được ghi dữ liệu nghiệp vụ thuộc sở hữu của mình. |
 | D-17 | Số lượng giữa bán hàng, kho và phân tích luôn dùng đơn vị cơ sở chung của SKU do danh mục bán hàng quản lý. Phân hệ bán hàng quy đổi đơn vị hiển thị/đặt mua trước khi gửi sự kiện liên phân hệ. |
-| D-18 | Giá mua và điều khoản nhận được đối chiếu với PO đã duyệt, người nhận không thể tự sửa; sai lệch vào ngoại lệ. PO do nhân viên Mua hàng lập và Quản lý có quyền trên phạm vi mua hàng của chuỗi duyệt trước khi phát hành; giá ngoài hiệu lực cần chứng từ và do Quản lý chuỗi có quyền mua hàng, khác người lập, duyệt. Hàng nhập trung tâm ở trạng thái chờ kiểm tra/cách ly; checklist và bằng chứng QC là điều kiện để nhân viên hồ sơ QC giải phóng lượng đạt. Quyền mua/duyệt, nhận và QC được phân tách khi có thể; mọi thay đổi có nhật ký không sửa/xóa. Ngoại lệ lô dưới ngưỡng do Quản lý có phạm vi kho trung tâm duyệt; người tạo yêu cầu không tự duyệt. Phần mềm kiểm soát quy trình và bằng chứng nhưng không tuyên bố có thể tự xác minh sự thật vật lý hoặc loại bỏ hoàn toàn thông đồng. |
-| D-19 | Bảng giá/hợp đồng nhà cung cấp đã được duyệt và còn hiệu lực là nguồn chuẩn giá mua; thay đổi được lưu theo phiên bản/hiệu lực, không sửa hồi tố. Đơn mua do nhân viên Mua hàng lập theo nguồn này và Quản lý có quyền trên phạm vi mua hàng của chuỗi duyệt trước khi phát hành. Giá ngoài mức hiệu lực bị chặn tới khi có chứng từ và Quản lý chuỗi có quyền mua hàng, khác người lập, duyệt ngoại lệ. Giá/SKU/số lượng của đơn mua bị khóa sau khi duyệt và người nhận không thể sửa. |
-| D-20 | Mỗi lô nhận tại kho trung tâm phải có checklist QC điện tử: đối chiếu SKU, số lượng, bao bì/niêm phong, mã lô và hạn sử dụng; lưu ảnh hoặc kết quả quét mã khi áp dụng. Hệ thống so sánh hạn sử dụng còn lại với ngưỡng tối thiểu cấu hình theo SKU/nhóm hàng. Nhân viên hồ sơ QC tại điểm nhận được giải phóng lô đạt checklist và ngưỡng. Lô dưới ngưỡng phải cách ly và chỉ được giải phóng khi có ngoại lệ kèm lý do do Quản lý có phạm vi kho trung tâm duyệt; người tạo yêu cầu không được tự duyệt. Yêu cầu, lý do, người yêu cầu/người duyệt, quyết định và thời điểm phải được ghi nhật ký kiểm toán. Checklist thiếu hoặc không đạt thì không thể giải phóng lô. Tách người nhận hàng với QC khi có thể. Kiểm nghiệm phòng thí nghiệm ngoài MVP; giá trị ngưỡng cụ thể và tiêu chí QC chi tiết được chốt ở thiết kế chi tiết. |
+| D-18 | Giá mua và điều khoản nhận được đối chiếu với PO đã duyệt, người nhận không thể tự sửa; sai lệch vào ngoại lệ. Quản lý kho lập PO theo quyền được cấp. Một Quản lý kho khác có quyền duyệt PO cấp chuỗi xác nhận trước khi phát hành; giá ngoài hiệu lực cần chứng từ và do Quản lý chuỗi có quyền mua hàng, khác người lập, duyệt. Hàng nhập trung tâm ở trạng thái chờ kiểm tra/cách ly; checklist và bằng chứng QC là điều kiện để Quản lý kho có quyền QC giải phóng lượng đạt. Quyền mua/duyệt, nhận và QC được phân tách khi có thể; mọi thay đổi có nhật ký không sửa/xóa. Ngoại lệ lô dưới ngưỡng do Quản lý có phạm vi kho trung tâm duyệt; người tạo yêu cầu không tự duyệt. Phần mềm kiểm soát quy trình và bằng chứng nhưng không tuyên bố có thể tự xác minh sự thật vật lý hoặc loại bỏ hoàn toàn thông đồng. |
+| D-19 | Bảng giá/hợp đồng nhà cung cấp đã được duyệt và còn hiệu lực là nguồn chuẩn giá mua; thay đổi được lưu theo phiên bản/hiệu lực, không sửa hồi tố. Quản lý kho có quyền lập PO dùng nguồn giá này. Một Quản lý kho khác có quyền duyệt PO cấp chuỗi xác nhận trước khi phát hành. Giá ngoài mức hiệu lực bị chặn tới khi có chứng từ và Quản lý chuỗi có quyền mua hàng, khác người lập, duyệt ngoại lệ. Giá/SKU/số lượng của đơn mua bị khóa sau khi duyệt và người nhận không thể sửa. |
+| D-20 | Mỗi lô nhận tại kho trung tâm phải có checklist QC điện tử: đối chiếu SKU, số lượng, bao bì/niêm phong, mã lô và hạn sử dụng; lưu ảnh hoặc kết quả quét mã khi áp dụng. Hệ thống so sánh hạn sử dụng còn lại với ngưỡng tối thiểu cấu hình theo SKU/nhóm hàng. Quản lý kho có quyền QC tại điểm nhận được giải phóng lô đạt checklist và ngưỡng. Lô dưới ngưỡng phải cách ly và chỉ được giải phóng khi có ngoại lệ kèm lý do do Quản lý có phạm vi kho trung tâm duyệt; người tạo yêu cầu không được tự duyệt. Yêu cầu, lý do, người yêu cầu/người duyệt, quyết định và thời điểm phải được ghi nhật ký kiểm toán. Checklist thiếu hoặc không đạt thì không thể giải phóng lô. Tách người nhận hàng với QC khi có thể. Kiểm nghiệm phòng thí nghiệm ngoài MVP; giá trị ngưỡng cụ thể và tiêu chí QC chi tiết được chốt ở thiết kế chi tiết. |
 | D-21 | Quy tắc vùng phục vụ giao hàng ngừng áp dụng từ v0.74. |
 | D-22 | Trạng thái giao vận đơn khách ngừng áp dụng từ v0.74. |
 | D-23 | Tồn giảm đúng một lần khi hoàn tất bán. Kho chỉ nhập lại hàng trả sau thực nhận và kiểm tra. Bán hàng ghi nhận hoàn tiền thủ công. |
@@ -398,17 +412,18 @@ Chiến lược dữ liệu, nguồn công khai dự kiến, dữ liệu mô ph�
 | D-42 | AI dự báo nhu cầu SKU–cửa hàng–ngày. Gợi ý bổ sung dùng quy tắc nghiệp vụ có thể giải thích. |
 | D-43 | Các khu nội bộ được tách theo chức năng và dùng quyền theo hồ sơ, thao tác và điểm phụ trách. Quản trị viên cấp/thu hồi quyền có audit. |
 | D-44 | Trang tổng quan Admin chỉ đọc số liệu kho, kết quả bán hàng/doanh thu khi có công thức được chốt, tình trạng tài khoản, số việc chờ và lịch sử sự kiện quan trọng trong phạm vi được phép; có thể dẫn tới hồ sơ nghiệp vụ tương ứng. Quản trị viên quản lý tài khoản và phân quyền ở mục riêng trong Admin Panel. Xử lý giao dịch bán tại quầy, giao dịch tồn, PO, QC, điều chuyển và các phê duyệt tương ứng nằm trong khu Bán hàng hoặc Kho; vị trí giao diện không đổi chủ sở hữu dữ liệu, thẩm quyền, phạm vi hoặc quy tắc audit. Chỉ tiêu tài chính nếu hiển thị phải có nguồn/công thức được xác định ở thiết kế; không suy diễn lợi nhuận ròng. |
+| D-45 | Bán hàng, Kho và Phân tích giữ ba cơ sở dữ liệu riêng. POS gọi Kho đồng bộ để xuất toàn giỏ rồi lưu hóa đơn. Mốc nghiệm thu dùng chống ghi lặp, thử lại cùng mã và đối soát có audit khi mất giỏ hoặc không thể thử lại. Phân tích đọc dữ liệu nguồn ngoài bước hoàn tất. |
 
 ## 18. Nội dung đang chờ quyết định và việc cần làm ở giai đoạn thiết kế
 
 ### 18.1. Đang chờ nhóm/giảng viên chốt
 
-- **Bán tại quầy:** nhóm thống nhất trường cần ghi khi nhân viên xác nhận chuyển khoản, quy trình đối soát nếu đã nhận tiền mà giao dịch chưa hoàn tất, và thẩm quyền/điều kiện chấp thuận trả hàng.
+- **Bán tại quầy:** nhóm thống nhất các trường chứng từ khi nhân viên xác nhận chuyển khoản và thẩm quyền/điều kiện chấp thuận trả hàng. Cách thử lại và đối soát lỗi sau khi ghi xuất thực hiện theo mục 8.2 và 13.1.
 - **Ghi chú hoàn tiền:** nhóm chốt nội dung và việc bắt buộc ghi chú khi cập nhật trạng thái. Tham chiếu FR-22.
 
 ### 18.2. Công việc ở giai đoạn thiết kế/tích hợp
 
-- Cụ thể hóa hợp đồng hoàn tất bán dùng chung giao dịch với Kho, xử lý gửi lại và các kiểm thử cạnh tranh tồn. Đồng bộ bộ dữ liệu trình diễn theo cửa hàng.
+- Cấu hình và kiểm tra ánh xạ, quyền tích hợp theo điểm và bộ dữ liệu trình diễn trên môi trường đích. Chạy bộ ca POS–Kho ở [thiết kế 17](../design/17-sales-inventory-order-contract.md), gồm cạnh tranh tồn, thử lại và đối soát ngoại lệ.
 - Chốt trường hồ sơ bắt buộc và kiểm tra dữ liệu; ánh xạ hồ sơ quyền, thao tác duyệt và phạm vi điểm vào các khu nội bộ theo D-44 đã được ghi tại mục 4.3, FR-10, FR-13–14, FR-22, FR-24–25, D-18–D-20, D-38, D-40 và D-43. Thiết lập tài khoản/người dùng và điểm thực tế là cấu hình triển khai. Công thức, nguồn và cách gọi chỉ số doanh thu nếu đưa lên trang tổng quan Admin cần được cụ thể hóa từ dữ liệu Bán hàng, không coi là lợi nhuận ròng. Giá trị ngưỡng hạn sử dụng, tiêu chí checklist QC và cách tham chiếu chứng từ nhà cung cấp vẫn là công việc thiết kế.
 - Kiểm tra điều khoản, trường dữ liệu và độ dài lịch sử của nguồn công khai dự kiến trước khi sử dụng. Nếu nguồn không phù hợp, chọn nguồn công khai khác theo phương án kết hợp đã chốt; đánh dấu riêng dữ liệu mô phỏng.
 - Cụ thể hóa API/sự kiện, xác thực, định dạng thời gian và ánh xạ điểm bán–kho theo ranh giới tại mục 6.
@@ -492,3 +507,5 @@ Chiến lược dữ liệu, nguồn công khai dự kiến, dữ liệu mô ph�
 | 0.72 | Chốt ánh xạ năm hồ sơ quyền nội bộ và phạm vi theo tài khoản; gán/thu hồi quyền do Quản trị viên thực hiện và có audit. Làm rõ thẩm quyền duyệt đề xuất, PO, ngoại lệ giá, giải phóng QC đạt chuẩn, ngoại lệ hạn dùng, hủy đơn và phạm vi xem audit; cập nhật mục 4.3, FR-10/13/14/22/24/25, D-18/19/20/38/40/43 và mục 18.2. |
 | 0.73 | Tách trang tổng quan Admin khỏi khu vận hành Bán hàng/Kho; giữ quản lý tài khoản/phân quyền ở mục riêng của Admin và đặt phê duyệt cạnh hồ sơ nghiệp vụ. Giữ nguyên quyền, phạm vi, tách người lập/người duyệt và audit; cập nhật FR-18/19/22/25, D-01/03/23/26/43, thêm D-44 và đồng bộ nghiệm thu. |
 | 0.74 | Đổi MVP sang web nội bộ bán tại quầy. Khách nhận tại chỗ, nhân viên ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra, bán khách lẻ không cần hồ sơ. Bỏ website khách và luồng giao hàng. Đồng bộ xuất tồn, hàng trả và dữ liệu dự báo. Phân tích có web nội bộ riêng đọc dữ liệu Bán hàng và Kho theo hợp đồng. |
+| 0.75 | Rút gọn hồ sơ Web Kho thành Quản trị, Quản lý kho và Nhân viên kho. Thêm phạm vi toàn bộ hoặc theo điểm, tách tra cứu danh mục khỏi quyền tồn và giữ các kiểm soát phê duyệt. Bảo toàn hợp đồng xác thực liên phân hệ. |
+| 0.76 | Giữ ba cơ sở dữ liệu riêng. Đồng bộ FR-07, quy tắc hoàn tất bán, tiêu chí nghiệm thu, hợp đồng HTTP, thử lại và đối soát khi Kho đã xuất nhưng POS chưa có hóa đơn theo D-45. |

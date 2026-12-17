@@ -4,6 +4,8 @@
 
 Đặc tả v0.74 và thiết kế 17 đã vào `main` qua PR #43. Worktree triển khai này tách từ `main` tại `8eb1a0f` và đã đồng bộ với `main` sau PR #41 và #43. PR #41 đưa luồng đề xuất điều chuyển theo dự báo vào `main`.
 
+Hợp đồng hiện hành theo đặc tả v0.76 dùng ba cơ sở dữ liệu riêng. Phần dưới mô tả ranh giới kỹ thuật của Kho. Xem [hợp đồng tương thích và nghiệm thu POS–Kho](POS_WAREHOUSE_CONTRACT.md) để cấu hình và kiểm tra POS `f1082a9` với Kho v0.75.
+
 | Mảng Kho hiện có | Phạm vi thay đổi |
 |---|---|
 | Nhà cung cấp, bảng giá, PO, nhận hàng, QC | Tiếp tục vận hành. Nhà cung cấp vẫn giao vào kho trung tâm. |
@@ -16,15 +18,15 @@
 
 ## Bán hàng gọi Kho
 
-### Luồng đồng bộ trong cùng PostgreSQL
+### Luồng HTTP và ghi xuất trong Kho
 
-Bán hàng xác thực nhân viên và khóa giao dịch nháp. Gọi `inventory.counter_sales.issue_counter_sale` trong cùng giao dịch PostgreSQL với việc lưu hoàn tất bán. Phát sự kiện bán hoàn tất sau commit. Nếu Kho báo thiếu hoặc ghi thất bại, rollback cả giao dịch. Phía Kho cấp `inventory.counter_sale.issue` cho hồ sơ Vận hành tại điểm cùng phạm vi điểm. Tác nhân phải là tài khoản đang hoạt động. Cơ chế gán quyền mới trên màn quản trị dùng chung cần người phụ trách tích hợp thao tác.
+Bán hàng xác thực nhân viên và gọi API xuất kho đồng bộ. Kho chạy `inventory.counter_sales.issue_counter_sale` trong giao dịch của Kho và trả xác nhận sau khi ghi toàn giỏ. POS lưu hóa đơn trong giao dịch của Bán hàng sau xác nhận. Tài khoản tích hợp đang hoạt động cần được cấp `inventory.counter_sale.issue` và `inventory.counter_return.open` theo các điểm cụ thể qua phân quyền Kho v0.75.
 
 Tham số gồm `event_id`, `sale_ref` duy nhất trong nguồn Bán hàng, `store_code`, `stock_location_code` và danh sách `line_ref`, `sku`, `quantity` theo đơn vị cơ sở. Lượng gửi là chuỗi thập phân. Kiểm tra khả dụng là ảnh xem trước. Khi xuất, Kho khóa số dư theo thứ tự khóa chính, chọn lô FEFO và kiểm tra đủ giỏ trước khi ghi. Tồn đang giữ, tồn cách ly và lô quá hạn không dùng để bán. Kết quả chứa dòng, lô, lượng và mã giao dịch để đối soát.
 
 ### HTTP và đối soát
 
-Bộ tuyến thuộc Kho `inventory.counter_integration_urls` dự kiến gắn dưới `/api/inventory/counter/`. **Cả bốn đường dẫn bên dưới chỉ được đăng ký và gọi trong URLConf kiểm thử.** URLConf chung hiện chưa gắn. Đường dẫn `/api/inventory/delivery-returns/` đã đăng ký trong web hiện tại và UI Kho dùng để xem, nhận trả và tra cứu lịch sử. Xác thực kiểm thử dùng phiên Django và CSRF. Xác thực liên web chính thức và kết nối với hai web thật còn chờ tích hợp.
+Bộ tuyến Kho `inventory.counter_integration_urls` đã gắn dưới `/api/inventory/counter/` trong URLConf chuẩn. POS dùng phiên Django và CSRF. Đường dẫn `/api/inventory/delivery-returns/` phục vụ giao diện xem, nhận và tra cứu hàng trả của Kho. Việc cấp quyền và ánh xạ tại môi trường đích thuộc cấu hình triển khai.
 
 Các tuyến `counter/` trả HTTP 200 khi thành công, kể cả khi phát lại kết quả đã ghi. Thao tác thực nhận qua đường dẫn vận hành `delivery-returns/` trả HTTP 201. Trang dự báo Kho đang dùng đường dẫn đã gắn `GET /api/inventory/demand-forecasts/`.
 
@@ -73,7 +75,7 @@ Giữ nguyên `event_id` và nội dung cho cùng thao tác. `sale_ref` và `ret
 | `409`, `insufficient_stock` | Không có xuất tồn một phần. Sau đối soát và khi số dư phù hợp, có thể thử lại yêu cầu. |
 | Timeout, `5xx` hoặc mất kết nối | Coi kết quả là chưa rõ. Đọc lại `GET issues/` hoặc lịch sử nhận trả. Gửi lại bằng đúng mã và nội dung nếu cần. |
 
-Nếu hai web gọi qua HTTP hoặc dùng hai máy chủ dữ liệu, `POST issues/` riêng lẻ chỉ nguyên tử trong Kho. Trước khi bật cho vận hành, Bán hàng và Kho cần thống nhất trạng thái đồng bộ chờ/xác nhận, cách lưu lệnh cần gửi lại và quy trình đối soát khi một bên mất phản hồi. Bán hàng chỉ công bố giao dịch hoàn tất sau khi đối chiếu được kết quả xuất. Khi đã thu tiền ngoài hệ thống mà xuất thất bại, phía Bán hàng chịu trách nhiệm đối soát tiền đã nhận. Chưa kiểm chứng cơ chế này với Web Bán hàng.
+`POST issues/` ghi toàn giỏ và kết quả chống lặp trong giao dịch của Kho. Khi POS chưa rõ kết quả hoặc lỗi lúc lưu hóa đơn, dùng **Kiểm tra và thử lại** trên giỏ cũ với cùng mã và nội dung. Nếu mất giỏ, tra mã tại **Kho → Lịch sử giao dịch**, đối chiếu với POS và lưu ghi chú **Cần đối soát** theo quyền. Bán hàng chịu trách nhiệm đối soát tiền đã nhận. Lượt thử trên bản sao đã xác nhận các ca này với POS nguyên bản `f1082a9`.
 
 ## Hàng trả tại quầy
 
@@ -92,7 +94,7 @@ POST vào đường dẫn vận hành Kho dùng `{action, event_id, data}`. Mọ
 | `receive_counter` | Vận hành tại điểm. Gửi `reason` và `portions` như hợp đồng thực nhận. Với phần đã xác minh, gửi thêm `discrepancy_ref` cùng đúng dòng, lô và lượng xác minh. | Dùng checklist hiện có. Đạt vào khả dụng. Đúng SKU/lượng/lô nhưng không đạt chất lượng vào cách ly. Một phần xác minh chỉ được nhận một lần. |
 | `close_shortage` | Quản lý cùng điểm gửi `line_ref`, toàn bộ `quantity` còn chờ đã xem và `reason`. Hoàn tất QC phần đã xác minh trên dòng trước khi đóng. | `SHORTAGE_CLOSED`. Ghi lượng thực nhận, lượng đóng, người duyệt và thời điểm. Sổ tồn giữ nguyên. |
 
-`GET counter/returns/` cung cấp `lines[]` với `line_ref`, `expected`, `received`, `pending`, `available_received`, `quarantined_received`, `closed_shortage`, `closed_at` và `closure_event_id`. Ví dụ một dòng sau đối soát có `{"line_ref":"1","expected":"3","received":"2","pending":"0","available_received":"2","quarantined_received":"0","closed_shortage":"1","closed_at":"2026-12-07T01:30:00+00:00","closure_event_id":"close-104-1"}`. Lượng khả dụng và cách ly trên phản hồi là kết quả ghi nhận tại thời điểm nhận. HTTP liên web chưa được bật. Đóng thiếu giữ nguyên hạn mức đã cấp, chưa hỗ trợ mở lại lượng đã đóng. Bán hàng cần hợp đồng xác nhận quyền trả còn lại và tình trạng hoàn tiền trước khi hỗ trợ hồ sơ mới cho lượng này. Kho không thực hiện hoàn tiền.
+`GET counter/returns/` cung cấp `lines[]` với `line_ref`, `expected`, `received`, `pending`, `available_received`, `quarantined_received`, `closed_shortage`, `closed_at` và `closure_event_id`. Ví dụ một dòng sau đối soát có `{"line_ref":"1","expected":"3","received":"2","pending":"0","available_received":"2","quarantined_received":"0","closed_shortage":"1","closed_at":"2026-12-07T01:30:00+00:00","closure_event_id":"close-104-1"}`. Lượng khả dụng và cách ly trên phản hồi là kết quả ghi nhận tại thời điểm nhận. Đóng thiếu giữ nguyên hạn mức đã cấp, chưa hỗ trợ mở lại lượng đã đóng. Bán hàng cần hợp đồng xác nhận quyền trả còn lại và tình trạng hoàn tiền trước khi hỗ trợ hồ sơ mới cho lượng này. Bán hàng thực hiện hoàn tiền.
 
 ## Nguồn dự báo vận hành
 

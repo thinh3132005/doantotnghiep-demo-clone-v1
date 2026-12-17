@@ -14,9 +14,9 @@ Tài liệu chuyển các yêu cầu đã chốt thành ranh giới trách nhi�
 2. **Chủ sở hữu duy nhất khi ghi:** Bán hàng yêu cầu Kho xuất giỏ khi hoàn tất. Kho phản hồi kết quả xuất và kiểm tra hàng trả.
 3. **Mã và đơn vị dùng chung:** Các phân hệ tham chiếu cùng SKU, điểm tồn, mã sự kiện; lượng liên phân hệ dùng đơn vị cơ sở của SKU. (FR-01, mục 6, mục 13.5, D-07, D-17.)
 4. **Tách dữ liệu:** Bán hàng quản lý giao dịch, thanh toán và hoàn tiền. Kho quản lý số dư và lô.
-5. **Bảo toàn kết quả:** Hoàn tất bán và xuất toàn bộ giỏ tại một điểm trong cùng giao dịch cơ sở dữ liệu. Dùng mã thao tác chống lặp.
+5. **Bảo toàn kết quả** Kho ghi xuất toàn giỏ trong cơ sở dữ liệu Kho. POS chỉ báo hoàn tất sau xác nhận xuất và lưu hóa đơn. Dùng mã thao tác chống lặp và đối soát trường hợp lỗi sau lần xuất.
 6. **Giao diện nội bộ:** Ba web phục vụ Bán hàng tại quầy, Quản lý kho và Phân tích. Admin Panel là chức năng quản trị dùng chung theo quyền.
-7. **Ranh giới logic:** Cách tách tiến trình, backend và cơ sở dữ liệu được chốt khi thiết kế tích hợp. Stack và bố trí khung hiện tại ở thiết kế 07. Giao thức API/sự kiện chi tiết tiếp tục theo các hợp đồng tích hợp. (Mục 1, mục 13.5, mục 18.2.)
+7. **Ranh giới logic** Mỗi phân hệ giữ cơ sở dữ liệu riêng. POS gọi Kho qua HTTP theo thiết kế 17. Stack và bố trí khung hiện tại ở thiết kế 07. (Mục 13.5, mục 18.2, D-45.)
 
 ## 2. Kiến trúc tổng thể ở mức logic
 
@@ -121,7 +121,7 @@ Căn cứ: mục 6, mục 13.1–13.5, FR-01, FR-04, FR-07–14, FR-18–24, D-0
 ### 5.1. Bán tại quầy
 
 1. Nhân viên lập giỏ tại cửa hàng được cấp quyền. Bán hàng tra cứu tồn tại điểm ánh xạ.
-2. Nhân viên ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra. Kho kiểm tra lại và xuất đủ theo FEFO trong cùng giao dịch với hoàn tất bán.
+2. Nhân viên ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra. POS gọi Kho kiểm tra lại và xuất đủ theo FEFO, rồi lưu hóa đơn sau khi Kho xác nhận.
 3. Khi hoàn tất thành công, khách nhận hàng tại quầy. Kết quả gắn mã giao dịch và mã thao tác để chống ghi lặp.
 
 ### 5.2. Trả hàng tại cửa hàng
@@ -163,17 +163,17 @@ Nhân viên có quyền hủy nháp. Sau khi giao dịch đã hoàn tất, xử 
 
 ### 7.1. Quyết định đã chốt được kế thừa
 - MVP là web nội bộ. Nhân viên ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra, khách nhận hàng tại quầy.
-- Một giao dịch dùng một điểm tồn. Kho xuất theo FEFO trong cùng giao dịch cơ sở dữ liệu với bước hoàn tất bán.
+- Một giao dịch dùng một điểm tồn. Kho xuất toàn giỏ theo FEFO trong một giao dịch của Kho. POS lưu hóa đơn sau khi nhận xác nhận xuất.
 - AI chỉ dự báo SKU–cửa hàng–ngày; bổ sung là quy tắc giải thích được, cần người duyệt. Dữ liệu bán công khai dùng huấn luyện/đánh giá, dữ liệu vận hành thiếu mô phỏng và gắn nhãn. (FR-08–10, mục 10–12, D-37, D-42.)
 - Audit cho thao tác quan trọng, lượng liên phân hệ theo đơn vị cơ sở. Phân tích chỉ đọc.
 
 ### 7.2. Cần xác nhận hoặc hoàn thiện
 
-- **Thanh toán và đối soát:** chốt trường xác nhận chuyển khoản và cách xử lý khoản đã nhận khi lỗi hoàn tất bán.
+- **Thanh toán và đối soát** Hoàn thiện trường chứng từ chuyển khoản. Cách xử lý lỗi sau xuất và trách nhiệm kiểm tra khoản đã nhận theo thiết kế 17.
 - **Hàng trả:** chốt thẩm quyền, điều kiện chấp thuận và nội dung ghi chú hoàn tiền.
 6. **Checklist QC:** giữ nguyên FR-14, mục 8.1, D-20; nhóm cần xác nhận trường bắt buộc, bằng chứng “khi áp dụng”, cách đánh giá tình trạng nhìn thấy được và áp ngưỡng hạn theo SKU/nhóm. **[CẦN XÁC NHẬN]** (FR-14, mục 8.1, D-20, D-39, mục 18.2.)
 7. **Phân quyền:** hồ sơ quyền, phạm vi điểm và thẩm quyền duyệt đã được chốt tại `03-access-control-and-qc-design.md` và đồng bộ vào đặc tả 0.72. Phân công tài khoản nhân sự thực tế và cấu hình/xác thực còn thuộc thiết kế triển khai. (FR-02, FR-12–14, FR-24–25, mục 14, mục 18.2, D-18–D-20, D-38, D-40, D-43.)
-- **Hợp đồng:** hoàn thiện giao dịch nguyên tử, kiểm thử cạnh tranh tồn và gửi lại theo thiết kế 17.
+- **Hợp đồng** Kiểm tra xuất toàn giỏ, cạnh tranh tồn, gửi lại và đối soát theo thiết kế 17.
 - **Ánh xạ:** cấu hình cửa hàng với điểm tồn theo thiết kế 15.
 12. **Bộ dữ liệu:** xác minh điều khoản, trường, lịch sử và khả năng đánh giá 30 ngày; chọn nguồn công khai khác nếu không phù hợp, giữ nguyên phương án kết hợp và nhãn dữ liệu mô phỏng. **[THIẾT KẾ CHI TIẾT]** (mục 10.1, mục 12.1, mục 15.1, D-37, mục 18.2.)
 13. **Mô hình dự báo:** lập baseline sau khảo sát rồi mới chọn mô hình. **[THIẾT KẾ CHI TIẾT]** (mục 10.3, D-37, D-42, mục 18.2.)

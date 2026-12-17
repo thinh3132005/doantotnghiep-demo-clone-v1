@@ -37,7 +37,8 @@ Căn cứ: FR-01, FR-04, FR-07, FR-16–17, FR-22–24, mục 6, mục 13.1–13
 
 ### 1.3. Phản hồi và lỗi ở mức logic
 
-- **Đã xuất đủ:** Kho ghi kết quả xuất toàn bộ giỏ trong giao dịch hoàn tất bán.
+- **Đã xuất đủ.** Kho ghi kết quả xuất toàn bộ giỏ trong giao dịch của Kho. POS lưu hóa đơn sau xác nhận.
+- **Chưa rõ kết quả.** Giữ mã và nội dung để gửi lại. Nếu Kho đã xuất mà POS chưa có hóa đơn và không thể gửi lại, chuyển đối soát theo thiết kế 17.
 - **Không thể hoàn tất:** thiếu ít nhất một dòng, điểm không hợp lệ hoặc yêu cầu không thể xử lý. Không ghi xuất một phần.
 - **Đã xử lý trước đó:** mã sự kiện đã được áp dụng; không lặp tác động tồn.
 - **Xung đột cần xử lý:** số lượng/trạng thái không khớp với sổ nguồn; không âm thầm sửa số dư, phải phát hiện và đưa vào xử lý có truy vết.
@@ -53,12 +54,13 @@ Tên dưới đây mô tả nghiệp vụ bằng ngôn ngữ đặc tả. Nhóm 
 | Trạng thái | Ý nghĩa |
 |---|---|
 | Nháp | Nhân viên đang lập hoặc chỉnh giỏ. Chưa phát sinh xuất tồn hay doanh số |
-| Hoàn tất | Nhân viên đã ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra. Kho đã xuất toàn bộ giỏ tại điểm bán |
+| Chưa rõ kết quả | Lượt hoàn tất bị gián đoạn. Giữ nguyên mã và nội dung để thử lại hoặc tra cứu đối soát. Trạng thái này mô tả tình huống xử lý tại quầy |
+| Hoàn tất | Nhân viên đã ghi nhận tiền mặt hoặc chuyển khoản đã kiểm tra. Kho đã xuất toàn bộ giỏ tại điểm bán và POS đã lưu hóa đơn |
 | Hủy nháp | Người có quyền hủy giỏ trước khi hoàn tất. Không ghi xuất tồn |
 
 ### 2.2. Tồn khi bán và trả
 
-Kiểm tra tồn hiển thị chỉ là dữ liệu tham khảo. Hoàn tất khóa và kiểm tra lại phần tồn đủ điều kiện, xuất đúng một lần theo FEFO. Thiếu một dòng thì cả giao dịch thất bại. Hàng trả chờ nhận chưa tăng tồn. Chỉ khi thực nhận và kiểm tra mới phân vào khả dụng hoặc cách ly.
+Tồn hiển thị dùng để tra trước khi bán. Kho khóa và kiểm tra lại tồn đủ điều kiện, xuất đúng một lần theo FEFO. Thiếu một dòng thì Kho từ chối xuất toàn giỏ. Ca đã xuất nhưng chưa có hóa đơn xử lý theo thiết kế 17. Hàng trả chờ nhận chưa tăng tồn. Chỉ khi thực nhận và kiểm tra mới phân vào khả dụng hoặc cách ly.
 
 ### 2.3. Điều chuyển, mua hàng và QC
 
@@ -80,7 +82,7 @@ Hồ sơ trả gắn với giao dịch/dòng bán gốc. Bán hàng ghi nhận t
 | Lệnh/kết quả | Dữ liệu tối thiểu | Kiểm soát |
 |---|---|---|
 | Tra cứu khả dụng | Cửa hàng, SKU, lượng | Kiểm tra phạm vi. Chỉ dùng để xem trước |
-| Hoàn tất và xuất toàn giỏ | Mã thao tác, mã giao dịch/dòng, cửa hàng, điểm tồn, SKU, lượng cơ sở | Cùng giao dịch PostgreSQL, kiểm tra ánh xạ, chống lặp và xuất FEFO toàn giỏ |
+| Hoàn tất và xuất toàn giỏ | Mã thao tác, mã giao dịch/dòng, cửa hàng, điểm tồn, SKU, lượng cơ sở | Kiểm tra ánh xạ, chống lặp, xuất FEFO toàn giỏ ở Kho và lưu hóa đơn ở POS sau xác nhận |
 | Yêu cầu trả / kết quả | Mã yêu cầu, mã giao dịch/dòng gốc, SKU, lượng, điểm, kết quả thực nhận | Kho chỉ ghi sổ khi thực nhận và kiểm tra. Bán hàng xử lý phần hoàn tiền |
 
 Chi tiết tại [thiết kế 17](17-sales-inventory-order-contract.md).
@@ -113,7 +115,7 @@ Các sự kiện kiểm toán phải chỉ được bổ sung qua ứng dụng; 
 
 | Hợp đồng hoặc trạng thái | Nguồn trong tài liệu | Truy vết đặc tả |
 |---|---|---|
-| Hoàn tất bán, thanh toán, xuất nguyên tử và chống lặp | Mục 2.1–2.2, 3 | FR-07, FR-15–17, mục 8.2, 13.1 |
+| Hoàn tất bán, thanh toán, xuất đủ giỏ, chống lặp và đối soát | Mục 2.1–2.2, 3 | FR-07, FR-15–17, mục 8.2, 13.1 |
 | Hủy nháp, trả và hoàn tiền | Mục 2, 3 | FR-22, FR-24 |
 | Kết quả nhận hàng trả | Mục 2.2, 3 | FR-04, mục 8.2, mục 13.2, D-14–D-15 |
 | PO/QC/điều chuyển | Mục 2.3 | FR-06, FR-13–14, mục 8.1, mục 9, D-18–D-20 |
@@ -122,5 +124,5 @@ Các sự kiện kiểm toán phải chỉ được bổ sung qua ứng dụng; 
 
 ## 7. Điểm phụ thuộc và cần xác nhận
 
-- Chốt trường xác nhận chuyển khoản, đối soát khi đã nhận tiền nhưng lỗi hoàn tất, điều kiện/thẩm quyền chấp thuận trả và ghi chú hoàn tiền.
+- Chốt trường chứng từ chuyển khoản, điều kiện/thẩm quyền chấp thuận trả và ghi chú hoàn tiền. Đối soát khi lỗi hoàn tất theo thiết kế 17.
 - Cụ thể hóa mã lỗi, trường chống lặp, ánh xạ cửa hàng–điểm tồn, kiểm thử cạnh tranh và định nghĩa dữ liệu KPI.

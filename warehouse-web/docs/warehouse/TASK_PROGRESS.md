@@ -1,5 +1,10 @@
 # Tiến độ phân hệ Quản lý kho
 
+## Đặc tả v0.76 cho tích hợp POS–Kho (2026-12-17)
+
+- Cập nhật [đặc tả thống nhất](../specs/00-unified-specification.md), [thiết kế 17](../design/17-sales-inventory-order-contract.md) và [11 ca nghiệm thu](POS_WAREHOUSE_CONTRACT.md) theo mô hình ba cơ sở dữ liệu riêng. Chốt thử lại cùng mã khi POS chưa xác nhận và ghi nhận đối soát theo mã, điểm tồn khi giỏ POS không còn.
+- Lượt nghiệm thu trên bản sao trước khi công bố tài liệu đạt 11/11 với POS nguyên bản `f1082a9` và Web Kho v0.75 phát triển riêng. Kết quả thuộc cặp phiên bản đó. Mã POS, mã Kho và dữ liệu trong repository giữ nguyên ở nhánh tài liệu.
+
 ## Review Danh mục Web Kho giai đoạn 3 (2026-12-10)
 
 - Đối chiếu GitHub `main` tại `73d5fb4`. API chỉ đọc dữ liệu chuẩn, giới hạn 20 dòng/trang. Tra mã chính xác dùng biểu thức `LOWER` tương thích chỉ mục hiện có. Lịch sử dùng kiểm tra tồn tại bản ghi tại đúng điểm, giữ cả SKU từng có giao dịch tại điểm đã ngừng.
