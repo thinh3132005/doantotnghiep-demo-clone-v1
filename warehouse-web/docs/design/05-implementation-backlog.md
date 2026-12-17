@@ -1,7 +1,7 @@
 # 05 — Backlog triển khai theo phạm vi đã chốt
 
 **Trạng thái:** Bản phân rã logic để triển khai. Nhóm đã chốt stack và có khung dự án; xem `07-technology-decision-and-project-layout.md`. Hợp đồng/model SKU dùng chung đầu tiên ở `08-shared-sku-contract.md`.
-**Nguồn chuẩn:** [Đặc tả thống nhất v0.74](../specs/00-unified-specification.md).
+**Nguồn chuẩn** [Đặc tả thống nhất v0.76](../specs/00-unified-specification.md).
 
 Mục tiêu là triển khai các yêu cầu đã chốt mà không đợi quyết định còn mở. Các phần phụ thuộc được ghi rõ và phải để cấu hình/điểm nối cho tới khi nhóm hoặc giảng viên xác nhận; không tự tạo giá trị mặc định mang ý nghĩa nghiệp vụ.
 
@@ -25,7 +25,7 @@ Với chức năng có người dùng, chia đầu việc nhỏ theo lát BE/API
 | 1 | **Nền dữ liệu và quyền dùng chung** | SKU, đơn vị cơ sở, tài khoản nội bộ, quyền theo điểm và audit. | Cấu hình tài khoản và điểm. | FR-01–02, FR-24–25 |
 | 2 | **Sổ tồn và nghiệp vụ kho cốt lõi** | Tồn theo điểm/lô, giữ, xuất, cách ly, kiểm kê và điều chỉnh. | Dữ liệu lô và số dư. | FR-03–07 |
 | 3 | **Mua hàng, nhận hàng, QC và điều chuyển** | Giá theo bảng giá/hợp đồng hiệu lực; nhân viên Mua hàng lập PO, Quản lý có quyền duyệt; ngoại lệ giá có chứng từ và người khác duyệt; nhận tại kho trung tâm; QC trước khả dụng; Quản lý kho trung tâm duyệt ngoại lệ hạn dùng; điều chuyển cần duyệt và nhận hàng mới tăng tồn đích. | Giá trị ngưỡng hạn dùng; tiêu chí đạt/không đạt; chi tiết trường/bằng chứng checklist; loại và trường chứng từ; mã nhà cung cấp/SKU/PO. Không giải phóng lô chưa đủ tiêu chí. | FR-06, FR-09–10, FR-13–14, FR-24; mục 8.1, 9, 11, 14; D-04, D-06, D-18–D-20, D-38–D-39 |
-| 4 | **Bán tại quầy** | Nhân viên lập giỏ, ghi nhận tiền mặt/chuyển khoản đã kiểm tra và hoàn tất với xuất tồn nguyên tử. | Quyền tại điểm, trường xác nhận thanh toán và hợp đồng xuất. | FR-07, FR-15–18, FR-21 |
+| 4 | **Bán tại quầy** | Nhân viên lập giỏ, ghi nhận tiền mặt/chuyển khoản đã kiểm tra. POS lưu hóa đơn sau xác nhận xuất toàn giỏ, hỗ trợ gửi lại cùng mã và đối soát ca lỗi theo thiết kế 17. | Quyền, ánh xạ tại điểm và trường chứng từ thanh toán. | FR-07, FR-15–18, FR-21 |
 | 5 | **Hủy nháp, trả và hoàn tiền** | Hủy nháp, liên kết trả với giao dịch gốc, kiểm tra hàng thực nhận và ghi nhận hoàn tiền thủ công. | Điều kiện trả, thẩm quyền và ghi chú đối soát. | FR-04, FR-22, FR-24 |
 | 6 | **Web Phân tích và tích hợp dữ liệu** | Web nội bộ riêng. KPI từ dòng bán tại quầy hoàn tất và dữ liệu Kho. Kho cung cấp dự báo SKU–cửa hàng–ngày và đề xuất có giải thích. | Hợp đồng đọc, quyền, cách đồng bộ và đánh giá mô hình. | FR-08–11, FR-23 |
 

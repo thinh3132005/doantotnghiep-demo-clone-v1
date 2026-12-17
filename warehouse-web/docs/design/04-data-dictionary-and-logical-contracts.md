@@ -76,7 +76,7 @@ Tên thông điệp và thuộc tính dưới đây là nhãn khái niệm dùng
 | Lệnh/sự kiện logic | Hướng/chủ sở hữu | Dữ liệu nghiệp vụ tối thiểu | Kết quả và ràng buộc | Truy vết |
 |---|---|---|---|---|
 | Tra cứu khả dụng | Bán hàng → Kho | Cửa hàng/điểm, SKU, lượng. | Chỉ xem trước theo quyền. | FR-07, FR-15 |
-| Xuất toàn giỏ khi hoàn tất | Bán hàng → Kho | Mã thao tác, giao dịch/dòng, cửa hàng/điểm, SKU và lượng. | Kiểm tra lại toàn giỏ và ghi xuất FEFO cùng giao dịch cơ sở dữ liệu. | FR-07, FR-17, mục 13.1 |
+| Xuất toàn giỏ khi hoàn tất | Bán hàng → Kho | Mã thao tác, giao dịch/dòng, cửa hàng/điểm, SKU và lượng. | Kho kiểm tra toàn giỏ, ghi xuất FEFO và trả xác nhận để POS lưu hóa đơn. Mã bán dùng cho gửi lại và đối soát. | FR-07, FR-17, mục 13.1 |
 | Dòng bán hoàn tất | Bán hàng → Kho/Phân tích | Mã giao dịch/dòng, SKU, cửa hàng/điểm, lượng, thời điểm hoàn tất và giá trị nếu được phép. | Không bao gồm nháp/hủy nháp. | FR-08, FR-11, mục 13.3 |
 | Yêu cầu trả hàng đã chấp thuận | Bán hàng → Kho | Mã sự kiện; mã yêu cầu trả/đơn/dòng; SKU, điểm nhận, lượng dự kiến, thời điểm. | Tạo theo dõi hàng chờ nhận; không làm tăng tồn khi mới chấp thuận. | FR-04, mục 13.2; D-14 |
 | Kết quả kiểm tra hàng trả | Kho → Bán hàng | Mã sự kiện; mã yêu cầu trả; lượng thực nhận, lượng nhập khả dụng, lượng cách ly, kết quả và thời điểm. | Bán hàng cập nhật yêu cầu trả; Kho là nguồn chuẩn tồn; sự kiện lặp xử lý an toàn. | FR-04, mục 13.2; D-14–D-15, D-23 |
@@ -88,7 +88,7 @@ Tên thông điệp và thuộc tính dưới đây là nhãn khái niệm dùng
 
 - **Định danh:** mỗi dữ liệu tham chiếu liên phân hệ dùng mã chuẩn của chủ sở hữu; không tạo mã SKU/điểm tồn song song gây lệch. (FR-01, mục 6, D-07, D-17.)
 - **Số lượng:** dùng đơn vị cơ sở của SKU; đơn vị đo và lượng phải cùng quy tắc trước khi tính tồn/KPI. (FR-01, D-17.)
-- **All-or-nothing:** kiểm tra và xuất toàn bộ giỏ tại một điểm trong giao dịch hoàn tất.
+- **Xuất toàn giỏ.** Kho kiểm tra và xuất toàn bộ giỏ tại một điểm trong giao dịch riêng của Kho. POS chỉ báo hoàn tất sau xác nhận xuất và lưu hóa đơn.
 - **Trả hàng:** chỉ tăng tồn khi thực nhận và có kết quả kiểm tra.
 - **Bán hoàn tất:** nguồn dữ liệu dự báo và KPI là dòng bán tại quầy hoàn tất. Trả/hoàn tiền ghi riêng.
 - **Chống lặp:** cùng mã sự kiện không áp dụng tác động tồn lần thứ hai; kết quả yêu cầu phải tham chiếu được yêu cầu/sự kiện gốc. (FR-07, mục 8.2, mục 14, D-07, D-11.)

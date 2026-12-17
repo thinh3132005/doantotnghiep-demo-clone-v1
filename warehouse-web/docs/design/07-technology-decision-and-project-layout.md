@@ -39,8 +39,8 @@ Nhóm AI/Phân tích chịu trách nhiệm kỹ thuật cho pipeline dự báo; 
 
 ## 3. Cách lưu và trao đổi dữ liệu
 
-1. PostgreSQL là kho dữ liệu quan hệ chung của MVP. Mỗi phân hệ chỉ ghi các thực thể mình sở hữu theo `01-architecture-and-domain-model.md` và `04-data-dictionary-and-logical-contracts.md`; một cơ sở dữ liệu không cho phép bỏ qua ranh giới này. (Mục 6, 13; D-07.)
-2. Bán hàng và Kho hoàn tất bán và xuất toàn giỏ trong cùng giao dịch PostgreSQL. Kho sở hữu sổ tồn. Mã thao tác chống ghi lặp theo thiết kế 17.
+1. Bán hàng, Kho và Phân tích giữ ba cơ sở dữ liệu riêng. PostgreSQL là hệ quản trị của Web Kho trong khung hiện tại. Mỗi phân hệ ghi thực thể mình sở hữu theo thiết kế 01 và 04. (Mục 6, 13; D-07, D-45.)
+2. POS gọi Kho qua HTTP để xuất toàn giỏ. Kho ghi sổ trong giao dịch riêng. POS lưu hóa đơn sau xác nhận xuất và dùng mã thao tác để thử lại hoặc đối soát theo thiết kế 17.
 3. Kho và Phân tích đọc dòng bán tại quầy đã hoàn tất và dữ liệu trả riêng theo hợp đồng. Dự báo có mã SKU–cửa hàng–ngày và nguồn gốc dữ liệu/mô hình.
 4. Tệp đính kèm/bằng chứng nếu phát sinh được tham chiếu bằng metadata; nơi lưu tệp và chính sách truy cập sẽ xác định cùng checklist QC và môi trường triển khai. Không đặt ảnh hay dữ liệu huấn luyện lớn trực tiếp vào PostgreSQL theo mặc định. (FR-14; mục 8.1, 15, 18.2; D-20, D-37.)
 
