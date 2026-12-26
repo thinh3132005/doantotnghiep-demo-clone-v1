@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 from access_audit.models import StaffProfile
 from sales.models import Product, UnitOfMeasure
 
+from .qc import CONFIGURE, has_qc_action
 from .business_time import business_date
 from .location_catalog import assigned_points, read_text
 from .models import QCDecision, QCPolicyVersion, StockLedgerEntry, StockLocation, StockPosition, Supplier
@@ -71,6 +72,11 @@ def transfer_products(products, source):
 
 def product_scope(request, products, context):
     user = request.user
+    if context == "qc-policy":
+        central = StockLocation.objects.filter(is_central=True).first()
+        if central is None or not has_qc_action(user, CONFIGURE, central):
+            raise PermissionError("Không có quyền tra SKU để cấu hình QC.")
+        return products, None
     if context == "supplier-price":
         if not has_chain_purchase_action(user, StaffProfile.PURCHASING, CREATE_SUPPLIER_PRICE_ACTION):
             raise PermissionError("Không có quyền lập bảng giá.")

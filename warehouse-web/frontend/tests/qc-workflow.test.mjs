@@ -66,6 +66,11 @@ test('read and write transport use the existing QC endpoint and preserve server 
   const body = { location_code: 'CENTRAL', actions: [], criteria: [], policies: [], orders: [], lots: [], discrepancies: [], evidence: [], verifications: [], exceptions: [] }
   globalThis.fetch = async (url, options) => { assert.equal(url, '/api/inventory/qc/'); assert.equal(options.credentials, 'same-origin'); return new Response(JSON.stringify(body)) }
   assert.equal((await readQC()).lots.length, 0)
+  globalThis.fetch = async url => {
+    assert.equal(url, '/api/inventory/qc/?q=Kho+B%26B')
+    return new Response(JSON.stringify(body))
+  }
+  assert.equal((await readQC(undefined, 'Kho B&B')).lots.length, 0)
   globalThis.fetch = async () => new Response('{}')
   await assert.rejects(readQC(), /chưa hợp lệ/)
   globalThis.fetch = async (url, options) => {
@@ -84,4 +89,21 @@ test('overview distinguishes partial release, unresolved discrepancy and full re
   assert.equal(lotState(lot, { ...data, discrepancies: [{ lot_id: 6, resolved_by: null }] }), 'discrepancy')
   assert.equal(lotState({ ...lot, parts: [{ quantity: '4', status: 'RELEASED', checks: [] }] }, data), 'released')
   assert.equal(lotState({ ...lot, parts: [] }, data), 'waiting')
+})
+
+test('recount uses net quantity, never counts a superseded checklist as active', () => {
+  const lot = { lot_id: 1, received_quantity: '100', net_received: '99',
+    history: [{quantity:'100', status:'PENDING', checks:[{criterion:'SKU'}]}],
+    parts:[{quantity:'99', status:'PENDING', checks:[]}] }
+  const data = {criteria:['SKU'], discrepancies:[]}
+  assert.equal(unallocated(lot),'0')
+  assert.equal(lotState(lot,data),'checking')
+  assert.equal(lotState(lot,{...data, discrepancies:[{lot_id:1}]}),'discrepancy')
+  assert.equal(lotState({...lot,parts:[{quantity:'99',status:'RELEASED'}]},data),'released')
+  assert.equal(lotState({...lot,net_received:'0',parts:[]},data),'missing')
+})
+test('splitting present items changes neither physical allocation nor remaining release gate', () => {
+  const lot={received_quantity:'100',net_received:'100',parts:[{quantity:'99',status:'RELEASED'},{quantity:'1',status:'REJECTED'}]}
+  assert.equal(unallocated(lot),'0')
+  assert.equal(lotState(lot,{discrepancies:[],criteria:['SKU']}),'rejected')
 })

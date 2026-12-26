@@ -170,6 +170,10 @@ def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=Non
     if series is None:
         return {**result, 'status': 'MISSING_FORECAST'}
     report = series.run
+    # The purchase preview is labelled synthetic. Never substitute operational
+    # demand or fall back to an older simulation when that feed is selected.
+    if purchase_lead is not None and report.source_kind != 'synthetic':
+        return {**result, 'status': 'MISSING_FORECAST'}
     result['forecast'] = {'id': series.pk, 'run_id': report.pk, 'source': report.source,
                           'source_version': report.source_version, 'source_kind': report.source_kind,
                           'model_version': report.model_version, 'cutoff': report.cutoff.isoformat(),

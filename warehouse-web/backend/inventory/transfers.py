@@ -131,6 +131,8 @@ def _configure(actor, data, source):
 
 
 def _create(actor, data, source):
+    if 'source' in data and text(data['source'], 'Điểm xuất', 128).casefold() != source.code.casefold():
+        raise ValidationError('Tuyến hiện tại chỉ hỗ trợ xuất từ kho trung tâm.')
     destination = StockLocation.objects.filter(code__iexact=text(data.get('destination'), 'Điểm nhận', 128), store__isnull=False, is_central=False).first()
     if destination is None:
         raise ValidationError('Đích phải là điểm tồn cửa hàng đã ánh xạ.')
@@ -256,9 +258,22 @@ def _receive(actor, data, transfer):
     for row in rows:
         if not isinstance(row, dict):
             raise ValidationError('Dòng nhận không hợp lệ.')
-        allocation = allocations.get(int(row.get('allocation_id', 0)))
+        key = row.get('allocation_id')
+        if type(key) is not int and not (isinstance(key, str) and key.isascii() and key.isdecimal()):
+            raise ValidationError('Mã phân bổ không hợp lệ.')
+        if len(str(key)) > 19:
+            raise ValidationError('Mã phân bổ không hợp lệ.')
+        allocation = allocations.get(int(key))
         if allocation is None or allocation.pk in seen:
             raise ValidationError('Phân bổ không thuộc phiếu hoặc bị lặp.')
+        product = allocation.lot.product
+        expected = {'sku': product.sku, 'unit': product.base_unit.code, 'lot_id': allocation.lot_id,
+                    'lot_code': allocation.lot.supplier_lot_code,
+                    'expires_on': allocation.lot.expires_on.isoformat() if allocation.lot.expires_on else None}
+        scoped = 'store_code' in data or 'stock_location_code' in data
+        if any((scoped or key in row) and (key not in row or type(row[key]) is not type(value)
+                or row[key] != value) for key, value in expected.items()):
+            raise ValidationError('SKU, đơn vị, lô hoặc hạn không khớp phân bổ.')
         seen.add(allocation.pk)
         good = amount(row.get('good'), allocation.lot.product, zero=True)
         damaged = amount(row.get('damaged'), allocation.lot.product, zero=True)
@@ -330,6 +345,9 @@ def execute(*, actor, action, event_id, data):
     if action in ['configure','create']:
         require(actor, action, source)
     else:
+        if 'store_code' in data or 'stock_location_code' in data:
+            if action not in ('receive', 'issue') or type(data.get('transfer_id')) is not int or not 0 < data['transfer_id'] < 2**63:
+                raise ValidationError('Thao tác hoặc mã phiếu nhận không hợp lệ.')
         transfer = StockTransfer.objects.select_for_update(of=('self',)).select_related('source','destination').filter(pk=data.get('transfer_id'), source=source).first()
         if transfer is None:
             raise PermissionError('Không có phiếu trong phạm vi yêu cầu.')
@@ -348,6 +366,13 @@ def execute(*, actor, action, event_id, data):
             require(actor, 'dispatch', source)
         elif action in ['receive','issue']:
             require(actor, 'receive', transfer.destination)
+            if 'store_code' in data or 'stock_location_code' in data:
+                store = Store.objects.select_for_update().select_related('stock_location').filter(
+                    stock_location_id=transfer.destination_id, stock_location__is_active=True,
+                    stock_location__is_central=False).first()
+                if (not store or data.get('store_code') != store.code
+                        or data.get('stock_location_code') != store.stock_location.code):
+                    raise PermissionError('Cặp cửa hàng và điểm nhận không khớp phiếu.')
         elif action == 'resolve':
             require(actor, 'resolve', source)
             require(actor, 'resolve', transfer.destination)

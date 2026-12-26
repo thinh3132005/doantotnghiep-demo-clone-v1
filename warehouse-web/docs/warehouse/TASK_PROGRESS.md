@@ -1,5 +1,20 @@
 # Tiến độ phân hệ Quản lý kho
 
+## Bản thử kết nối Kho và kiểm đếm sau nhận trên main f1082a9
+
+- [Hợp đồng đọc và nhận](COUNTER_DISCOVERY.md). Hai GET mới mặc định tắt. Phiếu đến có phân bổ, ID phiếu nhận, lô, hạn, tổng nhận, cách ly và còn chờ. Lệnh nhận hiện có kiểm tra thêm cặp mã và định danh dòng khi có mã cửa hàng hoặc điểm. Gửi 3 nhận 2 còn 1, nhận trễ đợt hai hoàn tất, lặp đồng thời chỉ ghi một lần.
+- Nâng thử PostgreSQL 17 từ Inventory 0033 tới 0038. Giữ phân quyền nhóm, SKU chuẩn chỉ đọc, cập nhật số phiếu nhận tự động, QC và kiểm đếm. Không đưa quyền đăng ký và ĐVT nhập trực tiếp của bản độc lập sang máy chủ nhóm.
+- PostgreSQL 156/156 gồm hai ca kiểm tra host. Sau khi thay riêng nơi lưu tệp của fixture kiểm đếm, chạy lại 20/20 ca kiểm đếm và kết nối. Đăng nhập và CSRF trên SQLite thử đạt. Kiểm thử HTTP bán và trả trên loopback đạt 1/1. Giao diện 32/32, build đạt, 4 cảnh báo lint. Chưa kiểm trên dữ liệu cũ của nhóm, website POS thực hay VPS.
+- Cần chủ POS bổ sung hai màn đọc và thao tác nhận có ủy quyền. Chưa có nghiệp vụ rút sai lệch đã lập khi hàng tới trễ. Chưa phát hành.
+
+## Lịch sử bản ghép thử trước trên main f1082a9
+
+- [Hợp đồng tra cứu SKU và phiếu đến](COUNTER_DISCOVERY.md) bổ sung hai GET theo cặp cửa hàng và điểm. Giữ nguyên lệnh nhận, cơ chế chống lặp và quyền hiện có. Không đưa đăng ký SKU từ bản chạy riêng lên nhóm.
+- Kế thừa Danh mục, hồ sơ cửa hàng, đóng phần PO chưa nhận và inventory 0034–0037. Không thêm migration cho hai GET. FR-06 vẫn chỉ từ trung tâm đến điểm cửa hàng, chặn khai báo nguồn khác trung tâm.
+- Lượt đầu 107/108. Ca sai nguồn dự báo có sẵn trên main đã được sửa cho màn mua bổ sung giả lập theo REPLENISHMENT_DESIGN.md. Không dùng nguồn operational dưới nhãn giả lập.
+- Lượt cuối PostgreSQL thử riêng đạt 113/113 gồm 111 ca trong Kho và 2 ca kiểm tra tuyến ngoài cây mã. test_counter_discovery.py kiểm gửi 12, nhận 8 tốt và 1 cách ly, còn 3. Xác nhận lặp chỉ ghi 1 lần. Kiểm riêng qua đăng nhập và CSRF trên DB trong bộ nhớ đạt. Bài test_pos_warehouse.py qua HTTP đạt 1/1, frontend 16/16, build qua và lint có 4 cảnh báo. Chrome đã kiểm Danh mục ở lượt đầu.
+- Chưa triển khai, chưa nâng cấp DB có dữ liệu cũ của nhóm. POS chưa gọi hai GET và BI còn dùng lượng chứng từ thay cho phần đang về. Không coi đây là nghiệm thu ba hệ thống.
+
 ## Review Danh mục Web Kho giai đoạn 3 (2026-12-10)
 
 - Đối chiếu GitHub `main` tại `73d5fb4`. API chỉ đọc dữ liệu chuẩn, giới hạn 20 dòng/trang. Tra mã chính xác dùng biểu thức `LOWER` tương thích chỉ mục hiện có. Lịch sử dùng kiểm tra tồn tại bản ghi tại đúng điểm, giữ cả SKU từng có giao dịch tại điểm đã ngừng.

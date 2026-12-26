@@ -1,0 +1,23 @@
+.wh-day { min-width: 0; display: grid; align-content: start; gap: 6px; }
+.wh-day > label { font-size: 13px; font-weight: 600; color: #34495e; }
+.wh-day-control { position: relative; min-width: 0; }
+.wh-day--compact { min-width: 166px; }
+.wh-day .wh-day-control input[type=text] {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 40px 8px 10px;
+  min-height: 40px; border-radius: 7px; border: 1px solid #b6c6d3;
+  background: white; color: #172f46; font: inherit; font-variant-numeric: tabular-nums;
+}
+.wh-day .wh-day-control input[aria-invalid=true] { border-color: #b42318; }
+.wh-day .wh-day-control .wh-day-native {
+  position: absolute; left: 0; bottom: 0; width: 1px; min-width: 0; height: 1px;
+  min-height: 0; padding: 0; opacity: 0; pointer-events: none;
+}
+.wh-day .wh-day-control button {
+  position: absolute; inset: 2px 2px 2px auto; display: grid; place-items: center;
+  background: transparent; color: #1c4765; padding: 0; width: 36px; min-height: 0;
+  border: 0; border-radius: 6px; cursor: pointer;
+}
+.wh-day .wh-day-control button:hover { background: #e6f0f8; }
+.wh-day .wh-day-control :focus-visible { outline: 2px solid #24649a; outline-offset: 1px; }
+.wh-day .wh-day-control :disabled { opacity: .65; cursor: not-allowed; }
+.wh-day small.wh-day-error { color: #a1261e; }

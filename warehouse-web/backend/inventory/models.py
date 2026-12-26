@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import F, Q
 from django.db.models.functions import Lower
@@ -16,6 +17,12 @@ class StockLocation(models.Model):
     code = models.CharField(max_length=128)
     name = models.CharField(max_length=255)
     address = models.TextField(blank=True, default="")
+    contact_name = models.CharField(max_length=255, blank=True, default="")
+    contact_phone = models.CharField(max_length=64, blank=True, default="")
+    area_sqm = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
     is_central = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
 
@@ -30,6 +37,10 @@ class StockLocation(models.Model):
                 name="inventory_location_name_nonempty",
             ),
             models.UniqueConstraint(Lower("code"), name="inventory_location_code_ci_unique"),
+            models.CheckConstraint(
+                condition=Q(area_sqm__isnull=True) | Q(area_sqm__gt=0),
+                name="inventory_location_area_positive",
+            ),
             models.CheckConstraint(
                 condition=Q(is_central=False) | Q(is_active=True),
                 name="inventory_central_location_active",
@@ -90,6 +101,15 @@ class Store(models.Model):
 
     def __str__(self):
         return f"{self.code} -> {self.stock_location.code}"
+
+
+class StoreProfile(models.Model):
+    """Optional Warehouse directory data, independent of the stock point."""
+    store = models.OneToOneField(Store, primary_key=True, on_delete=models.CASCADE, related_name="profile")
+    name = models.CharField(max_length=255)
+    address = models.CharField(max_length=4000, blank=True)
+    contact_name = models.CharField(max_length=255, blank=True)
+    contact_phone = models.CharField(max_length=64, blank=True)
 
 
 class StockLot(models.Model):
@@ -470,6 +490,47 @@ class PurchaseOrderLine(models.Model):
         super().save(*args, **kwargs)
 
 
+class PurchaseOrderClosure(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Chờ quyết định"
+        APPROVED = "APPROVED", "Đã đóng"
+        REJECTED = "REJECTED", "Đã từ chối"
+
+    order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, related_name="closure_requests")
+    request_event = models.CharField(max_length=128)
+    evidence_reference = models.CharField(max_length=128)
+    request_reason = models.TextField()
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="requested_po_closures")
+    requested_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    decision_event = models.CharField(max_length=128, null=True)
+    decision_reason = models.TextField(blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="decided_po_closures")
+    decided_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["order", "request_event"], name="inventory_po_closure_request_event"),
+            models.UniqueConstraint(fields=["order", "decision_event"], name="inventory_po_closure_decision_event"),
+            models.UniqueConstraint(fields=["order"], condition=Q(status__in=("PENDING", "APPROVED")),
+                                    name="inventory_po_closure_active_unique"),
+            models.CheckConstraint(condition=(
+                Q(status="PENDING", decision_event__isnull=True, decided_by__isnull=True, decided_at__isnull=True)
+                | (Q(status__in=("APPROVED", "REJECTED"), decision_event__isnull=False, decided_by__isnull=False,
+                     decided_at__isnull=False) & ~Q(decided_by=F("requested_by")))
+            ), name="inventory_po_closure_decision_valid"),
+        ]
+
+
+class PurchaseOrderClosedLine(models.Model):
+    closure = models.ForeignKey(PurchaseOrderClosure, on_delete=models.PROTECT, related_name="closed_lines")
+    order_line = models.OneToOneField(PurchaseOrderLine, on_delete=models.PROTECT, related_name="closed_remainder")
+    quantity = SignedBaseQuantityField(max_digits=18, decimal_places=6)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="inventory_po_closed_qty_positive")]
+
+
 class PurchaseReceipt(models.Model):
     """One posted delivery against an approved PO at the central warehouse."""
 
@@ -824,3 +885,35 @@ from .replenishment_models import (  # noqa: E402,F401
     PurchaseReplenishmentPolicy, ReplenishmentProposal, ReplenishmentProposalDestination,
     ReplenishmentTransferDraft, StoreReplenishmentPolicy,
 )
+
+
+class QCPartRevision(models.Model):
+    """Append-only lineage. Only a shortage request has a subsequent decision."""
+    part = models.ForeignKey(QCPart, on_delete=models.PROTECT, related_name="revisions")
+    line = models.ForeignKey(PurchaseReceiptLine, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=10, choices=[("SHORTAGE", "Thiếu"), ("SPLIT", "Tách")])
+    quantity = SignedBaseQuantityField(max_digits=18, decimal_places=6)
+    evidence = models.OneToOneField(QCEvidence, null=True, on_delete=models.PROTECT)
+    discrepancy = models.OneToOneField(QCDiscrepancy, null=True, on_delete=models.PROTECT)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    requested_at = models.DateTimeField(auto_now_add=True)
+    reason = models.TextField()
+    approved = models.BooleanField(null=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+    decided_at = models.DateTimeField(null=True)
+    resolution = models.TextField(blank=True)
+    first = models.OneToOneField(QCPart, null=True, on_delete=models.PROTECT, related_name="+")
+    second = models.OneToOneField(QCPart, null=True, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["part"], condition=Q(approved=True) | Q(approved__isnull=True),
+                                    name="qc_one_live_revision"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="qc_revision_positive"),
+            models.CheckConstraint(condition=~Q(decided_by=F("requested_by")), name="qc_revision_independent"),
+            models.CheckConstraint(condition=(
+                Q(kind="SHORTAGE", evidence__isnull=False, discrepancy__isnull=False, second__isnull=True)
+                | Q(kind="SPLIT", evidence__isnull=True, discrepancy__isnull=True, approved=True,
+                    first__isnull=False, second__isnull=False)
+            ), name="qc_revision_shape"),
+        ]

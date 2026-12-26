@@ -2,6 +2,7 @@
 
 from django.core.exceptions import ValidationError
 from django.http import FileResponse
+from django.db.models import Q
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,17 +10,18 @@ from rest_framework.views import APIView
 
 from .models import (
     QCDecision, QCDiscrepancy, QCEvidence, QCEvidenceSettings, QCExpiryException,
-    QCLotVerification, QCPart, QCPolicyVersion, PurchaseOrder, PurchaseReceiptLine, StockLocation,
+    QCLotVerification, QCPart, QCPartRevision, QCPolicyVersion, PurchaseOrder, PurchaseReceiptLine, StockLocation,
     StockPosition,
 )
 from .qc import (
     APPROVE_EXCEPTION, CHECK, CONFIGURE, CRITERIA, RECORD_DISCREPANCY, RELEASE,
     RESOLVE_DISCREPANCY, VERIFY, _central, configure_evidence, create_part,
     create_policy, decide_expiry_exception, decide_lot_verification, decide_part,
-    effective_policy, has_qc_action, policy_payload, record_discrepancy,
+    effective_policy, effective_received, has_qc_action, policy_payload, record_discrepancy,
     request_expiry_exception, request_lot_verification, resolve_discrepancy,
     save_check, upload_evidence, set_evidence_retention,
 )
+from .qc_recount import revise
 from .receiving import can_receive_at
 
 
@@ -36,7 +38,7 @@ def _allowed_read(user, location):
                     RESOLVE_DISCREPANCY, APPROVE_EXCEPTION)))
 
 
-def _summary(user):
+def _summary(user, query=""):
     location = _central()
     if not _allowed_read(user, location):
         raise PermissionError("Không có quyền xem QC tại kho trung tâm.")
@@ -46,16 +48,26 @@ def _summary(user):
     rule = QCEvidenceSettings.objects.order_by("-id").first()
     receipt_lines = PurchaseReceiptLine.objects.filter(
         receipt__order__destination=location, lot__isnull=False
-    ).select_related("receipt__order", "lot__product", "order_line__product").order_by("-id")[:100]
+    ).select_related("receipt__order", "lot__product", "order_line__product").order_by("-id")
+    if query:
+        match = (Q(lot__product__sku__icontains=query) | Q(lot__product__name__icontains=query)
+                 | Q(lot__supplier_lot_code__icontains=query) | Q(receipt__code__icontains=query)
+                 | Q(receipt__order__code__icontains=query))
+        if query.isascii() and query.isdecimal() and len(query) <= 18:
+            match |= Q(lot_id=int(query))
+        receipt_lines = receipt_lines.filter(match)
     lots = []
-    for line in receipt_lines:
+    for line in receipt_lines[:100]:
         lot = line.lot
         position = StockPosition.objects.filter(location=location, lot=lot).first()
         policy = effective_policy(lot.product)
+        revisions = list(QCPartRevision.objects.filter(line=line).select_related("requested_by", "decided_by").order_by("id"))
+        replaced = {r.part_id for r in revisions if r.approved}
         parts = []
+        history = []
         for part in QCPart.objects.filter(lot=lot).select_related("created_by").order_by("id"):
             decision = QCDecision.objects.filter(part=part).first()
-            parts.append({
+            (history if part.pk in replaced else parts).append({
                 "id": part.pk, "quantity": str(part.quantity), "status": part.status,
                 "checks": [{"criterion": item.criterion, "result": item.result, "note": item.note,
                             "checked_by": item.checked_by.get_username()}
@@ -68,6 +80,15 @@ def _summary(user):
             "receipt_id": line.receipt_id, "receipt_code": line.receipt.code,
             "po_code": line.receipt.order.code, "document_quantity": str(line.document_quantity),
             "received_quantity": str(line.received_quantity),
+            "net_received": str(effective_received(line)),
+            "unit": lot.product.base_unit.name, "history": history,
+            "revisions": [{"id": r.pk, "part_id": r.part_id, "kind": r.kind, "amount": str(r.quantity),
+                           "first": r.first_id, "second": r.second_id, "approved": r.approved,
+                           "evidence_id": r.evidence_id, "reason": r.reason, "resolution": r.resolution,
+                           "author": r.requested_by.get_username(),
+                           "reviewer": r.decided_by.get_username() if r.decided_by_id else None,
+                           "can_review": r.requested_by_id != user.pk and RESOLVE_DISCREPANCY in actions}
+                          for r in revisions],
             "original_lot_code": line.original_supplier_lot_code,
             "original_expires_on": line.original_expires_on.isoformat() if line.original_expires_on else None,
             "effective_lot_code": lot.supplier_lot_code,
@@ -92,8 +113,8 @@ def _summary(user):
         "orders": [{"code": order.code, "supplier_code": order.supplier.code}
                    for order in PurchaseOrder.objects.filter(destination=location, status=PurchaseOrder.Status.APPROVED)
                    .select_related("supplier").order_by("-id")[:100]],
-        "lots": lots,
-        "discrepancies": [{"id": item.pk, "receipt_id": item.receipt_id,
+        "lots": lots, "matching_lots": receipt_lines.count(),
+        "discrepancies": [{"recount": hasattr(item, "qcpartrevision"), "id": item.pk, "receipt_id": item.receipt_id,
                            "receipt_code": item.receipt.code if item.receipt_id else None,
                            "po_code": item.order.code, "lot_id": item.lot_id, "part_id": item.part_id,
                            "kind": item.kind, "observed_sku": item.observed_sku,
@@ -103,7 +124,7 @@ def _summary(user):
                            "recorded_by": item.recorded_by.get_username(),
                            "resolved_by": item.resolved_by.get_username() if item.resolved_by_id else None,
                            "resolution": item.resolution} for item in discrepancies],
-        "evidence": [{"id": item.pk, "receipt_id": item.receipt_id, "order_id": item.order_id,
+        "evidence": [{"mine": item.uploaded_by_id == user.pk, "id": item.pk, "receipt_id": item.receipt_id, "order_id": item.order_id,
                       "lot_id": item.lot_id,
                       "part_id": item.part_id, "discrepancy_id": item.discrepancy_id,
                       "purpose": item.purpose, "name": item.original_name,
@@ -127,7 +148,10 @@ class QCView(APIView):
 
     def get(self, request):
         try:
-            response = Response(_summary(request.user))
+            query = request.query_params.get("q", "").strip()
+            if len(query) > 255:
+                raise ValidationError("Từ khóa tối đa 255 ký tự.")
+            response = Response(_summary(request.user, query))
         except (ValidationError, PermissionError) as error:
             return _error(error)
         response["Cache-Control"] = "no-store"
@@ -139,7 +163,9 @@ class QCView(APIView):
         data = request.data
         action = data.get("action")
         try:
-            if action == "configure_evidence":
+            if action in ("split_part", "request_shortage", "decide_shortage"):
+                item = revise(request.user, data)
+            elif action == "configure_evidence":
                 item = configure_evidence(actor=request.user, max_file_bytes=data.get("max_file_bytes"),
                                           retention_days=data.get("retention_days"),
                                           business_timezone=data.get("business_timezone"),

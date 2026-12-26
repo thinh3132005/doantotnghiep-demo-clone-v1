@@ -24,6 +24,7 @@ from inventory.qc_views import QCView, QCEvidenceView, QCEvidenceDownloadView
 from inventory.expiry_alerts import ExpiryAlertView
 from inventory.purchase_views import (
     PurchaseOrderApproveView,
+    PurchaseOrderClosureView,
     PurchaseOrderDetailView,
     PurchaseOrderPdfView,
     PurchaseOrderSendView,
@@ -80,6 +81,7 @@ urlpatterns = [
     path("api/inventory/purchase-orders/<str:code>/", PurchaseOrderDetailView.as_view(), name="inventory-purchase-order-detail"),
     path("api/inventory/purchase-orders/<str:code>/pdf/", PurchaseOrderPdfView.as_view(), name="inventory-purchase-order-pdf"),
     path("api/inventory/purchase-orders/<str:code>/approve/", PurchaseOrderApproveView.as_view(), name="inventory-purchase-order-approve"),
+    path("api/inventory/purchase-orders/<str:code>/closure/", PurchaseOrderClosureView.as_view(), name="inventory-purchase-order-closure"),
     path("api/inventory/purchase-orders/<str:code>/send/", PurchaseOrderSendView.as_view(), name="inventory-purchase-order-send"),
     path("api/inventory/purchase-orders/<str:code>/supplier-responses/", PurchaseOrderSupplierResponseView.as_view(), name="inventory-purchase-order-supplier-response"),
     path("api/inventory/suppliers/", SupplierListView.as_view(), name="inventory-suppliers"),

@@ -371,11 +371,11 @@ function WorkspaceLayout({ page, session, onSignOut, signingOut }: { page: Page;
         {page === 'expiry' && <ExpiryAlertsPage csrfToken={session.csrf_token} />}
         {page === 'catalogLocations' && <>
           <PageHeading eyebrow="DANH MỤC KHO" title="Kho & điểm tồn" description="Quản lý danh mục kho trung tâm và các điểm tồn nội bộ của chuỗi." />
-          <LocationCatalog csrfToken={session.csrf_token} initialKind="locations" />
+          <LocationCatalog csrfToken={session.csrf_token} key="locations" kind="locations" />
         </>}
         {page === 'catalogStores' && <>
           <PageHeading eyebrow="DANH MỤC KHO" title="Danh mục Cửa hàng" description="Quản lý danh mục cửa hàng bán lẻ và ánh xạ một-một với điểm tồn hoạt động." />
-          <LocationCatalog csrfToken={session.csrf_token} initialKind="stores" />
+          <LocationCatalog csrfToken={session.csrf_token} key="stores" kind="stores" />
         </>}
         {page === 'catalogSuppliers' && <>
           <PageHeading eyebrow="DANH MỤC KHO" title="Danh mục Nhà cung cấp" description="Quản lý hồ sơ nhà cung cấp dùng chung cho bảng giá và đơn mua hàng cấp chuỗi (PO)." />

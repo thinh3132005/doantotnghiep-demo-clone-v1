@@ -396,7 +396,12 @@ class PurchaseReplenishmentTests(TestCase):
 
     def test_operational_source_and_short_horizon_are_not_used(self):
         DemandForecastRun.objects.filter(source_version=self.product.sku).update(source_kind='operational')
-        self.assertEqual(self.preview()['status'], 'BLOCKED')
+        preview = self.preview()
+        self.assertEqual(preview['status'], 'BLOCKED')
+        self.assertEqual(preview['basis'][0]['status'], 'MISSING_FORECAST')
+        self.assertIsNone(preview['basis'][0]['forecast'])
+        self.assertEqual(self.command('create', 'wrong-source', sku=self.product.sku).status_code, 409)
+        self.assertFalse(ReplenishmentProposal.objects.exists())
         DemandForecastRun.objects.filter(source_version=self.product.sku).update(source_kind='synthetic')
         configure_store_replenishment(
             store=self.case.stores[0], product=self.product, effective_from=self.case.today - timedelta(days=1),

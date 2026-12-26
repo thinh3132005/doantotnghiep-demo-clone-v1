@@ -85,6 +85,94 @@ class LocationCatalogTests(TestCase):
         self.assertEqual(exact['exact']['id'], self.central.pk)
         self.assertEqual(exact['count'], 1)
 
+    def test_stock_lookup_searches_full_assigned_scope_without_catalog_metadata(self):
+        reader = user_at('stock-search', [self.central], [VIEW_STOCK_ACTION])
+        for index in range(23):
+            item = StockLocation.objects.create(code=f'BX-{index:02}-M', name='Điểm Kho Gốm', address='Nội bộ')
+            StaffLocationGrant.objects.create(user=reader, location=item)
+        StockLocation.objects.create(code='BX-HIDDEN-M', name='Điểm Kho Gốm')
+        self.client.force_login(reader)
+        resource = BASE + 'locations/'
+        response = self.client.get(resource, {'context': 'stock', 'q': 'x', 'page': 2})
+        self.assertEqual(response.status_code, 200)
+        listing = response.json()
+        self.assertEqual((listing['count'], listing['page'], listing['pages']), (23, 2, 2))
+        self.assertEqual([row['code'] for row in listing['results']], ['BX-20-M', 'BX-21-M', 'BX-22-M'])
+        self.assertNotIn('address', listing['results'][0])
+        self.assertEqual(self.client.get(resource, {'context': 'stock', 'q': 'GỐM'}).json()['count'], 23)
+        self.assertEqual(self.client.get(resource, {'context': 'stock', 'q': 'HIDDEN'}).json()['count'], 0)
+        self.client.force_login(user_at('catalog-only-stock-search', [self.central], [VIEW]))
+        self.assertEqual(self.client.get(resource, {'context': 'stock', 'q': 'x'}).status_code, 403)
+
+    def test_replenishment_store_lookup_respects_active_mapped_stock_scope(self):
+        Store.objects.create(code='BXR-POINT', stock_location=self.point)
+        Store.objects.create(code='BXR-HIDDEN', stock_location=self.other)
+        reader = user_at('replenishment-search', [self.point], [VIEW_STOCK_ACTION])
+        self.client.force_login(reader)
+        url = BASE + 'stores/'
+        data = self.client.get(url, {'context': 'replenishment', 'q': 'x'}).json()
+        self.assertEqual([row['code'] for row in data['results']], ['BXR-POINT'])
+        self.assertEqual(self.client.get(url, {'context': 'replenishment', 'q': 'nhận'}).json()['count'], 1)
+        self.point.is_active = False
+        self.point.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(url, {'context': 'replenishment', 'q': 'x'}).json()['count'], 0)
+
+    def test_location_contact_and_area_are_saved_audited_and_scoped(self):
+        initial_revision = self.client.get(self.detail).json()['revision']
+        submitted = payload(self.point, contact_name='  Người trực kho  ', contact_phone='  0123 456 789 ',
+                            area_sqm='125,50')
+        saved = put(self.client, self.detail, submitted, initial_revision)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertNotEqual(saved.json()['revision'], initial_revision)
+        self.assertEqual(saved.json()['area_sqm'], '125.50')
+        self.assertEqual(saved.json()['contact_name'], 'Người trực kho')
+        self.assertEqual(saved.json()['contact_phone'], '0123 456 789')
+        self.assertEqual(put(self.client, self.detail, submitted, initial_revision).status_code, 412)
+        self.assertEqual(put(self.client, self.detail, payload(self.point, address='Địa chỉ mới')).status_code, 200)
+        detail = self.client.get(self.detail).json()
+        self.assertEqual(detail['area_sqm'], '125.50')
+        self.assertEqual(detail['history'][1]['after']['contact_phone'], '0123 456 789')
+        listing = self.client.get(BASE + 'locations/', {'q': self.point.code}).json()
+        self.assertNotIn('contact_phone', listing['exact'])
+        self.assertNotIn('contact_phone', listing['results'][0])
+        viewer = user_at('fr02-contact-viewer', [self.point], [VIEW, STATUS])
+        self.client.force_login(viewer)
+        self.assertEqual(put(self.client, self.detail, payload(self.point, contact_phone='0999')).status_code, 403)
+
+    def test_location_area_validation_and_optional_fields_on_create(self):
+        for invalid_area in ('0', '-1', '0.001', 'NaN', '10000000000', True):
+            with self.subTest(area=invalid_area):
+                self.assertEqual(self.create_location(code='FR02-META', area_sqm=invalid_area).status_code, 400)
+        created = self.create_location(code='FR02-META', contact_name='Phụ trách điểm',
+                                       contact_phone='+84 900 000 000', area_sqm='99.75')
+        self.assertEqual(created.status_code, 201, created.content)
+        self.assertEqual(created.json()['area_sqm'], '99.75')
+        self.assertEqual(created.json()['contact_name'], 'Phụ trách điểm')
+        self.assertIsNone(self.client.get(self.detail).json()['area_sqm'])
+
+    def test_group_mapping_still_requires_reason_and_keeps_point_name(self):
+        url = BASE + 'stores/'
+        values = {'code': 'GROUP-OLD', 'location_id': self.point.pk}
+        self.assertEqual(self.client.post(url, values, content_type='application/json').status_code, 400)
+        result = self.create_store('GROUP-OLD', self.point)
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(result.json()['name'], self.point.name)
+        self.assertIsNone(result.json()['profile'])
+
+    def test_catalog_summary_counts_only_scoped_points_and_stores_before_filters(self):
+        Store.objects.create(code='FR02-STORE-A', stock_location=self.point)
+        Store.objects.create(code='FR02-STORE-B', stock_location=self.other)
+        self.other.is_active = False
+        self.other.save(update_fields=['is_active'])
+        outside = StockLocation.objects.create(code='FR02-HIDDEN', name='Điểm ngoài phạm vi')
+        Store.objects.create(code='FR02-STORE-HIDDEN', stock_location=outside)
+
+        for kind, total, active in (('locations', 3, 2), ('stores', 2, 1)):
+            response = self.client.get(BASE + f'{kind}/', {'summary': '1', 'status': 'inactive'})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['summary'], {'total': total, 'active': active})
+            self.assertEqual(response.json()['count'], 1)
+
     def test_audit_inactive_history_permissions_and_stale_update(self):
         revision = self.client.get(self.detail).json()['revision']
         deactivated = put(self.client, self.detail, payload(self.point, is_active=False), revision)

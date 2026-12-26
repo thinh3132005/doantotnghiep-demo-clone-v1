@@ -33,3 +33,7 @@ export function selectPurchaseProduct<T extends { id: number; prices?: { id: num
     proposalId: product && product.id === previousProduct?.id ? previousProposal : '',
   }
 }
+// The catalog list endpoints return up to 20 records per page.
+export function catalogRowNumber(page: number, index: number) {
+  return (page - 1) * 20 + index + 1
+}

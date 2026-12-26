@@ -119,7 +119,10 @@ def _validate_purchase_allocation(proposal, product, quantity):
     if purchase_basis_expired(proposal.snapshot, business_date()):
         raise ValidationError("Kỳ nhu cầu của đề xuất đã hết. Cần xác minh lại căn cứ trước khi lập PO mới.")
     approved = Decimal(proposal.accepted["quantity"])
-    allocated = proposal.purchase_order_lines.aggregate(quantity=Sum("quantity", default=Decimal("0")))["quantity"]
+    totals = proposal.purchase_order_lines.aggregate(
+        ordered=Sum("quantity", default=Decimal("0")), closed=Sum("closed_remainder__quantity", default=Decimal("0")),
+    )
+    allocated = totals["ordered"] - totals["closed"]
     if quantity > approved - allocated:
         raise ValidationError("Lượng dòng PO vượt lượng còn lại của đề xuất mua.")
     return allocated

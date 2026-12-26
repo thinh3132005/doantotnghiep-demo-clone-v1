@@ -31,3 +31,5 @@ export const lookupHistoryProducts = (location: string) =>
   lookup<Product>('products', { context: 'history', location })
 export const lookupStockProducts = (location: string) =>
   lookup<Product>('products', { context: 'stock', location })
+
+export const lookupPolicyProducts = lookup<Product>('products', { context: 'qc-policy' })

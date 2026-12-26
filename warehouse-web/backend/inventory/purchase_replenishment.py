@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, OuterRef, Prefetch, Subquery, Sum
+from django.db.models import F, OuterRef, Prefetch, Subquery
 from django.utils import timezone
 
 from access_audit.models import AuditEntry
@@ -17,6 +17,7 @@ from .models import (
     StockTransfer, TransferAllocation,
 )
 from .qc import effective_policy
+from .purchase_closure import net_received, closed_quantity
 from .replenishment_preview import ZERO, allocate_surplus, preview_store_replenishment, read_central_capacity
 from .transfers import amount, pending, text
 
@@ -55,13 +56,13 @@ def _policy_snapshot(policy):
 def _incoming_po(source, product, today, due):
     latest = PurchaseOrderSupplierResponse.objects.filter(order_id=OuterRef('order_id')).order_by('-recorded_at', '-pk')
     lines = PurchaseOrderLine.objects.filter(order__destination=source, order__status=PurchaseOrder.Status.APPROVED,
-                                             product=product).select_related('order').annotate(
-        actual=Sum('receipt_lines__received_quantity', default=0),
+                                             product=product).select_related('order', 'closed_remainder').annotate(
+        actual=net_received(),
         response_id=Subquery(latest.values('pk')[:1]), eta=Subquery(latest.values('expected_delivery_date')[:1]),
     ).order_by('pk')
     rows = []
     for line in lines:
-        remaining = line.quantity - line.actual
+        remaining = line.quantity - line.actual - closed_quantity(line)
         if remaining <= ZERO:
             continue
         rows.append({'line_id': line.pk, 'code': line.order.code, 'response_id': line.response_id,
@@ -97,19 +98,20 @@ def purchase_basis_expired(snapshot, today):
 
 
 def purchase_allocation_lines():
-    return PurchaseOrderLine.objects.select_related('order').annotate(
-        received=Sum('receipt_lines__received_quantity', default=ZERO),
+    return PurchaseOrderLine.objects.select_related('order', 'closed_remainder').annotate(
+        received=net_received(),
     ).order_by('id')
 
 
 def purchase_allocation_quantities(proposal, lines):
     approved = Decimal(proposal.accepted['quantity'])
-    allocated = sum((line.quantity for line in lines), ZERO)
+    released = sum((closed_quantity(line) for line in lines), ZERO)
+    allocated = sum((line.quantity for line in lines), ZERO) - released
     draft = sum((line.quantity for line in lines if line.order.status == PurchaseOrder.Status.DRAFT), ZERO)
     return {
         'approved': approved, 'allocated': allocated, 'draft': draft,
         'committed': allocated - draft, 'received': sum((line.received for line in lines), ZERO),
-        'remaining': approved - allocated,
+        'remaining': approved - allocated, 'released': released,
     }
 
 

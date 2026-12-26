@@ -65,6 +65,7 @@ export function CatalogPagination({ page, pages, onPage }: { page: number; pages
 export default function CatalogLookup<T extends CatalogItem>({ label, load, value, onChange, onPendingChange, details, disabled }: Props<T>) {
   const id = useId()
   const dialog = useRef<HTMLDialogElement>(null)
+  const composing = useRef(false)
   const [draft, setDraft] = useState('')
   const [show, setShow] = useState(false)
   const [highlight, setHighlight] = useState(-1)
@@ -84,13 +85,13 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
     if (dialog.current?.open) dialog.current.close()
   }
 
-  function type(query: string) {
+  function type(query: string, isComposing = false) {
     if (value) onChange(null)
     onPendingChange?.(Boolean(query.trim()))
     setDraft(query)
     setHighlight(-1)
-    setShow(Boolean(query.trim()))
-    if (query.trim()) suggestions.search(query, 1, select)
+    setShow(Boolean(query.trim()) && !isComposing)
+    if (query.trim() && !isComposing) suggestions.search(query, 1, query.trim().length > 1 ? select : undefined)
     else suggestions.cancel()
   }
 
@@ -104,11 +105,16 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
   }
 
   function keyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing) return
+    if (composing.current || event.nativeEvent.isComposing) return
     const enter = lookupEnterAction(event.key, event.nativeEvent.isComposing, show && Boolean(options[highlight]))
     if (enter) {
       event.preventDefault()
       if (enter === 'select') select(options[highlight])
+      else if (!value) {
+        setShow(true)
+        setHighlight(-1)
+        suggestions.search(draft.trim(), 1, draft.trim().length > 1 ? select : undefined)
+      }
     } else if (event.key === 'F4') {
       event.preventDefault()
       browse()
@@ -131,8 +137,10 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
       <input id={id} role="combobox" autoComplete="off" aria-autocomplete="list"
         aria-expanded={show} aria-controls={show ? `${id}-options` : undefined}
         aria-activedescendant={show && options[highlight] ? `${id}-option-${highlight}` : undefined}
-        disabled={disabled} placeholder="Nhập mã hoặc tên" value={text}
-        onChange={event => type(event.target.value)} onKeyDown={keyDown}
+        disabled={disabled} maxLength={255} placeholder="Nhập mã hoặc tên" value={text}
+        onChange={event => type(event.target.value, composing.current)} onKeyDown={keyDown}
+        onCompositionStart={() => { composing.current = true }}
+        onCompositionEnd={event => { composing.current = false; type(event.currentTarget.value) }}
         onFocus={() => { if (!value && draft.trim() && options.length) setShow(true) }}
         onBlur={() => setShow(false)} />
       <button type="button" className="secondary-button" onClick={browse} disabled={disabled}
@@ -152,12 +160,17 @@ export default function CatalogLookup<T extends CatalogItem>({ label, load, valu
         <h2 id={`${id}-title`}>Tra cứu {label.toLowerCase()}</h2>
         <button className="secondary-button" type="button" onClick={() => dialog.current?.close()}>Đóng</button>
       </div>
-      <label>Mã hoặc tên<input autoFocus value={popupQuery} onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault()
-      }} onChange={event => {
+      <label>Mã hoặc tên<input autoFocus maxLength={255} value={popupQuery} onKeyDown={event => {
+        if (event.key === 'Enter' && !composing.current && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          popup.search(popupQuery.trim(), 1)
+        }
+      }} onCompositionStart={() => { composing.current = true; popup.cancel() }}
+      onCompositionEnd={event => { composing.current = false; popup.search(event.currentTarget.value, 1) }}
+      onChange={event => {
         const query = event.target.value
         setPopupQuery(query)
-        popup.search(query, 1)
+        if (!composing.current) popup.search(query, 1)
       }} /></label>
       <SearchMessage state={popup.state} />
       {!!popupPage?.results.length && <ul className="catalog-picks">

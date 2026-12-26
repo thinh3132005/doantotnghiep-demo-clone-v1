@@ -1,10 +1,12 @@
 """Post supplier deliveries into quarantine; QC release is a separate workflow."""
 
+import hashlib
+import json
+from uuid import UUID
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db import IntegrityError, connection, transaction
 from django.utils.dateparse import parse_date
 
 from access_audit.models import AuditEntry, StaffProfile
@@ -12,8 +14,9 @@ from access_audit.policy import has_action_at_location
 from sales.quantities import validate_sku_quantity
 
 from .ledger import apply_stock_change
+from .purchase_closure import net_received, closed_quantity, received_by_order_line
 from .models import (
-    PurchaseOrder, PurchaseOrderLine, PurchaseReceipt, PurchaseReceiptLine, QCDiscrepancy, StockLocation,
+    PurchaseOrder, PurchaseOrderClosure, PurchaseOrderLine, PurchaseReceipt, PurchaseReceiptLine, QCDiscrepancy, StockLocation,
     StockLot,
 )
 
@@ -73,14 +76,24 @@ def _receipt_payload(receipt):
     }
 
 
+def next_receipt_code(order):
+    stem = order.code[3:] if order.code[:3].upper() == "PO-" else order.code
+    prefix = f"PN-{stem}-"
+    if not stem or len(prefix) > 108:
+        prefix = f"PN-ID-{order.pk}-"
+    last = 0
+    for value in PurchaseReceipt.objects.filter(code__istartswith=prefix).values_list("code", flat=True):
+        suffix = value[len(prefix):]
+        if suffix.isascii() and suffix.isdigit() and 3 <= len(suffix) <= 19:
+            last = max(last, int(suffix))
+    return f"{prefix}{last + 1:03d}"
+
+
 def _order_receiving_payload(order):
-    received = {
-        row["order_line_id"]: row["total"] or ZERO
-        for row in PurchaseReceiptLine.objects.filter(receipt__order=order)
-        .values("order_line_id").annotate(total=Sum("received_quantity"))
-    }
+    received = received_by_order_line(order)
     return {
         "code": order.code,
+        "suggested_code": next_receipt_code(order),
         "supplier_code": order.supplier.code,
         "supplier_name": order.supplier.name,
         "destination_code": order.destination.code,
@@ -91,9 +104,9 @@ def _order_receiving_payload(order):
                 "unit": line.product.base_unit.name,
                 "ordered_quantity": f"{line.quantity:.6f}",
                 "received_quantity": f"{received.get(line.pk, ZERO):.6f}",
-                "remaining_quantity": f"{line.quantity - received.get(line.pk, ZERO):.6f}",
+                "remaining_quantity": f"{line.quantity - received.get(line.pk, ZERO) - closed_quantity(line):.6f}",
             }
-            for line in order.lines.select_related("product", "product__base_unit").order_by("id")
+            for line in order.lines.select_related("product__base_unit", "closed_remainder").order_by("id")
         ],
     }
 
@@ -102,22 +115,27 @@ def read_incoming_quantity(*, location, sku):
     """Approved PO quantity still due at the central location, outside stock positions."""
     if not location.is_central:
         return ZERO
-    ordered = PurchaseOrderLine.objects.filter(
+    lines = PurchaseOrderLine.objects.filter(
         order__destination=location, order__status=PurchaseOrder.Status.APPROVED,
         product__sku__iexact=sku,
-    ).aggregate(total=Sum("quantity"))["total"] or ZERO
-    received = PurchaseReceiptLine.objects.filter(
-        receipt__order__destination=location,
-        receipt__order__status=PurchaseOrder.Status.APPROVED,
-        order_line__product__sku__iexact=sku,
-    ).aggregate(total=Sum("received_quantity"))["total"] or ZERO
-    return ordered - received
+    ).select_related("closed_remainder").annotate(received=net_received())
+    return sum((line.quantity - line.received - closed_quantity(line) for line in lines), ZERO)
 
 
 @transaction.atomic
 def post_purchase_receipt(*, actor, code, po_code, supplier_code,
-                          supplier_document_number, supplier_document_date, lines):
-    code = _text(code, "Mã phiếu nhận")
+                          supplier_document_number, supplier_document_date, lines, request_id=None):
+    automatic = request_id is not None
+    audit = {}
+    if automatic:
+        if code is not None or not isinstance(request_id, str):
+            raise ValidationError("Không kết hợp mã nhập tay với yêu cầu cấp mã.")
+        try:
+            request_id = str(UUID(request_id))
+        except ValueError as error:
+            raise ValidationError("Mã yêu cầu không hợp lệ.") from error
+    else:
+        code = _text(code, "Mã phiếu nhận")
     po_code = _text(po_code, "Mã PO")
     supplier_code = _text(supplier_code, "Mã nhà cung cấp")
     document_number = _text(supplier_document_number, "Số chứng từ giao hàng")
@@ -133,24 +151,38 @@ def post_purchase_receipt(*, actor, code, po_code, supplier_code,
         raise ValidationError("Chưa cấu hình kho trung tâm.")
     if not can_receive_at(actor, central):
         raise PermissionError("Không có quyền nhận hàng tại kho trung tâm.")
-    order = PurchaseOrder.objects.select_for_update().select_related(
+    order = PurchaseOrder.objects.select_for_update(of=("self",)).select_related(
         "supplier", "destination"
     ).filter(code__iexact=po_code).first()
     if order is None:
         raise ValidationError("Không tìm thấy PO.")
     if order.status != PurchaseOrder.Status.APPROVED or not order.destination.is_central:
         raise ValidationError("Chỉ nhận hàng theo PO đã duyệt tại kho trung tâm.")
+    # Serialize the shared number namespace including legacy manual writes.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(5202, 731)")
+    if automatic:
+        payload = [order.pk, supplier_code, document_number, document_date.isoformat(), lines]
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        audit = {"request_id": request_id, "request_digest": digest}
+        prior_entry = AuditEntry.objects.filter(
+            action="inventory.purchase_receipt.posted", after_state__request_id=request_id,
+        ).first()
+        if prior_entry:
+            if prior_entry.actor_id != actor.pk or prior_entry.after_state.get("request_digest") != digest:
+                raise ValidationError("Mã yêu cầu đã dùng cho phiếu khác.")
+            return _receipt_payload(PurchaseReceipt.objects.get(pk=prior_entry.target_id, order=order))
+        code = next_receipt_code(order)
+    if order.closure_requests.filter(status=PurchaseOrderClosure.Status.APPROVED).exists():
+        raise ValidationError("PO đã đóng phần chưa nhận. Không thể ghi thêm phiếu nhận.")
     if order.supplier.code.casefold() != supplier_code.casefold():
         raise ValidationError("Nhà cung cấp trên chứng từ không khớp PO.")
     if PurchaseReceipt.objects.filter(code__iexact=code).exists():
         raise ValidationError("Mã phiếu nhận đã tồn tại; không ghi nhận hai lần.")
 
     po_lines = {line.product.sku.casefold(): line for line in order.lines.select_related("product")}
-    prior = {
-        row["order_line_id"]: row["total"] or ZERO
-        for row in PurchaseReceiptLine.objects.filter(receipt__order=order)
-        .values("order_line_id").annotate(total=Sum("received_quantity"))
-    }
+    prior = received_by_order_line(order)
     validated = []
     received_in_receipt = {}
     for raw in lines:
@@ -234,6 +266,7 @@ def post_purchase_receipt(*, actor, code, po_code, supplier_code,
         target_kind="purchase_receipt", target_id=str(receipt.pk),
         location=order.destination, before_state={},
         after_state={
+            **audit,
             "code": receipt.code, "po_code": order.code,
             "supplier_document_number": document_number,
             "supplier_document_date": document_date.isoformat(),
