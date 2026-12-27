@@ -49,7 +49,7 @@ class TransferTests(TestCase):
         return execute(actor=actor or users[action],action=action,event_id=key or str(uuid4()),data=data)
 
     def plan(self, safety='1'):
-        self.call('configure',dict(sku='QC-SKU',planned_demand='0',safety_stock=safety,effective_from=timezone.localdate().isoformat(),reason='Kế hoạch test, không phải AI'))
+        self.call('configure',dict(sku='QC-SKU',planned_demand='0',safety_stock=safety,effective_from=business_date().isoformat(),reason='Kế hoạch test, không phải AI'))
 
     def draft(self, qty='3'):
         result=self.call('create',dict(code='TR-'+str(uuid4()),destination=self.other.code,reason='Cấp cửa hàng',lines=[dict(sku='QC-SKU',quantity=qty)]))

@@ -48,7 +48,12 @@ class StoreReads(TestCase):
     def test_search_without_stock_and_canonical_unit(self):
         Product.objects.bulk_create([Product(sku=f'T-{i:02}', name='Đồ khô', base_unit=self.product.base_unit)
                                      for i in range(23)])
-        self.assertEqual(len(self.read(self.products, q='đồ', page=2)), 3)
+        first = self.read(self.products, q='ĐỒ', page=1)
+        second = self.read(self.products, q='đồ', page=2)
+        self.assertEqual([len(first), len(second)], [20, 3])
+        self.assertEqual(len({r['sku'] for r in first + second}), 23)
+        self.assertEqual(self.read(self.products, q='.*'), [])
+        self.assertEqual(self.read(self.products, sku='T-.*'), [])
         self.assertEqual(len(self.read(self.products, q='Cái')), 20)
         self.assertEqual(self.read(self.products, q='absent'), [])
         row, = self.read(self.products, q='àng', sku='qc-sku')

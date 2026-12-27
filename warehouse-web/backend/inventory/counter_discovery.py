@@ -1,8 +1,10 @@
 """Read-only projections for a specific active store and its assigned staff."""
 from decimal import Decimal
+from re import escape
 
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator, EmptyPage
+from django.db import connections
 from django.db.models import Q
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
@@ -68,12 +70,18 @@ class CounterProducts(_StoreRead):
 
     def query(self, point, params):
         rows = Product.objects.select_related('base_unit').order_by('sku', 'pk')
+        # SQLite LIKE only folds ASCII. Django's SQLite REGEXP uses Python Unicode.
+        sqlite = connections[rows.db].vendor == 'sqlite'
         if 'sku' in params:
-            rows = rows.filter(sku__iexact=_code(params['sku'], 'sku'))
+            sku = _code(params['sku'], 'sku')
+            rows = rows.filter(sku__iregex=r'\A' + escape(sku) + r'\Z') if sqlite else rows.filter(sku__iexact=sku)
         if 'q' in params:
             q = _code(params['q'], 'q', 255)
-            rows = rows.filter(Q(sku__icontains=q) | Q(name__icontains=q) |
-                               Q(base_unit__code__icontains=q) | Q(base_unit__name__icontains=q))
+            lookup, value = ('iregex', escape(q)) if sqlite else ('icontains', q)
+            filters = Q()
+            for field in ('sku', 'name', 'base_unit__code', 'base_unit__name'):
+                filters |= Q(**{f'{field}__{lookup}': value})
+            rows = rows.filter(filters)
         return rows
 
 
