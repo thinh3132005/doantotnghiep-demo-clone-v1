@@ -1,6 +1,6 @@
 # Đọc danh mục và phiếu đến của cửa hàng
 
-Bản đề nghị cho Kho trên main f1082a9. Các mã, ngày và ID trong ví dụ chỉ minh họa cấu trúc. Không phải dữ liệu cấu hình. POS và Phân tích chưa đổi ứng dụng.
+Ứng viên Kho kế tiếp b3bb26a, chưa phát hành. Các mã, ngày và ID trong ví dụ chỉ minh họa cấu trúc. Không phải dữ liệu cấu hình. POS và Phân tích chưa đổi ứng dụng.
 
 ## Phạm vi phát hành
 
@@ -84,7 +84,13 @@ Lượng nhận lần này phải dương, không vượt phần còn lại, đ�
 
 Ví dụ đã xuất 3, nhận 2 tốt, 0 hỏng. Chưa xác định mất thì giữ PARTIAL, remaining bằng 1. Nhận trễ 1 bằng receive với event_id và code mới, cùng phân bổ. Sau đó COMPLETED, còn 0. Không khai hỏng để cân phiếu.
 
-Khi đã kiểm đếm và có cơ sở kết luận thiếu, báo trên màn Kho hoặc dùng cùng POST transfers với action issue và event_id mới, data gồm transfer_id, allocation_id, kind SHORTAGE, quantity, holding_location, reason. Người khác có inventory.transfer.resolve tại cả hai điểm mới được resolve theo transfer_id, issue_id và reason. Quyết định đóng thiếu giảm đang về, không trừ nguồn lần hai. Sau khi đóng không có lệnh tự mở lại. Nếu đã lập sai lệch thiếu nhưng hàng tới trước khi xử lý thì việc nhận có thể làm lượng báo thiếu vượt lượng chờ. Luồng resolve cũ sẽ chặn, chưa có lệnh rút sai lệch để tự đóng ca này. Không tự xóa, sửa dòng nhận đã ghi, tự hủy sai lệch hay dùng điều chỉnh QC của PO cho phiếu điều chuyển. Cần thống nhất riêng thủ tục xử lý với chủ nghiệp vụ.
+Khi đã kiểm đếm và có cơ sở kết luận thiếu, báo trên màn Kho hoặc dùng cùng POST transfers với action issue và event_id mới, data gồm transfer_id, allocation_id, kind SHORTAGE, quantity, holding_location, reason. Người khác có inventory.transfer.resolve tại cả hai điểm mới được resolve theo transfer_id, issue_id và reason. Quyết định đóng thiếu giảm đang về, không trừ nguồn lần hai. Sau khi đóng không có lệnh tự mở lại. Nếu hàng bù tới trước khi đóng thiếu, nhận thực tế bằng lệnh receive riêng. Khi đã nhận đủ, phiếu có thể còn REVIEW. Người có quyền xử lý ở cả hai điểm và khác người ghi sai lệch mở chi tiết GET /api/inventory/transfers/?id=42, xem transfer.issues[].late_receipts. Chỉ khi có đúng một sai lệch thiếu trên phân bổ, chưa đóng thiếu và tổng nhận sau thời điểm ghi thiếu bằng lượng thiếu, mới gửi đúng tập mã phiếu nhận đó. Ví dụ thử nghiệm
+
+    POST /api/inventory/transfers/
+    {"action":"resolve","event_id":"verify-late-42","data":{"transfer_id":42,"issue_id":7,
+     "disposition":"RECEIVED_LATE","receipt_ids":[18],"reason":"Đã đối chiếu phiếu nhận bổ sung"}}
+
+Kho kiểm lại dưới khóa, lưu căn cứ đối chiếu và lịch sử, không ghi tồn thêm. Thiếu căn cứ, nhận bù chưa đủ hay không xác định duy nhất thì giữ sai lệch để người có quyền rà soát. Không dùng quyết định đóng thiếu cho hàng đã nhận.
 
 ## 4. Phân tích và giới hạn
 
@@ -103,3 +109,57 @@ Hai bên đã đồng ý về nghiệp vụ để Kho quản lý mã SKU, tên, 
 - Dự báo đi chiều ngược lại. Đề nghị Bán hàng cung cấp bản xuất riêng theo hợp đồng import_counter_demand hoặc phiên bản tương thích của GET /api/integration/v074/completed-sales qua HTTPS có quyền chỉ đọc. Tuyến hiện có yêu cầu chủ cửa hàng và chưa đáp ứng hợp đồng. Cần snapshot_version, cutoff, covered_from, covered_through, pairs, coverage và rows. Xác nhận ít nhất 28 ngày kinh doanh đã khóa đến ngày chốt, đầy đủ từng SKU–cửa hàng–điểm, kể cả ngày không bán. Dòng bán hoàn tất cần sale_ref, line_ref, SKU, cửa hàng, lượng cơ sở và completed_at có độ lệch múi giờ. Không suy diễn ngày từ created_at thiếu múi giờ. Loại dữ liệu cá nhân. Thiếu xác nhận độ phủ thì dừng nhập.
 
 Đối chiếu main f1082a9, retail-pos-web/backend/app/routers/invoices.py, export_v074_completed_sales. Đề nghị giữ API cũ, bổ sung phiên bản có phạm vi chỉ đọc từng cửa hàng. Cần ánh xạ POS_* sang mã cửa hàng đã xác nhận, tránh tự đoán theo tên. pairs hiện chỉ lấy dòng bán. Cần khai báo cả cặp theo dõi không phát sinh và coverage đầy đủ. Xác nhận thời điểm hoàn tất, thay vì gắn múi giờ cho created_at chưa xác định. Dùng khoảng nửa mở theo ngày kinh doanh để không bỏ sót phần giây cuối ngày. Chỉ xuất ngày đã chốt, có phiên bản mới khi điều chỉnh nguồn. Không chuyển giá hoặc phương thức thanh toán cho tác vụ dự báo.
+
+## 5. Bàn giao kiểm thử phía Kho
+
+Trên bản sao sạch chỉ chứa mã nguồn, dùng môi trường Python có các thư viện backend và Docker Desktop Windows với ảnh postgres:17 đã có sẵn. Từ warehouse-web chạy
+
+    python scripts/check_counter_partner.py
+
+Bài thử dùng container tạm, cổng loopback ngẫu nhiên, dữ liệu trong bộ nhớ và CSDL test do Django tạo. Script từ chối bản có tệp .env, không bật tuyến discovery của máy chủ đang chạy. Tài khoản, mật khẩu ngẫu nhiên và số liệu chỉ tồn tại trong lần thử. Xem inventory/test_partner_contract.py để mô phỏng phía POS. Django Client kiểm tra HTTPS theo ngữ cảnh yêu cầu, phiên đăng nhập và CSRF. Cần kiểm chứng thêm chứng thư TLS, proxy, chính sách cookie và trình duyệt POS ở môi trường tích hợp riêng.
+
+### Người nhận và quyền
+
+1. Nhân viên nhận dùng tài khoản Kho riêng. Ánh xạ duy nhất nhân viên POS tới tài khoản Kho phải được phê duyệt khi tích hợp định danh. Trước khi có liên kết này, chuyển người nhận sang màn Kho đăng nhập cá nhân. Không dùng tài khoản xuất bán hoặc tài khoản quản lý chung thay người nhận.
+2. Phiên Kho lấy CSRF từ GET /api/admin/session/, đăng nhập qua POST /api/admin/login/ với CSRF và cùng phiên. Sau đăng nhập dùng CSRF đã xoay cho POST, Origin/Referer phải phù hợp. Không chuyển mật khẩu hay cookie qua URL. Người nhận cần inventory.transfer.view và inventory.transfer.receive tại đích, tra SKU cần quyền xem tồn.
+3. Server lấy người nhận từ phiên. POST receive từ chối actor, actor_id, user_id, received_by, received_by_id do bên gọi gán. Mã cửa hàng và điểm phải đúng ánh xạ phía máy chủ. Lỗi 403 khi thiếu phiên, CSRF hoặc quyền. Khi bị từ chối không chuyển sang tài khoản quyền cao hơn.
+4. Lệnh nhận trả 201 gồm id, transfer_id, action. Khi chưa rõ kết quả hãy đọc chi tiết gồm receipts trước, giữ nguyên nhân viên, event_id, mã phiếu và nội dung để thử lại. Hai người dùng khác nhau không chia sẻ khóa lặp. Không tạo mã mới để né xung đột. Lần giao bổ sung độc lập mới dùng event_id và mã phiếu khác.
+
+Ví dụ GET trên máy thử HTTPS do nhóm kiểm soát, thay host và đường dẫn tệp phiên thử do nhân viên đăng nhập hợp lệ. Không dùng dữ liệu thật, không in cookie, không bỏ kiểm tra TLS.
+
+    curl --fail --silent --show-error --cookie "<protected-test-cookie-file>" "https://warehouse-test.invalid/api/inventory/counter/products/?store_code=TR-STORE&stock_location_code=QC-OTHER&q=QC&page=1"
+
+### Bán, trả và đối soát
+
+Dùng SKU chuẩn, lượng truyền dưới dạng chuỗi thập phân theo đơn vị cơ sở. Kiểm tra khả dụng không giữ hàng. Ví dụ dữ liệu thử cho POST /api/inventory/counter/availability/
+
+    {"store_code":"SHOP","stock_location_code":"C-P1","lines":[{"line_ref":"L","sku":"COUNTER","quantity":"2.1"}]}
+
+Với bước 0.1 và khả dụng 4, can_fulfill là true. POST issues/ thêm sale_ref và event_id. Kết quả ISSUED có lines[].allocations theo FEFO, tồn sau xuất còn 1.9. Khi mất phản hồi, GET issues/ theo đúng cặp mã và sale_ref. Nếu đã xuất mà chưa có hóa đơn, giữ yêu cầu chờ đối soát, không thu thêm hay tự hoàn. Không có giao dịch nguyên tử xuyên hai CSDL.
+
+POST returns/ gửi event_id, sale_ref, return_ref, stock_location_code và lines tham chiếu dòng gốc. PENDING_RECEIPT chưa cộng tồn. Kho kiểm nhận qua return-receipts/ theo quyền riêng. POS đọc GET returns/ với stock_location_code và return_ref. Ca thử nhận trả đạt 0.1 đưa tồn trở lại 2 đúng một lần. Với bước 2, probe 1 trả 400. POS cần dùng đúng bước hoặc lượng cần bán và giữ số thập phân từ API tới giao diện, không ép int. Nếu bước chưa được cấu hình thì dừng thao tác yêu cầu số lượng.
+
+### Tệp do Bán hàng xác nhận
+
+Đây là hợp đồng đề nghị cho tệp ngoại tuyến được hai bên kiểm soát. Không có tác vụ tự lấy dữ liệu hay endpoint ghi lịch sử công khai. Chỉ người vận hành được ủy quyền nhập bản xuất đáng tin đã kiểm nguồn và phạm vi. Cờ complete tự khai không chứng minh tính xác thực của tệp. Từ backend, trong môi trường thử riêng đã kiểm đích, dùng python manage.py import_counter_demand <đường-dẫn-tệp-đã-xác-minh>. Ví dụ cấu trúc tệp thử
+
+    {
+      "contract_version":"warehouse-counter-demand/1",
+      "business_timezone":"Asia/Ho_Chi_Minh",
+      "snapshot_version":"fixture-shop-20261201-r1",
+      "cutoff":"2026-12-01","covered_from":"2026-11-04","covered_through":"2026-12-01",
+      "pairs":[{"sku":"COUNTER","store_code":"SHOP"}],
+      "coverage":[{"sku":"COUNTER","store_code":"SHOP","location":"C-P1","unit":"EA",
+        "quantity_step":"1","source":"sales-counter","complete":true,"from":"2026-11-04","through":"2026-12-01"}],
+      "rows":[{"kind":"sale","status":"COMPLETED","sale_ref":"S","line_ref":"L1","sku":"COUNTER",
+        "store_code":"SHOP","quantity":"56","completed_at":"2026-11-04T00:00:00+07:00"}]
+    }
+
+- Chỉ gửi trường trong mẫu. Dùng số lượng theo unit đã chốt trong coverage, mỗi cặp một khai báo khớp điểm đang hoạt động và SKU chuẩn. Mã dòng và giao dịch phải duy nhất theo cặp sale_ref, line_ref trong toàn tệp. Không kèm thông tin nhân viên, khách hàng, thanh toán hoặc giá.
+- Kỳ phải có ít nhất 28 ngày đã khóa, kết thúc ở cutoff trước ngày kinh doanh hiện tại. Khai báo cả các cặp có số bán bằng 0. Chỉ khi đã xác nhận đủ độ phủ mới tính ngày không phát sinh là 0. Thiếu xác nhận, sai đơn vị, sai bước, trùng dòng, khác ánh xạ hoặc thời điểm không có múi giờ thì từ chối. Cùng phiên bản và ngày chốt, cùng dữ liệu hợp lệ trả lần chạy cũ. Khi thay đổi nguồn phải phát hành phiên bản mới.
+- GET /api/inventory/demand-forecasts/?store=SHOP&sku=COUNTER hiển thị lần chạy trong phạm vi. Thêm id để xem 30 ngày. Mẫu trên cho trung bình 2 mỗi ngày và tổng 7/14/30 ngày là 14/28/60. GET /api/inventory/replenishment/preview/?store=SHOP&sku=COUNTER dùng chính sách tại điểm để giải thích lượng thiếu. Cần kỳ dự báo còn bao phủ cửa sổ giao. Hàng đang về chỉ tính phần chưa nhận đủ điều kiện về ngày tới và hạn dùng. Không tự duyệt hoặc ghi tồn.
+- Dữ liệu M5 và Poisson chỉ dành cho nghiên cứu. Nguồn vận hành dùng daily-mean-28d-v1 với chứng cứ POS. Lần cũ không có chứng cứ được đánh dấu chưa xác minh. Tuyến AI thử nghiệm không tạo số bán từ sổ tồn, trả MISSING_FORECAST khi chưa có mô hình vận hành. Không dùng đề xuất mô phỏng để tạo chứng từ thật. Khi chuyển bản phải rà các đề xuất cũ bị chặn trước khi phát hành, không sửa lịch sử.
+
+### Điều kiện kiểm thử cùng POS
+
+Chủ POS đối chiếu SKU, đơn vị, cửa hàng, quyền từng người và thời điểm hoàn tất. Chạy trên hệ thống thử riêng với TLS, thử ngắt kết nối sau khi xuất, đọc lại và đối soát hóa đơn. Kiểm tra nhận bổ sung và hai yêu cầu đồng thời, số dư hai đầu và số lần ghi sổ. Kiểm mẫu có ngày bán bằng 0 và ngày thiếu xác nhận riêng biệt. Chỉ sau đó mới xem xét bật cờ và triển khai theo phê duyệt.

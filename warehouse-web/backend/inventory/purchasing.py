@@ -112,6 +112,8 @@ def _lock_purchase_proposals(actor, destination, lines):
 
 
 def _validate_purchase_allocation(proposal, product, quantity):
+    from .counter_demand import require_pos_basis
+    require_pos_basis(proposal)
     if proposal.status != ReplenishmentProposal.Status.ACCEPTED:
         raise ValidationError("Đề xuất mua chưa được chấp nhận.")
     if proposal.product_id != product.pk or proposal.snapshot.get("unit") != product.base_unit.code:
@@ -232,6 +234,9 @@ def approve_purchase_order(*, actor, code, reason):
     if order.created_by_id == actor.pk:
         raise PermissionError("Người lập PO không được tự duyệt.")
     for line in order.lines.select_related("price_version"):
+        if line.purchase_proposal_id:
+            from .counter_demand import require_pos_basis
+            require_pos_basis(line.purchase_proposal)
         price = line.price_version
         if price.status != SupplierPriceVersion.Status.APPROVED or price.unit_price != line.unit_price:
             raise ValidationError("Giá nguồn của PO không còn hợp lệ; không thể duyệt PO.")

@@ -1,5 +1,11 @@
 # Tiến độ phân hệ Quản lý kho
 
+## 27/12/2026 · Kiểm thử hợp đồng Kho với POS trên bản sao b3bb26a
+
+- Xem [hợp đồng và cách chạy](COUNTER_DISCOVERY.md), scripts/check_counter_partner.py và inventory/test_partner_contract.py. Bộ thử dùng đăng nhập riêng, phiên HTTPS mô phỏng và CSRF, chặn giả danh người nhận, sai điểm và thiếu quyền. Xuất 3, nhận 2 rồi 1 và phát lại giữ đúng số dư. Kiểm tra thêm nhận bù sau ghi thiếu, FEFO, số lượng thập phân và các yêu cầu đồng thời.
+- Tệp dữ liệu đã chốt cần xác nhận độ phủ từng cặp, điểm, đơn vị và bước. Dự báo vận hành theo trung bình 28 ngày. Hiển thị nhu cầu, hàng đang về đủ điều kiện và giới hạn nguồn. Dữ liệu M5 chỉ để tham khảo nghiên cứu.
+- Đạt 92/92 kiểm thử PostgreSQL 17 trên cơ sở dữ liệu thử tạm, không có thay đổi mô hình cần migration. Giao diện đạt 32/32 và build. Lint còn ba cảnh báo có trên bản gốc. Chưa chạy POS thật, chưa xác nhận tệp thực tế, chưa triển khai hay mở tuyến. Bán hàng cần tích hợp giao diện, định danh nhân viên, hỗ trợ lượng lẻ và xác nhận nguồn xuất dữ liệu. Quyền sở hữu kỹ thuật hai bảng danh mục dùng chung vẫn chờ thống nhất.
+
 ## Bản thử kết nối Kho và kiểm đếm sau nhận trên main f1082a9
 
 - [Hợp đồng đọc và nhận](COUNTER_DISCOVERY.md). Hai GET mới mặc định tắt. Phiếu đến có phân bổ, ID phiếu nhận, lô, hạn, tổng nhận, cách ly và còn chờ. Lệnh nhận hiện có kiểm tra thêm cặp mã và định danh dòng khi có mã cửa hàng hoặc điểm. Gửi 3 nhận 2 còn 1, nhận trễ đợt hai hoàn tất, lặp đồng thời chỉ ghi một lần.

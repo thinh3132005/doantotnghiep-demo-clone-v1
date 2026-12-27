@@ -12,7 +12,7 @@ type Location = { id: number; is_active: boolean; code: string; name: string; is
 type Row = { id: number; code: string; source: string; destination: string; status: string; created_by: string }
 type Allocation = { id: number; lot_id: number; lot_code: string; expires_on: string | null; quantity: string; received: string; closed_shortage: string; remaining: string }
 type Line = { id: number; sku: string; name: string; unit: string; quantity: string; allocations: Allocation[] }
-type Issue = { id: number; kind: string; quantity: string; observed_sku: string; quantity_unit: string; holding_location: string; description: string; recorded_by: string; resolved_by: string | null; resolution: string }
+type Issue = { allocation_id: number | null; late_receipts?: { id: number; code: string; good: string; quarantined: string }[]; id: number; kind: string; quantity: string; observed_sku: string; quantity_unit: string; holding_location: string; description: string; recorded_by: string; resolved_by: string | null; resolution: string }
 type Detail = Row & { reason: string; lines: Line[]; issues: Issue[]; approved_by: string | null; receipts: { id: number; code: string; received_by: string; received_at: string; lines: { allocation_id: number; good: string; damaged: string }[] }[] }
 type Summary = { locations: Location[]; statuses: Record<string,string>; results: Row[]; count: number; page: number; pages: number; plans: { id: number; sku: string; source: string; planned_demand: string; safety_stock: string; effective_from: string; effective_until: string | null; reason: string }[] }
 type Decision = { action: string; data: Record<string,unknown>; title: string }
@@ -144,10 +144,38 @@ export default function TransfersPage({ csrfToken, username }: { csrfToken: stri
         {actions.length > 0 && <form className="qcw-form" onSubmit={e=>e.preventDefault()}>{input('Lý do thao tác trên phiếu','action-reason')}<div className="qcw-actions">{actions.map(item=><button key={item.action} className={`qcw-button ${['cancel','reject'].includes(item.action)?'qcw-button--danger-outline':'qcw-button--primary'}`} disabled={disabled || !value('action-reason').trim()} onClick={()=>confirm({action:item.action,title:item.label+'?',data:{transfer_id:detail.id,reason:value('action-reason')}})}>{item.label}</button>)}</div></form>}</section>
         {isShipped && pendingAllocations.length > 0 && can('receive',detail.destination) && <section className="qcw-panel"><h2>Ghi từng đợt thực nhận</h2><p className="qcw-muted">Không nhận vượt phần đã xuất. Hỏng hoặc quá hạn lúc nhận vào cách ly; không tự giải phóng hàng hỏng.</p><form className="qcw-form" onSubmit={e=>{const data=form(e);const lines=pendingAllocations.filter(a=>value(`good-${detail.id}-${a.id}`)||value(`bad-${detail.id}-${a.id}`)).map(a=>({allocation_id:a.id,good:value(`good-${detail.id}-${a.id}`)||'0',damaged:value(`bad-${detail.id}-${a.id}`)||'0'}));confirm({action:'receive',title:'Xác nhận thực nhận và ghi sổ đích?',data:{transfer_id:detail.id,code:data['receipt-code'],reason:data['receipt-reason'],lines}})}}>{input('Mã phiếu nhận điều chuyển','receipt-code')}{pendingAllocations.map(a=><fieldset key={a.id} className="qcw-form qcw-form--columns"><legend>{a.sku} · {a.lot_code} · còn {quantity(a.remaining)} {a.unit}</legend>{input('Lượng đạt',`good-${detail.id}-${a.id}`,{required:false})}{input('Lượng hỏng',`bad-${detail.id}-${a.id}`,{required:false})}</fieldset>)}{input('Ghi chú nhận và tình trạng','receipt-reason')}<div><button className="qcw-button qcw-button--primary" disabled={disabled}>Xem và xác nhận nhận</button></div></form></section>}
         {isShipped && can('receive',detail.destination) && <section className="qcw-panel"><h3>Ghi nhận sai lệch vận chuyển</h3><form className="qcw-form qcw-form--columns" onSubmit={e=>{const data=form(e);void run('issue',{...data,reason:data['issue-reason'],transfer_id:detail.id,allocation_id:data.kind==='SHORTAGE'?data.allocation_id:null})}}><label className="qcw-field"><span>Loại sai lệch</span><select name="kind" required disabled={disabled} value={value('kind')} onChange={e=>put('kind',e.target.value)}><option value="">Chọn loại</option>{['SHORTAGE','EXCESS','WRONG_SKU'].map(k=><option key={k} value={k}>{kinds[k]}</option>)}</select></label><label className="qcw-field"><span>Dòng lô thiếu (nếu thiếu)</span><select name="allocation_id" required={value('kind')==='SHORTAGE'} disabled={disabled} value={value('allocation_id')} onChange={e=>put('allocation_id',e.target.value)}><option value="">Chọn dòng</option>{allocations.map(a=><option key={a.id} value={a.id}>{a.sku} / {a.lot_code}</option>)}</select></label>{input('Lượng sai lệch','quantity')}{input('SKU quan sát (thừa/sai SKU)','observed_sku',{required:value('kind')!=='SHORTAGE'})}{input('Đơn vị kiểm đếm (thừa/sai SKU)','quantity_unit',{required:value('kind')!=='SHORTAGE'})}{input('Vị trí thực tế đang giữ','holding_location')}{input('Mô tả sai lệch','issue-reason')}<div><button className="qcw-button" disabled={disabled}>Ghi sai lệch, chưa đổi số dư</button></div></form></section>}
-        <section className="qcw-panel"><h3>Sai lệch và xác nhận xử lý</h3>{detail.issues.length ? detail.issues.map(item=><div className="qcw-record-detail" key={item.id}><strong>#{item.id} · {kinds[item.kind]} · {quantity(item.quantity)} {item.quantity_unit}</strong><p>{item.description} · {item.holding_location} · người ghi {item.recorded_by}</p>{item.resolved_by?<p>Đã xác nhận: {item.resolved_by} · {item.resolution}</p>:<><Badge tone="warning">Chờ xử lý</Badge>{can('resolve',detail.source)&&can('resolve',detail.destination)&&item.recorded_by!==username&&<form className="qcw-inline-form" onSubmit={e=>{form(e);confirm({action:'resolve',title:item.kind==='SHORTAGE'?'Kết thúc phần thiếu chưa nhận?':'Xác nhận xử lý sai lệch?',data:{transfer_id:detail.id,issue_id:item.id,reason:value(`resolution-${item.id}`)}})}}>{input('Căn cứ xử lý (không tự giải phóng cách ly)',`resolution-${item.id}`)}<button className="qcw-button" disabled={disabled}>Xác nhận xử lý</button></form>}</>}</div>):<p className="qcw-muted">Chưa có sai lệch được ghi.</p>}</section>
+        <section className="qcw-panel">
+          <h3>Sai lệch và xác nhận xử lý</h3>
+          {detail.issues.length ? detail.issues.map(item => {
+            const receipts = item.late_receipts ?? []
+            const late = item.kind === 'SHORTAGE' && receipts.length > 0
+            const allocation = allocations.find(a => a.id === item.allocation_id)
+            const blocked = item.kind === 'SHORTAGE' && !late && (!allocation || Number(allocation.remaining) < Number(item.quantity))
+            const mayResolve = can('resolve', detail.source) && can('resolve', detail.destination) && item.recorded_by !== username
+            return <div className="qcw-record-detail" key={item.id}>
+              <strong>#{item.id} · {kinds[item.kind]} · {quantity(item.quantity)} {item.quantity_unit}</strong>
+              <p>{item.description} · {item.holding_location} · người ghi {item.recorded_by}</p>
+              {item.resolved_by ? <p>Đã xác nhận: {item.resolved_by} · {item.resolution}</p> : <>
+                <Badge tone="warning">Chờ xử lý</Badge>
+                {late && <p>Đã nhận bù đủ theo phân bổ #{item.allocation_id}. Xác nhận chỉ kết thúc sai lệch, không cộng tồn lần nữa.</p>}
+                {receipts.map(r => <p key={r.id}>Phiếu {r.code} · đạt {quantity(r.good)} · cách ly {quantity(r.quarantined)}</p>)}
+                {blocked && <p>Chưa khớp lượng thiếu với các phiếu nhận. Đối chiếu lịch sử trước khi xử lý.</p>}
+                {!blocked && mayResolve && <form className="qcw-inline-form" onSubmit={e => {
+                  form(e)
+                  confirm({ action: 'resolve', title: late ? 'Xác nhận đã nhận bù đủ?' : item.kind === 'SHORTAGE' ? 'Kết thúc phần thiếu chưa nhận?' : 'Xác nhận xử lý sai lệch?',
+                    data: { transfer_id: detail.id, issue_id: item.id, reason: value(`resolution-${item.id}`),
+                      ...(late ? { disposition: 'RECEIVED_LATE', receipt_ids: receipts.map(r => r.id) } : {}) } })
+                }}>
+                  {input(late ? 'Căn cứ đối chiếu nhận bù' : 'Căn cứ xử lý (không tự giải phóng cách ly)', `resolution-${item.id}`)}
+                  <button className="qcw-button" disabled={disabled}>{late ? 'Xác nhận đã nhận bù' : 'Xác nhận xử lý'}</button>
+                </form>}
+              </>}
+            </div>
+          }) : <p className="qcw-muted">Chưa có sai lệch được ghi.</p>}
+        </section>
         <section className="qcw-panel"><h3>Lịch sử thực nhận</h3>{detail.receipts.map(r=><div key={r.id} className="qcw-record-detail"><strong>{r.code}</strong><p>{r.received_by} · {new Date(r.received_at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}</p>{r.lines.map(l=><p key={l.allocation_id}>Phân bổ #{l.allocation_id}: đạt {quantity(l.good)}, cách ly {quantity(l.damaged)}</p>)}</div>)}</section>
       </>}
     </>}
-    {decision && <ConfirmDialog confirmation={{ title: decision.title, description: confirmationText[decision.action], label: 'Xác nhận', action: decision.action, payload: decision.data, danger: ['cancel','reject','resolve'].includes(decision.action) }} busy={busy} error={error} onCancel={()=>setDecision(null)} onConfirm={()=>void run(decision.action,decision.data)} />}
+    {decision && <ConfirmDialog confirmation={{ title: decision.title, description: decision.data.disposition === 'RECEIVED_LATE' ? 'Đối chiếu các phiếu nhận bù đã ghi. Không đổi tồn, không đóng thiếu và không giải phóng hàng cách ly.' : confirmationText[decision.action], label: 'Xác nhận', action: decision.action, payload: decision.data, danger: ['cancel','reject','resolve'].includes(decision.action) }} busy={busy} error={error} onCancel={()=>setDecision(null)} onConfirm={()=>void run(decision.action,decision.data)} />}
   </div>
 }

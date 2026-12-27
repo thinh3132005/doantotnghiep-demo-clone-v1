@@ -11,7 +11,7 @@ from access_audit.models import StaffProfile, StaffProfileGrant, StaffLocationGr
 from . import test_qc as qc_tests
 from . import test_demand_forecasts as forecast_tests
 from .business_time import business_date
-from .demand_forecasts import import_synthetic_forecast
+from .forecast_test_data import confirmed
 from .ledger import apply_stock_change
 from .models import ReplenishmentProposal, ReplenishmentTransferDraft, Store, StockLocation, StockLot, StockPosition, StockLedgerEntry, StockTransfer, TransferAllocation, TransferReceipt, TransferSourcePlan
 from .permissions import VIEW_STOCK_ACTION
@@ -131,7 +131,7 @@ class TransferTests(TestCase):
         payload['forecasts'] = [{'sku_ref': self.product.sku, 'store_ref': store.code, 'quality': 'READY',
                                  'days': [{'date': (today + timedelta(days=day)).isoformat(), 'quantity': '3'}
                                           for day in range(1, 31)]}]
-        import_synthetic_forecast(payload)
+        confirmed(payload)
         self.call('approve', dict(transfer_id=self.draft('1').pk, reason='Giữ một đơn vị'))
         apply_stock_change(location=self.central, lot=StockLot.objects.get(pk=self.lot_a),
                            quarantined_delta=Decimal(1), system_actor='test', reason='Fixture', reference='HOLD-QC')
@@ -192,7 +192,7 @@ class TransferTests(TestCase):
                 'days': [{'date': (today + timedelta(days=day)).isoformat(), 'quantity': demand}
                          for day in range(1, 31)],
             })
-        import_synthetic_forecast(payload)
+        confirmed(payload)
         unplanned = StockLocation.objects.create(code='UNPLANNED', name='Chưa cấu hình')
         Store.objects.create(code='UNPLANNED', stock_location=unplanned)
         StaffLocationGrant.objects.create(user=self.destination_user, location=unplanned)
@@ -245,7 +245,7 @@ class TransferTests(TestCase):
             'days': [{'date': (today + timedelta(days=day)).isoformat(), 'quantity': '3'}
                      for day in range(1, 31)],
         }])
-        import_synthetic_forecast(payload)
+        confirmed(payload)
         operations = StaffProfileGrant.objects.get(user=self.receiver, profile=StaffProfile.POINT_OPERATIONS)
         management = StaffProfileGrant.objects.get(user=self.manager, profile=StaffProfile.MANAGEMENT)
         for grant, actions in [(operations, [CREATE, VIEW_STOCK_ACTION]), (management, [REVIEW, VIEW_STOCK_ACTION])]:
@@ -258,6 +258,22 @@ class TransferTests(TestCase):
         self.client.force_login(actor)
         return self.client.post(self.proposal_url, {'action': action, 'data': data, 'event_id': event or str(uuid4())},
                                 content_type='application/json')
+
+    def test_expired_forecast_cannot_start_transfer_but_replay_is_read_only(self):
+        self.proposal_fixture()
+        item = self.proposal_request(self.receiver, 'create', {'sku': self.product.sku}).json()['id']
+        decision = {'id': item, 'reason': 'Review', 'quantities': {'TR-STORE': '3'}}
+        self.assertEqual(self.proposal_request(self.manager, 'accept', decision).status_code, 200)
+        data = {'id': item, 'destination': self.other.code}
+        late = business_date() + timedelta(days=30)
+        with patch('inventory.replenishment_proposals.business_date', return_value=late):
+            self.assertEqual(self.proposal_request(self.receiver, 'draft', data).status_code, 400)
+            self.assertFalse(StockTransfer.objects.exists())
+        response = self.proposal_request(self.receiver, 'draft', data, 'one')
+        self.assertEqual(response.status_code, 200)
+        with patch('inventory.replenishment_proposals.business_date', return_value=late):
+            self.assertEqual(self.proposal_request(self.receiver, 'draft', data, 'one').json(), response.json())
+            self.assertEqual(StockTransfer.objects.count(), 1)
 
     def test_proposal_separates_review_from_draft_and_replays_safely(self):
         self.proposal_fixture()

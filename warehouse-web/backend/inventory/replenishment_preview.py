@@ -16,7 +16,7 @@ from .ledger import read_stock_snapshot
 from .location_activity import require_active_locations
 from .models import DemandForecastSeries, StockPosition, Store, StoreReplenishmentPolicy
 from .qc import effective_policy
-from .receiving import transfer_incoming_quantity
+from .arrival_window import open_transfer_commitments
 from .replenishment_math import calculate_store_shortfall
 from .transfers import effective_source_plan, valid_lot
 
@@ -51,17 +51,21 @@ def read_central_capacity(*, source, product, as_of, usable_through=None):
     }
 
 
-def preview_central_source(*, source, product, as_of, shortfall):
-    result = read_central_capacity(source=source, product=product, as_of=as_of)
+def preview_central_source(*, source, product, as_of, shortfall, usable_through=None):
+    result = read_central_capacity(source=source, product=product, as_of=as_of, usable_through=usable_through)
     if result['status'] == 'READY':
         calculation = result['calculation']
         possible = min(shortfall, Decimal(calculation['surplus']))
+        if usable_through is not None:
+            if product.quantity_step is None:
+                return {'status': 'MISSING_QUANTITY_STEP', 'location': source.code}
+            possible -= possible % product.quantity_step
         calculation['possible'] = format(possible, 'f')
         calculation['remaining_shortfall'] = format(shortfall - possible, 'f')
     return result
 
 
-def preview_central_allocation(*, source, product, stores, as_of=None, include_basis=False):
+def preview_central_allocation(*, source, product, stores, as_of=None, include_basis=False, simulation=False):
     today = as_of or business_date()
     result = {'sku': product.sku, 'product_name': product.name, 'unit': product.base_unit.code,
               'as_of': today.isoformat(), 'allocations': [], 'skipped': []}
@@ -73,8 +77,9 @@ def preview_central_allocation(*, source, product, stores, as_of=None, include_b
         return {**result, 'status': capacity['status']}
 
     candidates = []
+    through = today
     for store in stores:
-        preview = preview_store_replenishment(store=store, product=product, as_of=today)
+        preview = preview_store_replenishment(store=store, product=product, as_of=today, simulation=simulation)
         if include_basis:
             result.setdefault('basis', []).append({
                 'store_id': store.pk, 'location_id': store.stock_location_id,
@@ -86,8 +91,13 @@ def preview_central_allocation(*, source, product, stores, as_of=None, include_b
             continue
         shortfall = Decimal(preview['calculation']['shortfall'])
         if shortfall > ZERO:
+            through = max(through, date.fromisoformat(preview['forecast']['window_end']))
             candidates.append(({**row, 'projected_stockout': preview['projected_stockout']}, shortfall))
 
+    if through > today:
+        capacity = read_central_capacity(source=source, product=product, as_of=today, usable_through=through)
+        if capacity['status'] != 'READY':
+            return {**result, 'status': capacity['status']}
     surplus = Decimal(capacity['calculation']['surplus'])
     allocations, remaining = allocate_surplus(candidates, surplus, step)
     return {**result, 'status': 'READY', 'source': capacity, 'quantity_step': format(step, 'f'),
@@ -148,7 +158,7 @@ def configure_store_replenishment(*, store, product, effective_from, lead_time_d
     return policy
 
 
-def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=None, timed_incoming=None):
+def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=None, timed_incoming=None, simulation=False):
     today = as_of or business_date()
     location = store.stock_location
     result = {'as_of': today.isoformat(), 'store': store.code, 'location': location.code,
@@ -159,27 +169,23 @@ def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=Non
         return {**result, 'status': 'MISSING_POLICY'}
     result['policy'] = {'id': policy.pk, 'effective_from': policy.effective_from.isoformat(),
                         'lead_time_days': policy.lead_time_days, 'safety_stock': format(policy.safety_stock, 'f')}
-    series = (
-        DemandForecastSeries.objects.filter(
-            store=store, location=location, product=product, run__cutoff__lte=today, run__source_kind='operational',
-        ).select_related('run').order_by('-run__cutoff', '-run_id').first()
-        or DemandForecastSeries.objects.filter(
-            store=store, location=location, product=product, run__cutoff__lte=today, run__source_kind='synthetic',
-        ).select_related('run').order_by('-run__cutoff', '-run_id').first()
-    )
-    if series is None:
+    from .counter_demand import verified_pos
+    series = DemandForecastSeries.objects.filter(
+        store=store, location=location, product=product, run__cutoff__lte=today,
+        run__source_kind='synthetic' if simulation else 'operational',
+    ).select_related('run', 'product', 'location', 'store').order_by('-run__cutoff', '-run_id').first()
+    if series is None or (not simulation and (series.run.cutoff >= today or not verified_pos(series))):
         return {**result, 'status': 'MISSING_FORECAST'}
     report = series.run
-    # The purchase preview is labelled synthetic. Never substitute operational
-    # demand or fall back to an older simulation when that feed is selected.
-    if purchase_lead is not None and report.source_kind != 'synthetic':
-        return {**result, 'status': 'MISSING_FORECAST'}
     result['forecast'] = {'id': series.pk, 'run_id': report.pk, 'source': report.source,
                           'source_version': report.source_version, 'source_kind': report.source_kind,
                           'model_version': report.model_version, 'cutoff': report.cutoff.isoformat(),
                           'quality': series.quality}
     if series.quality != DemandForecastSeries.Quality.READY:
         return {**result, 'status': 'INSUFFICIENT_HISTORY'}
+    from .demand_forecasts import totals
+    result['forecast']['totals'] = totals(series)
+    result['forecast']['silent_history'] = not simulation and not any(Decimal(v) for v in series.quantities)
     offset = (today - report.cutoff).days
     forecast = [Decimal(amount) for amount in series.quantities[offset:]]
     lead_days = policy.lead_time_days + (purchase_lead or 0)
@@ -188,16 +194,27 @@ def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=Non
 
     window_end = today + timedelta(days=lead_days)
     position = read_stock_snapshot(location=location, sku=product.sku)
-    expiry_policy = effective_policy(product, on_date=today) if purchase_lead is not None else None
-    accepts_no_expiry = purchase_lead is None or (
+    expiry_policy = effective_policy(product, on_date=today)
+    accepts_no_expiry = (
         expiry_policy is not None and expiry_policy.expiry_mode == 'NOT_APPLICABLE'
     )
     available = sum((row['available'] for row in position['lots']
                      if (row['expires_on'] is None and accepts_no_expiry)
                      or (row['expires_on'] is not None and row['expires_on'] >=
-                         (window_end if purchase_lead is not None else today))), ZERO)
-    incoming = (timed_incoming(policy, window_end) if purchase_lead is not None
-                else transfer_incoming_quantity(location=location, sku=product.sku))
+                         window_end)), ZERO)
+    if purchase_lead is not None:
+        incoming = timed_incoming(policy, window_end)
+    else:
+        commitments = open_transfer_commitments(location, product, policy, today, window_end)
+        shipped = [r for r in commitments if r['status'] != 'APPROVED']
+        outstanding = sum((Decimal(r['quantity']) for r in shipped), ZERO)
+        incoming = sum((Decimal(r['quantity']) for r in shipped if r['counted']), ZERO)
+        # No source references, document numbers or lot identities for destination-only readers.
+        result['incoming'] = {
+            'outstanding': format(outstanding, 'f'), 'excluded': format(outstanding - incoming, 'f'),
+            'estimates': [{'eta': r['estimated_arrival'], 'quantity': r['quantity'], 'counted': r['counted']}
+                          for r in shipped],
+        }
     calculation = calculate_store_shortfall(daily_forecast=forecast,
                                             lead_time_days=lead_days, safety_stock=policy.safety_stock,
                                             available=available, confirmed_incoming=incoming)
@@ -206,7 +223,7 @@ def preview_store_replenishment(*, store, product, as_of=None, purchase_lead=Non
     result['forecast']['window_start'] = (today + timedelta(days=1)).isoformat()
     result['forecast']['window_end'] = window_end.isoformat()
     result['calculation'] = {key: format(value, 'f') for key, value in asdict(calculation).items()}
-    # Incoming is confirmed but has no arrival date for forecasting depletion.
+    # Priority remains conservative: no unconfirmed ETA can postpone the stockout date.
     remaining = available
     if not remaining:
         result['projected_stockout'] = today.isoformat()

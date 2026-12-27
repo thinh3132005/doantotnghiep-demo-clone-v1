@@ -33,7 +33,7 @@ class ReplenishmentPreviewTests(TestCase):
         return configure_store_replenishment(**(args | overrides))
 
     def preview(self, date=None, store=None):
-        return preview_store_replenishment(store=store or self.store, product=self.product, as_of=date or self.cutoff)
+        return preview_store_replenishment(store=store or self.store, product=self.product, as_of=date or self.cutoff, simulation=True)
 
     def test_policy_is_effective_dated_explicit_and_audited(self):
         self.assertEqual(self.preview()['status'], 'MISSING_POLICY')
@@ -68,7 +68,7 @@ class ReplenishmentPreviewTests(TestCase):
             row['quantity'] = str(number + 3)
         import_synthetic_forecast(payload)
         today = self.cutoff + timedelta(days=1)
-        valid = StockLot.objects.create(product=self.product, receipt_line_ref='VALID', expires_on=today)
+        valid = StockLot.objects.create(product=self.product, receipt_line_ref='VALID', expires_on=today + timedelta(days=2))
         expired = StockLot.objects.create(product=self.product, receipt_line_ref='EXPIRED', expires_on=self.cutoff)
         for lot, physical, held, isolated in [(valid, '7', '1', '2'), (expired, '5', '0', '0')]:
             apply_stock_change(location=self.first, lot=lot, physical_delta=Decimal(physical),
@@ -85,14 +85,29 @@ class ReplenishmentPreviewTests(TestCase):
         self.client.force_login(self.viewer)
         self.assertEqual(self.client.get(self.url, {'store': 'STORE-B', 'sku': self.product.sku}).status_code, 404)
         with patch('inventory.replenishment_preview.business_date', return_value=today):
-            response = self.client.get(self.url, {'store': 'STORE-A', 'sku': self.product.sku})
+            response = self.client.get(self.url, {'store': 'STORE-A', 'sku': self.product.sku, 'simulation': '1'})
         self.assertEqual(response.status_code, 200)
         out = response.json()
         self.assertEqual(out['forecast']['window_start'], (today + timedelta(days=1)).isoformat())
         self.assertEqual(out['stock'], {'physical': '12.000000', 'reserved': '1.000000', 'quarantined': '2.000000',
                                         'expired_available': '5.000000'})
         self.assertEqual({key: Decimal(value) for key, value in out['calculation'].items()},
-                         {'lead_time_demand': 11, 'safety_stock': 3, 'available': 4, 'confirmed_incoming': 2,
-                          'inventory_position': 6, 'reorder_point': 14, 'shortfall': 8})
+                         {'lead_time_demand': 11, 'safety_stock': 3, 'available': 4, 'confirmed_incoming': 0,
+                          'inventory_position': 4, 'reorder_point': 14, 'shortfall': 10})
+        self.assertEqual(Decimal(out['incoming']['excluded']), 2)
         self.assertEqual(StockLedgerEntry.objects.count(), before)
         self.assertEqual(self.client.post(self.url, {}).status_code, 405)
+
+    def test_no_fallback_or_ai_generation(self):
+        self.policy()
+        run, _ = import_synthetic_forecast(fixtures.DemandForecastTests().payload())
+        self.client.force_login(self.viewer)
+        params = {'store': 'STORE-A', 'sku': self.product.sku}
+        with patch('inventory.replenishment_preview.business_date', return_value=self.cutoff + timedelta(days=1)):
+            self.assertEqual(self.client.get(self.url, params).json()['status'], 'MISSING_FORECAST')
+            self.assertEqual(self.client.get(self.url, params | {'simulation': '1'}).json()['status'], 'READY')
+            type(run).objects.filter(pk=run.pk).update(source_kind='operational', source='sales-counter')
+            self.assertEqual(self.client.get(self.url, params).json()['status'], 'MISSING_FORECAST')
+        result = self.client.post('/api/inventory/ai/demand-forecasts/run/')
+        self.assertEqual(result.json()['status'], 'MISSING_FORECAST')
+        self.assertEqual(type(run).objects.count(), 1)

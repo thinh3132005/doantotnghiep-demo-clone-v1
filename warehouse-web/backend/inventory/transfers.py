@@ -179,6 +179,11 @@ def _create(actor, data, source):
 
 
 def _approve(actor, data, transfer):
+    from .counter_demand import require_pos_basis
+    from .models import ReplenishmentTransferDraft
+    link = ReplenishmentTransferDraft.objects.filter(transfer=transfer).select_related('proposal').first()
+    if link:
+        require_pos_basis(link.proposal)
     if transfer.status != 'DRAFT' or transfer.created_by_id == actor.pk:
         raise ValidationError('Chỉ người khác được duyệt phiếu đang chờ.')
     list(StockPosition.objects.select_for_update().filter(location=transfer.source).order_by('pk'))
@@ -206,6 +211,11 @@ def _approve(actor, data, transfer):
 
 
 def _dispatch(actor, data, transfer):
+    from .counter_demand import require_pos_basis
+    from .models import ReplenishmentTransferDraft
+    link = ReplenishmentTransferDraft.objects.filter(transfer=transfer).select_related('proposal').first()
+    if link:
+        require_pos_basis(link.proposal)
     if transfer.status != 'APPROVED':
         raise ValidationError('Chỉ xuất phiếu đã duyệt và giữ đủ hàng.')
     list(StockPosition.objects.select_for_update().filter(location=transfer.source).order_by('pk'))
@@ -317,22 +327,57 @@ def _issue(actor, data, transfer):
     return item
 
 
+def late_receipt_match(item, allocation):
+    """Use only uniquely attributable posted receipts. Recheck under the transfer lock on write."""
+    if (item.kind != 'SHORTAGE' or item.resolved_at or allocation is None
+            or allocation.line.transfer_id != item.transfer_id or allocation.pk != item.allocation_id
+            or allocation.closed_shortage or allocation.received != allocation.quantity):
+        return []
+    if TransferIssue.objects.filter(allocation=allocation, kind='SHORTAGE').exclude(pk=item.pk).exists():
+        return []
+    lines = list(TransferReceiptLine.objects.filter(
+        allocation=allocation, receipt__transfer_id=item.transfer_id,
+    ).select_related('receipt').order_by('receipt_id'))
+    if sum((line.good + line.damaged for line in lines), ZERO) != allocation.received:
+        return []
+    later = [line for line in lines if line.receipt.received_at > item.recorded_at]
+    if sum((line.good + line.damaged for line in later), ZERO) != item.quantity:
+        return []
+    return [{'id': line.receipt_id, 'code': line.receipt.code, 'line_id': line.pk,
+             'good': str(line.good), 'quarantined': str(line.damaged)} for line in later]
+
+
 def _resolve(actor, data, transfer):
     item = TransferIssue.objects.select_for_update().filter(pk=data.get('issue_id'), transfer=transfer).first()
     if item is None or item.resolved_at or item.recorded_by_id == actor.pk:
         raise ValidationError('Sai lệch không còn mở hoặc người ghi đang tự xác nhận.')
     reason = text(data.get('reason'), 'Căn cứ xác nhận xử lý')
+    late = data.get('disposition') == 'RECEIVED_LATE'
+    if ('disposition' in data or 'receipt_ids' in data) and not (late and item.kind == 'SHORTAGE'):
+        raise ValidationError('Chỉ đối chiếu nhận bù cho sai lệch thiếu.')
+    result = {'resolved': True, 'closed_shortage': '0', 'stock_changed': False}
+    resolution = reason
     if item.kind == 'SHORTAGE':
         allocation = TransferAllocation.objects.select_for_update().get(pk=item.allocation_id)
-        if item.quantity > pending(allocation):
-            raise ValidationError('Phần thiếu đã được nhận hoặc xử lý ở hồ sơ khác.')
-        # Explicit disposition closes transit accounting only; source was already shipped.
-        allocation.closed_shortage += item.quantity
-        allocation.save(update_fields=['closed_shortage'])
-    item.resolved_by, item.resolved_at, item.resolution = actor, timezone.now(), reason
+        if late:
+            matches = late_receipt_match(item, allocation)
+            ids = data.get('receipt_ids')
+            if (not matches or not isinstance(ids, list) or any(type(pk) is not int for pk in ids)
+                    or ids != [row['id'] for row in matches]):
+                raise ValidationError('Chưa khớp đủ phiếu nhận bù của phân bổ. Hãy tải lại và đối chiếu.')
+            result.update(disposition='RECEIVED_LATE', receipts=matches, allocation_id=allocation.pk,
+                          transfer_id=transfer.pk, quantity=str(item.quantity), lot_id=allocation.lot_id)
+            resolution = 'Đã nhận bù qua ' + ', '.join(f"#{row['id']} ({row['code']})" for row in matches) + '. ' + reason
+        else:
+            if item.quantity > pending(allocation):
+                raise ValidationError('Không đủ lượng chờ để đóng thiếu. Hãy kiểm tra các phiếu nhận bù.')
+            allocation.closed_shortage += item.quantity
+            allocation.save(update_fields=['closed_shortage'])
+            result['closed_shortage'] = str(item.quantity)
+    item.resolved_by, item.resolved_at, item.resolution = actor, timezone.now(), resolution
     item.save(update_fields=['resolved_by','resolved_at','resolution'])
     update_state(transfer)
-    audit(actor, 'issue.resolved', item, {'resolved': False}, {'resolved': True, 'closed_shortage': str(item.quantity) if item.kind == 'SHORTAGE' else '0', 'stock_changed': False}, reason, transfer.destination)
+    audit(actor, 'issue.resolved', item, {'resolved': False}, result, reason, transfer.destination)
     return item
 
 

@@ -14,10 +14,12 @@ from .permissions import can_view_stock
 
 
 def _summary(series):
+    from .counter_demand import verified_pos
     run = series.run
+    kind = run.source_kind if run.source_kind == 'synthetic' or verified_pos(series) else 'unverified'
     return {'id': series.pk, 'run_id': run.pk, 'sku': series.product.sku, 'product_name': series.product.name,
             'unit': series.product.base_unit.code, 'store': series.store.code, 'location': series.location.code,
-            'source': run.source, 'source_version': run.source_version, 'source_kind': run.source_kind,
+            'source': run.source, 'source_version': run.source_version, 'source_kind': kind,
             'model_version': run.model_version, 'created_at': run.created_at.isoformat(),
             'cutoff': run.cutoff.isoformat(), 'history_start': run.history_start.isoformat(),
             'quality': series.quality, 'totals': totals(series)}

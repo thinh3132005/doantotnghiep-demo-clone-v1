@@ -187,6 +187,8 @@ def _draft(actor, item, destination, event_id):
     existing = item.drafts.filter(destination=destination).first()
     if existing:
         return existing.transfer_id
+    from .counter_demand import require_pos_basis
+    require_pos_basis(item, new_draft_at=business_date())
     _original_stores(item)
     require_active_locations([destination.pk])
     _lock_positions(item.product, [item.source_id])

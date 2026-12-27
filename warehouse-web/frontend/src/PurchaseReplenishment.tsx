@@ -59,7 +59,7 @@ async function api<T>(query = '', options?: RequestInit) {
 function Basis({ result }: { result: Preview }) {
   return <>
     <div className="qcw-section-heading"><div><h3>{result.sku} · {result.product_name}</h3>
-      <p>{result.location} · {result.as_of} · Đơn vị {result.unit}</p></div><Badge tone="warning">Dự báo giả lập</Badge></div>
+      <p>{result.location} · {result.as_of} · Đơn vị {result.unit}</p></div><Badge tone="warning">Yêu cầu nguồn POS đã xác minh</Badge></div>
     {result.blockers.length > 0 && <div className="qcw-message qcw-message--error" role="alert">
       <strong>Chưa thể lập đề xuất mua</strong><ul>{result.blockers.map(message => <li key={message}>{message}</li>)}</ul>
     </div>}

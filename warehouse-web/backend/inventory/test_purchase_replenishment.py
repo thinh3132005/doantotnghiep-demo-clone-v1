@@ -14,7 +14,8 @@ from access_audit.models import AuditEntry, StaffActionGrant, StaffLocationGrant
 from sales.models import Product, UnitOfMeasure
 
 from .business_time import business_date
-from .demand_forecasts import MODEL_VERSION, import_synthetic_forecast
+from .forecast_test_data import confirmed
+from .demand_forecasts import MODEL_VERSION
 from .ledger import apply_stock_change
 from .models import (
     PurchaseOrder, PurchaseOrderLine, PurchaseOrderSendAttempt, PurchaseOrderSupplierResponse,
@@ -64,7 +65,7 @@ class PurchaseScenario:
             configure_store_replenishment(store=store, product=product, effective_from=self.today,
                                           lead_time_days=2, safety_stock=Decimal('1'), reason='Cấu hình thử')
         if forecast:
-            import_synthetic_forecast({
+            confirmed({
                 'source': 'QA synthetic', 'source_version': sku, 'kind': 'synthetic', 'model': MODEL_VERSION,
                 'forecast_as_of': self.today.isoformat(),
                 'forecasts': [{'sku_ref': sku, 'store_ref': store.code, 'quality': 'READY', 'days': [
@@ -122,6 +123,8 @@ class PurchaseScenario:
             reviewed_at=timezone.now(), accepted={'quantity': str(quantity)},
             snapshot={'sku': product.sku, 'unit': product.base_unit.code, 'as_of': self.today.isoformat()},
         )
+        from .purchase_replenishment import preview_purchase
+        values['snapshot'] = preview_purchase(source=self.central, product=product, stores=self.stores)
         proposal = ReplenishmentProposal.objects.create(**(values | overrides))
         proposal.destinations.set(store.stock_location_id for store in self.stores)
         return proposal
@@ -394,15 +397,15 @@ class PurchaseReplenishmentTests(TestCase):
         self.assertEqual(self.preview()['status'], 'BLOCKED')
         self.assertFalse(ReplenishmentProposal.objects.exists())
 
-    def test_operational_source_and_short_horizon_are_not_used(self):
-        DemandForecastRun.objects.filter(source_version=self.product.sku).update(source_kind='operational')
+    def test_synthetic_source_and_short_horizon_are_not_used(self):
+        DemandForecastRun.objects.filter(source_version=self.product.sku).update(source_kind='synthetic')
         preview = self.preview()
         self.assertEqual(preview['status'], 'BLOCKED')
         self.assertEqual(preview['basis'][0]['status'], 'MISSING_FORECAST')
         self.assertIsNone(preview['basis'][0]['forecast'])
         self.assertEqual(self.command('create', 'wrong-source', sku=self.product.sku).status_code, 409)
         self.assertFalse(ReplenishmentProposal.objects.exists())
-        DemandForecastRun.objects.filter(source_version=self.product.sku).update(source_kind='synthetic')
+        DemandForecastRun.objects.filter(source_version=self.product.sku).update(source_kind='operational')
         configure_store_replenishment(
             store=self.case.stores[0], product=self.product, effective_from=self.case.today - timedelta(days=1),
             lead_time_days=30, safety_stock=Decimal('1'), reason='Fixture',
@@ -496,7 +499,7 @@ class ConcurrentPurchaseAllocationTests(TransactionTestCase):
 
     def test_two_suppliers_cannot_consume_same_remaining_quantity(self):
         scenario = PurchaseScenario()
-        product = scenario.product(forecast=False)
+        product = scenario.product()
         proposal = scenario.accepted_proposal(product, 4)
         buyer = scenario.user('concurrent-po-buyer', StaffProfile.PURCHASING, CREATE_PO_ACTION)
         alternate = Supplier.objects.create(code='BUY-ALT', name='Nhà cung cấp thứ hai')

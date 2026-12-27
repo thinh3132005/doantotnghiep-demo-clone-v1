@@ -40,7 +40,7 @@ class ReplenishmentPreviewView(APIView):
         product = Product.objects.filter(sku__iexact=sku).select_related('base_unit').first()
         if product is None:
             return Response({'detail': 'Không tìm thấy SKU.'}, status=404)
-        result = preview_store_replenishment(store=store, product=product)
+        result = preview_store_replenishment(store=store, product=product, simulation=request.query_params.get('simulation') == '1')
         result['central_source'] = None
         if result['status'] == 'READY':
             shortfall = Decimal(result['calculation']['shortfall'])
@@ -51,6 +51,7 @@ class ReplenishmentPreviewView(APIView):
                 else:
                     result['central_source'] = preview_central_source(
                         source=source, product=product, as_of=date.fromisoformat(result['as_of']), shortfall=shortfall,
+                        usable_through=date.fromisoformat(result['forecast']['window_end']),
                     )
         return Response(result, headers={'Cache-Control': 'no-store'})
 

@@ -37,6 +37,8 @@ class AiDemandForecastAnalyticsView(APIView):
         payload = get_ai_forecast_analytics(scope_location_ids=scope, series_id=series_id)
         if "detail" in payload:
             return Response(payload, status=404)
+        if payload.get('status') == 'MISSING_FORECAST':
+            return Response(payload, status=404)
         return Response(payload, headers={"Cache-Control": "no-store"})
 
 
@@ -49,7 +51,7 @@ class AiDemandForecastRunView(APIView):
         if not scope:
             return Response({"detail": "Bạn chưa có quyền chạy dự báo nhu cầu Kho."}, status=403)
         payload = run_ai_demand_forecast(actor=request.user, scope_location_ids=scope)
-        if payload.get("status") == "EMPTY":
+        if payload.get("status") in ("EMPTY", "MISSING_FORECAST"):
             return Response(payload, status=400)
         return Response(payload, status=201, headers={"Cache-Control": "no-store"})
 
@@ -69,4 +71,6 @@ class AiReplenishmentRecommendationsView(APIView):
             urgency_filter=urgency,
             query_text=q,
         )
+        if payload.get('status') == 'MISSING_FORECAST':
+            return Response(payload, status=404)
         return Response(payload, headers={"Cache-Control": "no-store"})
