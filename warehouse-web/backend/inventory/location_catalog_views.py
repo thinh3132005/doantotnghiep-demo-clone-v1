@@ -43,12 +43,16 @@ def _access(user, context=""):
         source = StockLocation.objects.filter(is_central=True, is_active=True).first()
         if source is None or not allowed(user, "create", source):
             raise PermissionError("Không có quyền lập điều chuyển tại kho trung tâm.")
-        return actions, points.filter(is_active=True, is_central=False, store__isnull=False)
+        from .warehouse_access import route_points
+        return actions, (points | route_points(user, source)).filter(is_active=True, is_central=False, store__isnull=False)
     if context == "mapping":
         catalog.require(user, catalog.MAP)
         return actions, catalog.managed_points(user).filter(is_active=True, is_central=False, store__isnull=True)
     if context:
         raise ValidationError("Ngữ cảnh tra cứu không hợp lệ.")
+    from .warehouse_access import CATALOG_READ, has_action
+    if has_action(user, CATALOG_READ):
+        return actions, catalog.managed_points(user)
     if catalog.VIEW in actions:
         return actions, points
     readable = [point.pk for point in points if can_view_stock(user, point)]

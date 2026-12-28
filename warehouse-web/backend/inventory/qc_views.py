@@ -13,7 +13,7 @@ from .models import (
     QCLotVerification, QCPart, QCPartRevision, QCPolicyVersion, PurchaseOrder, PurchaseReceiptLine, StockLocation,
     StockPosition,
 )
-from .qc import (
+from .qc import (CHECKLIST, participated_in_checks,
     APPROVE_EXCEPTION, CHECK, CONFIGURE, CRITERIA, RECORD_DISCREPANCY, RELEASE,
     RESOLVE_DISCREPANCY, VERIFY, _central, configure_evidence, create_part,
     create_policy, decide_expiry_exception, decide_lot_verification, decide_part,
@@ -34,7 +34,7 @@ def _error(error):
 def _allowed_read(user, location):
     return (can_receive_at(user, location)
             or any(has_qc_action(user, code, location) for code in
-                   (CONFIGURE, CHECK, RELEASE, VERIFY, RECORD_DISCREPANCY,
+                   (CONFIGURE, CHECK, CHECKLIST, RELEASE, VERIFY, RECORD_DISCREPANCY,
                     RESOLVE_DISCREPANCY, APPROVE_EXCEPTION)))
 
 
@@ -42,7 +42,7 @@ def _summary(user, query=""):
     location = _central()
     if not _allowed_read(user, location):
         raise PermissionError("Không có quyền xem QC tại kho trung tâm.")
-    actions = [code for code in (CONFIGURE, CHECK, RELEASE, VERIFY, RECORD_DISCREPANCY,
+    actions = [code for code in (CONFIGURE, CHECK, CHECKLIST, RELEASE, VERIFY, RECORD_DISCREPANCY,
                                   RESOLVE_DISCREPANCY, APPROVE_EXCEPTION)
                if has_qc_action(user, code, location)]
     rule = QCEvidenceSettings.objects.order_by("-id").first()
@@ -69,6 +69,7 @@ def _summary(user, query=""):
             decision = QCDecision.objects.filter(part=part).first()
             (history if part.pk in replaced else parts).append({
                 "id": part.pk, "quantity": str(part.quantity), "status": part.status,
+                "own_checks": participated_in_checks(user, part) if RELEASE in actions and not decision else False,
                 "checks": [{"criterion": item.criterion, "result": item.result, "note": item.note,
                             "checked_by": item.checked_by.get_username()}
                            for item in part.checks.select_related("checked_by").order_by("criterion")],

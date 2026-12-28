@@ -21,7 +21,7 @@ from sales.models import Product, UnitOfMeasure
 
 from .models import (
     QCDecision, QCDiscrepancy, QCEvidence, QCEvidenceSettings, QCPart, PurchaseOrder, PurchaseOrderLine,
-    PurchaseReceiptLine, StockLedgerEntry, StockLocation, StockPosition, Supplier,
+    PurchaseReceiptLine, StockLedgerEntry, StockLocation, StockLot, StockPosition, Supplier,
     SupplierPriceVersion,
 )
 from .qc import (
@@ -105,6 +105,7 @@ class QCTests(TestCase):
         cls.supplier = Supplier.objects.create(code="QC-SUP", name="NCC QC")
         User = get_user_model()
         cls.receiver = User.objects.create_user(username="qc-receiver")
+        cls.checker = User.objects.create_user(username="independent-checker")
         cls.inspector = User.objects.create_user(username="qc-inspector")
         cls.manager = User.objects.create_user(username="qc-manager")
         cls.outsider = User.objects.create_user(username="qc-outsider")
@@ -126,6 +127,7 @@ class QCTests(TestCase):
         cls.order.approved_at = now
         cls.order.save(update_fields=["status", "approved_by", "approved_at"])
         cls.grant(cls.receiver, StaffProfile.POINT_OPERATIONS, [RECEIVE_ACTION, RECORD_DISCREPANCY], cls.central)
+        cls.grant(cls.checker, StaffProfile.QUALITY_CONTROL, [CHECK], cls.central)
         cls.grant(cls.inspector, StaffProfile.QUALITY_CONTROL, [CHECK, RELEASE, VERIFY], cls.central)
         cls.grant(cls.manager, StaffProfile.MANAGEMENT,
                   [CONFIGURE, RESOLVE_DISCREPANCY, APPROVE_EXCEPTION], cls.central)
@@ -176,7 +178,7 @@ class QCTests(TestCase):
                             purpose='DOCUMENT:DELIVERY_NOTE')
         for code in CRITERIA:
             result = "NA" if code == "EXPIRY" and na_expiry else "PASS"
-            save_check(actor=self.inspector, part_id=part.pk, criterion=code, result=result,
+            save_check(actor=self.checker, part_id=part.pk, criterion=code, result=result,
                        note="Không áp dụng cho SKU" if result == "NA" else "Đã đối chiếu")
 
     def evidence(self, *, lot_id, part_id=None, purpose="LOT_VERIFICATION"):
@@ -304,8 +306,8 @@ class QCTests(TestCase):
         self.assertTrue(AuditEntry.objects.filter(action="inventory.qc.lot_verification.decided").exists())
         with self.assertRaises(ValidationError):
             decide_part(actor=self.inspector, part_id=part.pk, outcome="RELEASE", reason="Chưa kiểm tra lại")
-        save_check(actor=self.inspector, part_id=part.pk, criterion="LOT_CODE", result="PASS", note="Đã đối chiếu lại")
-        save_check(actor=self.inspector, part_id=part.pk, criterion="EXPIRY", result="PASS", note="Đã đối chiếu lại")
+        save_check(actor=self.checker, part_id=part.pk, criterion="LOT_CODE", result="PASS", note="Đã đối chiếu lại")
+        save_check(actor=self.checker, part_id=part.pk, criterion="EXPIRY", result="PASS", note="Đã đối chiếu lại")
         decide_part(actor=self.inspector, part_id=part.pk, outcome="RELEASE", reason="Đã kiểm tra lại")
 
     def test_received_quantity_discrepancy_blocks_only_its_lot(self):
@@ -337,9 +339,9 @@ class QCTests(TestCase):
         configure_evidence(actor=self.manager, max_file_bytes=1000, retention_days=10, business_timezone="Asia/Ho_Chi_Minh")
         part = create_part(actor=self.inspector, lot_id=self.lot_a, quantity="1")
         with self.assertRaises(ValidationError):
-            save_check(actor=self.inspector, part_id=part.pk, criterion="SKU", result="NA", note="Không rõ")
+            save_check(actor=self.checker, part_id=part.pk, criterion="SKU", result="NA", note="Không rõ")
         with self.assertRaises(ValidationError):
-            save_check(actor=self.inspector, part_id=part.pk, criterion="EXPIRY", result="NA", note="")
+            save_check(actor=self.checker, part_id=part.pk, criterion="EXPIRY", result="NA", note="")
         self.checks(part, na_expiry=True)
         decide_part(actor=self.inspector, part_id=part.pk, outcome="RELEASE", reason="SKU không hạn dùng")
         self.assertEqual(StockPosition.objects.get(location=self.central, lot_id=self.lot_a).available, Decimal("1"))
@@ -358,6 +360,21 @@ class QCTests(TestCase):
         })
         self.assertEqual(response.status_code, 400)
         self.assertEqual(QCEvidence.objects.count(), 0)
+
+    def test_qc_search_uses_persisted_lot_and_product_fields(self):
+        endpoint = '/api/inventory/qc/'
+        self.client.force_login(self.inspector)
+        lot = StockLot.objects.get(pk=self.lot_a)
+        lot.supplier_lot_code = 'QC-JZ9-LOT'
+        lot.save(update_fields=['supplier_lot_code'])
+        result = self.client.get(endpoint, {'q': 'z'}).json()
+        self.assertEqual(result['matching_lots'], 1)
+        self.assertEqual([item['lot_id'] for item in result['lots']], [self.lot_a])
+        named = self.client.get(endpoint, {'q': lot.product.name.swapcase()}).json()
+        self.assertEqual({item['lot_id'] for item in named['lots']}, {self.lot_a, self.lot_b})
+        self.assertEqual(self.client.get(endpoint, {'q': 'no-match-zz'}).json()['matching_lots'], 0)
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.get(endpoint, {'q': 'JZ9'}).status_code, 403)
 
     def test_private_evidence_retention_keeps_metadata_and_audit(self):
         configure_evidence(actor=self.manager, max_file_bytes=1000, retention_days=10,

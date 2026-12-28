@@ -11,7 +11,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from access_audit.models import AuditEntry, StaffProfile
-from access_audit.policy import has_action_at_location
+from .warehouse_access import has_action_at_location
 from sales.quantities import validate_positive_base_quantity, validate_sku_quantity
 
 from .business_time import business_date

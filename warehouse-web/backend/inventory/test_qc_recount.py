@@ -6,45 +6,35 @@ from tempfile import TemporaryDirectory
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
-from django.test import TransactionTestCase
-from django.core.files.storage import FileSystemStorage
-from unittest.mock import patch
+from django.test import TransactionTestCase, override_settings
 
-from access_audit.models import StaffProfile, AuditEntry
+from access_audit.models import WarehouseAccess, AuditEntry
 from . import test_purchase_receipts as fixture
 from .models import (QCPartRevision, PurchaseReceiptLine, StockPosition, StockLedgerEntry,
-                     QCDecision, QCEvidence)
+                     QCDecision)
 from .qc import (CRITERIA, create_part, save_check, configure_evidence, create_policy, decide_part,
                  qc_today, upload_evidence, resolve_discrepancy)
 from .qc_recount import revise
 from .purchase_closure import change_purchase_closure, received_by_order_line
 from .purchase_replenishment import purchase_allocation_lines
 from .receiving import post_purchase_receipt, read_incoming_quantity
-from .permissions import CREATE_PO_ACTION, APPROVE_PO_ACTION
-from . import qc, receiving
+from .warehouse_access import DEFAULT_ACTIONS
 
 
 class RecountTests(TransactionTestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        storage = patch.object(QCEvidence._meta.get_field('file'), 'storage', FileSystemStorage(location=temp.name))
-        storage.start()
-        self.addCleanup(storage.stop)
+        settings = override_settings(QC_PRIVATE_ROOT=temp.name)
+        settings.enable()
+        self.addCleanup(settings.disable)
         f = fixture.PurchaseReceiptTests
         f.setUpTestData()
         self.f = f
         self.a, self.b, self.c = f.receiver, f.manager, f.buyer
         for actor, role, point in [(self.a, 'STAFF', f.central), (self.b, 'MANAGER', f.central),
                                    (self.c, 'MANAGER', f.central), (f.outsider, 'MANAGER', f.store)]:
-            permissions = [(StaffProfile.POINT_OPERATIONS, [receiving.RECEIVE_ACTION, qc.RECORD_DISCREPANCY])]
-            if role == 'MANAGER':
-                permissions += [(StaffProfile.MANAGEMENT, [qc.CONFIGURE, qc.RESOLVE_DISCREPANCY, APPROVE_PO_ACTION]),
-                                (StaffProfile.QUALITY_CONTROL, [qc.CHECK, qc.RELEASE, qc.VERIFY]),
-                                (StaffProfile.PURCHASING, [CREATE_PO_ACTION])]
-            for profile, actions in permissions:
-                for action in actions:
-                    f.grant(self, actor, location=point, profile=profile, action=action)
+            WarehouseAccess.objects.create(user=actor, role=role, actions=sorted(DEFAULT_ACTIONS[role])).points.add(point)
         self.receive('10','P1')
         self.line = PurchaseReceiptLine.objects.get()
         self.part = create_part(actor=self.b, lot_id=self.line.lot_id, quantity='10')
@@ -104,7 +94,7 @@ class RecountTests(TransactionTestCase):
             self.receive('1','P3')
         self.state(9,0)
         for criterion in CRITERIA:
-            save_check(actor=self.b,part_id=child.pk,criterion=criterion,result='PASS',note='test')
+            save_check(actor=self.a,part_id=child.pk,criterion=criterion,result='PASS',note='test')
         with self.assertRaises(ValidationError):
             decide_part(actor=self.b,part_id=child.pk,outcome='RELEASE',reason='no document')
         self.proof(self.a,'DOCUMENT:DELIVERY_NOTE')
@@ -226,7 +216,7 @@ class RecountTests(TransactionTestCase):
     def test_damage_stays_physical_and_blocked(self):
         item=revise(self.b,self.split)
         proof=self.proof(self.b,'DEFECT',item.second)
-        save_check(actor=self.b,part_id=item.second_id,criterion='SEAL',result='FAIL',note='test')
+        save_check(actor=self.a,part_id=item.second_id,criterion='SEAL',result='FAIL',note='test')
         decide_part(actor=self.b,part_id=item.second_id,outcome='REJECT',reason='test')
         self.assertEqual(proof.part_id,item.second_id)
         self.state(10,0)

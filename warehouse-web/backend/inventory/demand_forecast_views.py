@@ -1,12 +1,13 @@
 from datetime import timedelta
 
 from django.core.paginator import Paginator
+from django.db.models import Q
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from access_audit.models import StaffLocationGrant
+from .warehouse_access import points_for
 
 from .demand_forecasts import totals
 from .models import DemandForecastSeries
@@ -30,8 +31,7 @@ class DemandForecastView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        grants = StaffLocationGrant.objects.filter(user=request.user).select_related('location')
-        scope = [grant.location_id for grant in grants if can_view_stock(request.user, grant.location)]
+        scope = [point.pk for point in points_for(request.user) if can_view_stock(request.user, point)]
         if not scope:
             return Response({'detail': 'Bạn chưa có quyền xem dữ liệu Kho tại điểm tồn.'}, status=403)
         items = DemandForecastSeries.objects.filter(location_id__in=scope).select_related(
@@ -47,6 +47,9 @@ class DemandForecastView(APIView):
             payload = {**_summary(item), 'days': [
                 {'date': (item.run.cutoff + timedelta(days=step)).isoformat(), 'quantity': quantity}
                 for step, quantity in enumerate(item.quantities, start=1)
+            ], 'history': [
+                {'date': (item.run.history_start + timedelta(days=step)).isoformat(), 'quantity': quantity}
+                for step, quantity in enumerate(item.history_quantities)
             ]}
         else:
             sku = request.query_params.get('sku', '').strip()
@@ -55,6 +58,14 @@ class DemandForecastView(APIView):
                 items = items.filter(product__sku__iexact=sku)
             if store:
                 items = items.filter(store__code__iexact=store)
+            sku_query = request.query_params.get('sku_q', '').strip()
+            store_query = request.query_params.get('store_q', '').strip()
+            if max(len(sku_query), len(store_query)) > 255:
+                return Response({'detail': 'Từ khóa tối đa 255 ký tự.'}, status=400)
+            if sku_query:
+                items = items.filter(Q(product__sku__icontains=sku_query) | Q(product__name__icontains=sku_query))
+            if store_query:
+                items = items.filter(Q(store__code__icontains=store_query) | Q(location__name__icontains=store_query))
             page = Paginator(items.order_by('-run__cutoff', '-run_id', 'pk'), 20).get_page(request.query_params.get('page', 1))
             payload = {'results': [_summary(item) for item in page], 'count': page.paginator.count,
                        'page': page.number, 'pages': page.paginator.num_pages}

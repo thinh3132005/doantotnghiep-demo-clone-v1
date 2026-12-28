@@ -23,6 +23,8 @@ class StockSnapshotView(APIView):
     authentication_classes = [SessionAuthentication]
     permission_classes = [IsAuthenticated]
 
+    stock_permission = staticmethod(can_view_stock)
+
     def get(self, request):
         location_code = request.query_params.get("location", "").strip()
         sku = request.query_params.get("sku", "").strip()
@@ -31,7 +33,7 @@ class StockSnapshotView(APIView):
         location = StockLocation.objects.filter(code__iexact=location_code).first()
         if location is None:
             return Response({"detail": "Không tìm thấy điểm tồn."}, status=404)
-        if not can_view_stock(request.user, location):
+        if not self.stock_permission(request.user, location):
             return Response({"detail": "Không có quyền xem tồn tại điểm này."}, status=403)
         try:
             snapshot = read_stock_snapshot(location=location, sku=sku)
@@ -70,6 +72,8 @@ class StockLedgerHistoryView(APIView):
     permission_classes = [IsAuthenticated]
     page_size = 20
 
+    stock_permission = staticmethod(can_view_stock)
+
     def get(self, request):
         location_code = request.query_params.get("location", "").strip()
         if not location_code:
@@ -77,7 +81,7 @@ class StockLedgerHistoryView(APIView):
         location = StockLocation.objects.filter(code__iexact=location_code).first()
         if location is None:
             return Response({"detail": "Không tìm thấy điểm tồn."}, status=404)
-        if not can_view_stock(request.user, location):
+        if not self.stock_permission(request.user, location):
             return Response({"detail": "Không có quyền xem lịch sử tại điểm này."}, status=403)
 
         entries = StockLedgerEntry.objects.filter(location=location)

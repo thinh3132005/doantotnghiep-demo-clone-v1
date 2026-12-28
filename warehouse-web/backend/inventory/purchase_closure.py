@@ -12,8 +12,9 @@ from django.utils import timezone
 from access_audit.models import AuditEntry, StaffProfile
 
 from .models import PurchaseOrder, PurchaseOrderClosedLine, PurchaseOrderClosure, PurchaseReceiptLine, ReplenishmentProposal
+from .warehouse_access import is_local_staff
 from .permissions import APPROVE_PO_ACTION, CREATE_PO_ACTION
-from access_audit.policy import has_action_at_location
+from .warehouse_access import has_action_at_location
 
 
 ZERO = Decimal("0")
@@ -35,6 +36,8 @@ def _can_decide(actor, order):
 
 
 def _can_request(actor, order):
+    if is_local_staff(actor):
+        return False
     return _can_decide(actor, order) or has_action_at_location(
         actor, StaffProfile.PURCHASING, CREATE_PO_ACTION, order.destination,
     )

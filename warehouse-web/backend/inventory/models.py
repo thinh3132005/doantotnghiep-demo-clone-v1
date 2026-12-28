@@ -917,3 +917,14 @@ class QCPartRevision(models.Model):
                     first__isnull=False, second__isnull=False)
             ), name="qc_revision_shape"),
         ]
+
+
+class DispatchRoute(models.Model):
+    """Permission to nominate a destination only. Never grants destination access."""
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+    source = models.ForeignKey(StockLocation, related_name="+", on_delete=models.CASCADE)
+    store = models.ForeignKey(Store, related_name="+", on_delete=models.CASCADE)
+    destination = models.ForeignKey(StockLocation, related_name="+", on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("user", "source", "destination"), name="unique_dispatch_route")]

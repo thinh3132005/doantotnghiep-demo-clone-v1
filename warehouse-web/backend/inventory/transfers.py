@@ -137,8 +137,9 @@ def _create(actor, data, source):
     if destination is None:
         raise ValidationError('Đích phải là điểm tồn cửa hàng đã ánh xạ.')
     # Creating a route requires assigned scope at both ends, without implicitly granting receipt rights.
-    from access_audit.models import StaffLocationGrant
-    if not StaffLocationGrant.objects.filter(user=actor, location=destination).exists():
+    from .warehouse_access import points_for, route_points
+    if not (points_for(actor).filter(pk=destination.pk).exists()
+            or route_points(actor, source, lock=True).filter(pk=destination.pk).exists()):
         raise PermissionError('Chưa được phân công phạm vi điểm nhận để lập tuyến này.')
     require_active_locations([source.pk, destination.pk])
     if not StockLocation.objects.filter(pk=destination.pk, code__iexact=data['destination'].strip(), store__isnull=False).exists():

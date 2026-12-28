@@ -2,7 +2,8 @@ import hashlib
 import json
 from decimal import Decimal
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
+from .business_time import business_date
 from django.db.models import Max
 from django.utils import timezone
 from access_audit.models import AuditEntry
@@ -37,22 +38,42 @@ def state(line):
     return {'physical':str(line.snapshot_physical),'reserved':str(line.snapshot_reserved),'quarantined':str(line.snapshot_quarantined),'ledger_id':line.snapshot_ledger_id,'counted':str(line.counted) if line.counted is not None else None,'surplus_verified':line.surplus_verified}
 
 
+def _next_stocktake_code():
+    # Serialize across all points, including the first request of a new day.
+    # Read the VN date after waiting. Rollback releases the lock and consumes no number.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [0x4B4B, 1])
+    prefix = business_date().strftime('KK-%Y%m%d-')
+    highest = 0
+    codes = Stocktake.objects.filter(code__istartswith=prefix).values_list('code', flat=True)
+    for code in codes.iterator():
+        suffix = code[len(prefix):]
+        if suffix.isascii() and suffix.isdecimal():
+            highest = max(highest, int(suffix))
+    code = f'{prefix}{highest + 1:03d}'
+    if len(code) > Stocktake._meta.get_field('code').max_length:
+        raise ValidationError('Đã vượt giới hạn mã kiểm kê trong ngày. Liên hệ quản trị Kho.')
+    return code
+
+
 def _create(actor, data, location):
-    code = text(data.get('code'), 'Mã phiếu', 128)
-    reason = text(data.get('reason'), 'Lý do kiểm kê')
+    if data.get('code') not in (None, ''):
+        raise ValidationError('Mã kiểm kê được cấp tự động. Tải lại giao diện trước khi lập phiếu.')
+    if not isinstance(data.get('reason'), str) or not data['reason'].strip():
+        raise ValidationError('Vui lòng nhập lý do hoặc phạm vi đếm.')
+    reason = text(data['reason'], 'Lý do hoặc phạm vi đếm')
     ids = data.get('lot_ids')
     if not isinstance(ids, list) or not ids or any(type(i) is not int or i <= 0 for i in ids) or len(set(ids)) != len(ids):
         raise ValidationError('Chọn ít nhất một lô hợp lệ, không lặp.')
-    if Stocktake.objects.filter(code__iexact=code).exists():
-        raise ValidationError('Mã phiếu đã tồn tại; kiểm tra hồ sơ trước khi gửi lại.')
     positions = list(StockPosition.objects.select_for_update(of=('self',)).filter(location=location,lot_id__in=ids).order_by('pk'))
     if len(positions) != len(ids):
         raise ValidationError('Lát đầu chỉ kiểm kê lô đã có vị thế tại điểm này; lô chưa xác định ghi sai lệch ngoài sổ.')
+    code = _next_stocktake_code()
     item = Stocktake.objects.create(code=code,location=location,reason=reason,created_by=actor)
     for position in positions:
         line = StocktakeLine(stocktake=item,lot_id=position.lot_id)
         snapshot(line,position);line.save()
-    audit(actor,'created',item,{}, {'status':item.status,'lot_ids':ids},reason,location)
+    audit(actor,'created',item,{}, {'status':item.status,'lot_ids':ids,'code':item.code},reason,location)
     return item
 
 
@@ -179,5 +200,8 @@ def execute(*,actor,action,event_id,data):
         require_active_locations([location.pk])
     handlers={'create':_create,'count':_count,'submit':_submit,'reopen':_reopen,'approve':_decide,'reject':_decide,'cancel':_cancel,'observe':_observe}
     result=handlers[action](actor,dict(data,action=action),item if item else location)
-    command.result={'id':result.pk,'stocktake_id':result.pk,'action':action};command.save(update_fields=['result'])
+    command.result={'id':result.pk,'stocktake_id':result.pk,'action':action}
+    if action == 'create':
+        command.result = {**command.result, 'code': result.code}
+    command.save(update_fields=['result'])
     return command.result

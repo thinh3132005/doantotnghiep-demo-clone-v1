@@ -10,7 +10,7 @@ from django.db import IntegrityError, connection, transaction
 from django.utils.dateparse import parse_date
 
 from access_audit.models import AuditEntry, StaffProfile
-from access_audit.policy import has_action_at_location
+from .warehouse_access import has_action_at_location
 from sales.quantities import validate_sku_quantity
 
 from .ledger import apply_stock_change

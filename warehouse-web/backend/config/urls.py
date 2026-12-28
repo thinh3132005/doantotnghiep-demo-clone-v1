@@ -11,6 +11,7 @@ from inventory.location_catalog_views import LocationCatalogView
 from inventory.product_catalog import ProductCatalogView
 from inventory.stocktake_views import StocktakeView
 from inventory.delivery_return_views import DeliveryReturnView
+from inventory.warehouse_access_views import WarehouseAccessView
 from inventory.ai_views import (
     AiDemandForecastAnalyticsView,
     AiDemandForecastRunView,
@@ -67,6 +68,7 @@ urlpatterns = [
     path("api/inventory/product-catalog/<str:kind>/<int:item_id>/", ProductCatalogView.as_view(), name="inventory-product-catalog-detail"),
     path("api/inventory/expiry-alerts/", ExpiryAlertView.as_view(), name="inventory-expiry-alerts"),
     path("api/health/", health, name="health"),
+    path("api/inventory/access/", WarehouseAccessView.as_view(), name="warehouse-access"),
     path("api/admin/session/", admin_session, name="admin-session"),
     path("api/admin/login/", admin_login, name="admin-login"),
     path("api/admin/logout/", admin_logout, name="admin-logout"),

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from access_audit.models import StaffProfile
 
 from .models import SupplierPriceVersion
+from .warehouse_access import is_local_staff
 from .permissions import (
     APPROVE_SUPPLIER_PRICE_ACTION,
     CREATE_SUPPLIER_PRICE_ACTION,
@@ -66,6 +67,7 @@ class SupplierPriceVersionListView(APIView):
             prices = prices.filter(status=status)
         response = Response({
             "can_create": can_create,
+            "own_drafts_only": is_local_staff(request.user),
             "can_approve": can_approve,
             "results": [
                 supplier_price_payload(price)

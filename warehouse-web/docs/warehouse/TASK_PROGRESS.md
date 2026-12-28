@@ -1,5 +1,11 @@
 # Tiến độ phân hệ Quản lý kho
 
+## 28/12/2026 · Ứng viên Kho nhóm trước triển khai
+
+Nền 92f620a75df2829ec77a438a96bdc9309286bdb3. Tách quyền WarehouseAccess và tuyến DispatchRoute khỏi grant cũ. Cập nhật điều chuyển, khả năng cấp hàng tại nguồn, đề xuất có người duyệt, tách checklist QC và quyết định, đánh số kiểm kê. Giữ tên trường store_name và name của nhóm, luồng nhận bù, danh mục SKU/đơn vị chỉ đọc và hợp đồng API. Không chuyển quyền hoặc dữ liệu khi tạo bảng mới. Xem [điều kiện triển khai](VPS_READINESS.md).
+
+Kiểm thử PostgreSQL 17 tách biệt chạy inventory và access_audit 348/348, có test_partner_contract, test_staff_operations, test_warehouse_access, test_stocktaking và các ca cạnh tranh. Thử nâng cấp từ schema cũ có fixture rồi đọc với ứng dụng cũ. Lượt tập trung 29/29 gồm kiểm tra trình duyệt tại 1280 và 390 px, có ca trùng suite chính. Frontend 37/37, lint và build đạt. Không chứng minh liên thông POS thật, dữ liệu 5202 hay VPS. Chưa công bố endpoint hoặc triển khai.
+
 ## 27/12/2026 · Kiểm thử hợp đồng Kho với POS trên bản sao b3bb26a
 
 - Xem [hợp đồng và cách chạy](COUNTER_DISCOVERY.md), scripts/check_counter_partner.py và inventory/test_partner_contract.py. Bộ thử dùng đăng nhập riêng, phiên HTTPS mô phỏng và CSRF, chặn giả danh người nhận, sai điểm và thiếu quyền. Xuất 3, nhận 2 rồi 1 và phát lại giữ đúng số dư. Kiểm tra thêm nhận bù sau ghi thiếu, FEFO, số lượng thập phân và các yêu cầu đồng thời.

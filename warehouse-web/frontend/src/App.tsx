@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import InternalApp from './InternalApp'
 import './styles.css'
+import './warehouse.css'
 
 function App() {
   useEffect(() => {

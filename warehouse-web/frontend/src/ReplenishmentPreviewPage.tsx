@@ -120,7 +120,7 @@ function vnd(raw: string | null | undefined) {
   return `${Math.round(n).toLocaleString('vi-VN')} ₫`
 }
 
-export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: string }) {
+export default function ReplenishmentPreviewPage({ csrfToken, staff }: { csrfToken: string; staff?: boolean }) {
   const [sku, setSku] = useState('')
   const [store, setStore] = useState('')
   const [simulation, setSimulation] = useState(false)
@@ -149,8 +149,12 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
   useEffect(() => {
     if (mode !== 'ai' || showProposals) return
     const controller = new AbortController()
-    setAiLoading(true)
-    setAiError('')
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return
+      setAiLoading(true)
+      setAiError('')
+      setAiData(null)
+    })
     const params = new URLSearchParams()
     if (urgencyFilter) params.set('urgency', urgencyFilter)
     if (aiSearch.trim()) params.set('q', aiSearch.trim())
@@ -197,7 +201,7 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
       <h1>Gợi ý nhập hàng &amp; Bổ sung kho</h1>
       <p>Đề xuất dùng lịch sử POS đã xác minh và chính sách tồn an toàn.</p></div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {!purchase && (
+        {!staff && !purchase && (
           <button type="button" className="qcw-button"
             onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>
             {showProposals ? 'Quay lại gợi ý nhập hàng' : 'Hồ sơ đề xuất'}
@@ -205,10 +209,10 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
         )}
       </div>
     </header>
-    <div className="qcw-toolbar" role="group" aria-label="Loại đề xuất">
+    {!staff && <div className="qcw-toolbar" role="group" aria-label="Loại đề xuất">
       <button type="button" className={`qcw-button ${!purchase ? 'qcw-button--primary' : ''}`} aria-pressed={!purchase} onClick={() => setPurchase(false)}>Điều chuyển</button>
       <button type="button" className={`qcw-button ${purchase ? 'qcw-button--primary' : ''}`} aria-pressed={purchase} onClick={() => setPurchase(true)}>Mua bổ sung (PO)</button>
-    </div>
+    </div>}
     {purchase ? <PurchaseReplenishment csrfToken={csrfToken} /> : <>
     {showProposals ? <ReplenishmentProposals csrfToken={csrfToken} createSku={proposalSku} /> : <>
     <section className="qcw-panel">
@@ -375,7 +379,7 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
         (mode === 'store' ? <Empty title="Chọn SKU và cửa hàng">Nhập mã SKU và mã cửa hàng trong phạm vi bạn được giao.</Empty>
           : <Empty title="Chọn SKU để xem phân bổ">Cần quyền xem tồn tại kho trung tâm và các cửa hàng cần tra cứu.</Empty>) :
         query.store === null ? (allocation ? <AllocationResult preview={allocation}
-          onPropose={() => { setProposalSku(allocation.sku); setShowProposals(true) }} /> : <p role="status">Đang tính phân bổ…</p>) : !preview ?
+          onPropose={staff ? undefined : () => { setProposalSku(allocation.sku); setShowProposals(true) }} /> : <p role="status">Đang tính phân bổ…</p>) : !preview ?
         <p role="status">Đang tính thiếu hụt…</p> : <>
           <div className="qcw-section-heading"><div><h2>{preview.sku} · {preview.product_name}</h2>
             <p>{preview.store} · {preview.location} · Ngày đánh giá {dateLabel(preview.as_of)}</p></div>
@@ -429,7 +433,7 @@ function SourcePreview({ source, unit }: { source: CentralSource; unit: string }
   </section>
 }
 
-function AllocationResult({ preview, onPropose }: { preview: AllocationPreview; onPropose: () => void }) {
+function AllocationResult({ preview, onPropose }: { preview: AllocationPreview; onPropose?: () => void }) {
   return <>
     <div className="qcw-section-heading"><div><h2>{preview.sku} · {preview.product_name}</h2>
       <p>Ngày đánh giá {dateLabel(preview.as_of)} · Cửa hàng trong phạm vi xem</p></div></div>
@@ -449,7 +453,7 @@ function AllocationResult({ preview, onPropose }: { preview: AllocationPreview; 
         <ul>{preview.skipped.map(row => <li key={row.store}>{row.store} · {checks[row.status]}</li>)}</ul>
       </details>}
       <p>Ngày dự kiến hết hàng tính từ tồn khả dụng tại cửa hàng. Lượng đang về vẫn được tính vào vị thế tồn, nhưng chưa có ngày đến để đưa vào lịch dự kiến hết hàng.</p>
-      {preview.can_create && Number(preview.total_allocated) > 0 && <button type="button"
+      {onPropose && preview.can_create && Number(preview.total_allocated) > 0 && <button type="button"
         className="qcw-button qcw-button--primary" onClick={onPropose}>Lập hồ sơ đề xuất</button>}
     </> : <p role="status">{preview.status === 'MISSING_PLAN'
       ? 'Chưa có kế hoạch bảo vệ tồn nguồn có hiệu lực cho SKU này.'

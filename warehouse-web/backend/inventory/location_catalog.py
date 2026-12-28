@@ -7,8 +7,9 @@ import json
 from django.core.exceptions import ValidationError
 from django.db.models import F, Q, Sum
 
-from access_audit.models import AuditEntry, StaffActionGrant, StaffLocationGrant, StaffProfile
+from access_audit.models import AuditEntry, StaffLocationGrant, StaffProfile
 
+from .warehouse_access import ADMINISTER, has_action, points_for
 
 from .business_time import business_date
 from .counter_returns import RETURN_SOURCE, SALE_SOURCE, ReturnBalance
@@ -33,24 +34,23 @@ class CatalogConflict(ValidationError):
 
 
 def grants(user):
-    return set(StaffActionGrant.objects.filter(
-        profile_grant__user=user, profile_grant__profile__in=PROFILES, action_code__in=ACTIONS,
-    ).values_list("action_code", flat=True)) if user.is_active else set()
+    return {action for action in ACTIONS if any(has_action(user, action, profile) for profile in PROFILES)}
 
 
 def assigned_points(user):
-    return StaffLocationGrant.objects.filter(user=user).values("location_id")
-
-
-def require(user, action, *points):
-    if action not in grants(user) or any(
-        not StaffLocationGrant.objects.filter(user=user, location=point).exists() for point in points
-    ):
-        raise PermissionError("Không có quyền thao tác danh mục tại điểm tồn yêu cầu.")
+    return points_for(user).values("pk")
 
 
 def managed_points(user):
-    return StockLocation.objects.filter(pk__in=assigned_points(user))
+    if has_action(user, ADMINISTER):
+        return StockLocation.objects.all()
+    return points_for(user)
+
+
+def require(user, action, *points):
+    scope = managed_points(user)
+    if action not in grants(user) or any(not scope.filter(pk=point.pk).exists() for point in points):
+        raise PermissionError("Không có quyền thao tác danh mục tại điểm tồn yêu cầu.")
 
 
 def read_text(data, field, maximum, *, optional=False):

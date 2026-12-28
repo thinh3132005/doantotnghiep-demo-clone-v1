@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from .models import StockLocation, StockTransfer, TransferSourcePlan
-from access_audit.models import StaffLocationGrant
+from .warehouse_access import points_for, route_points
 from .transfer_permissions import allowed, ACTIONS
 from .transfers import execute, late_receipt_match, pending
 
@@ -48,7 +48,10 @@ class TransferView(APIView):
         locations = [{'id': p.pk, 'code': p.code, 'name': p.name, 'is_central': p.is_central, 'is_active': p.is_active, 'is_store': hasattr(p, 'store'), 'actions': location_actions(request.user, p)}
             for p in StockLocation.objects.select_related('store').order_by('pk')]
         creator = any(p['is_central'] and 'create' in p['actions'] for p in locations)
-        assigned = set(StaffLocationGrant.objects.filter(user=request.user).values_list('location__code', flat=True))
+        assigned = set(points_for(request.user).values_list('code', flat=True))
+        if creator:
+            assigned.update(route_points(request.user, StockLocation.objects.filter(is_central=True).first())
+                            .values_list("code", flat=True))
         locations = [p for p in locations if p['actions'] or creator and p['code'] in assigned and p['is_store'] and p['is_active']]
         if not locations:
             return Response({'detail': 'Chưa có quyền điều chuyển tại điểm nào.'}, status=403)

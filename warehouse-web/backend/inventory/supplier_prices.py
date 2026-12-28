@@ -12,6 +12,7 @@ from access_audit.models import AuditEntry, StaffProfile
 from sales.models import Product
 
 from .models import Supplier, SupplierPriceVersion
+from .warehouse_access import is_local_staff
 from .permissions import (
     APPROVE_SUPPLIER_PRICE_ACTION,
     CREATE_SUPPLIER_PRICE_ACTION,
@@ -206,6 +207,8 @@ def update_supplier_price_draft(*, actor, price_id, data, reason):
         ).get(pk=price_id)
     except SupplierPriceVersion.DoesNotExist as error:
         raise ValidationError("Không tìm thấy phiên bản giá.") from error
+    if is_local_staff(actor) and price.created_by_id != actor.pk:
+        raise PermissionError("Nhân viên chỉ được sửa và gửi duyệt bản nháp của mình.")
     if price.status != SupplierPriceVersion.Status.DRAFT:
         raise ValidationError("Chỉ được chỉnh sửa phiên bản giá ở trạng thái bản nháp.")
     values = _read_price_data(data)
@@ -235,6 +238,8 @@ def submit_supplier_price(*, actor, price_id, reason):
         ).get(pk=price_id)
     except SupplierPriceVersion.DoesNotExist as error:
         raise ValidationError("Không tìm thấy phiên bản giá.") from error
+    if is_local_staff(actor) and price.created_by_id != actor.pk:
+        raise PermissionError("Nhân viên chỉ được sửa và gửi duyệt bản nháp của mình.")
     if price.status != SupplierPriceVersion.Status.DRAFT:
         raise ValidationError("Chỉ có thể gửi duyệt phiên bản giá ở trạng thái bản nháp.")
     supplier, _ = _lock_supplier_and_product(price)

@@ -8,8 +8,9 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from access_audit.models import AuditEntry, StaffLocationGrant, StaffProfile
-from access_audit.policy import has_action_at_location
+from access_audit.models import AuditEntry, StaffProfile
+from .warehouse_access import points_for
+from .warehouse_access import has_action_at_location
 from sales.models import Product
 
 from .business_time import business_date
@@ -36,6 +37,44 @@ class StaleProposal(Exception):
         self.changes = changes
 
 
+from .warehouse_access import is_local_staff, route_points, SUGGEST_TRANSFER, SUGGEST_PURCHASE
+
+
+def staff_stores(actor, source, kind, *, lock=False):
+    action = SUGGEST_PURCHASE if kind == Kind.PURCHASE else SUGGEST_TRANSFER
+    if not (is_local_staff(actor) and source and source.is_active and source.is_central
+            and can_view_stock(actor, source)
+            and has_action_at_location(actor, StaffProfile.POINT_OPERATIONS, action, source)):
+        raise PermissionError('Không có quyền lập loại đề xuất này tại trung tâm.')
+    points = route_points(actor, source, lock=lock)
+    stores = Store.objects.filter(stock_location__in=points).select_related('stock_location').order_by('pk')
+    if lock:
+        stores = stores.select_for_update(of=('self',))
+    return list(stores)
+
+
+def staff_owns_scope(actor, item, *, stores=None, lock=False):
+    if item.created_by_id != actor.pk or not is_local_staff(actor):
+        return False
+    if stores is None:
+        stores = staff_stores(actor, item.source, item.kind, lock=lock)
+    mapped = {(s.pk, s.stock_location_id, s.code) for s in stores}
+    original = {(r['store_id'], r['location_id'], r['store']) for r in item.snapshot['basis']}
+    return bool(original) and original <= mapped and (
+        {p.pk for p in item.destinations.all()} == {r[1] for r in original}
+    )
+
+
+def staff_summary(snapshot, kind):
+    basis = snapshot.get('basis', [])
+    if snapshot.get('status') != 'READY' or not basis or any(row.get('status') != 'READY' for row in basis):
+        raise ValidationError('Chưa đủ dự báo POS, chính sách, nguồn khả dụng hoặc nhu cầu bổ sung.')
+    qty = snapshot['calculation']['proposed'] if kind == Kind.PURCHASE else snapshot['total_allocated']
+    if Decimal(qty) <= 0:
+        raise ValidationError('Không có lượng cần bổ sung theo tuyến.')
+    return {'quantity': qty, 'kind': kind}
+
+
 def can_act(actor, action, source, destinations):
     profiles = (StaffProfile.MANAGEMENT,) if action == REVIEW else (StaffProfile.POINT_OPERATIONS, StaffProfile.MANAGEMENT)
     return all(can_view_stock(actor, point) and any(has_action_at_location(actor, p, action, point) for p in profiles)
@@ -43,7 +82,7 @@ def can_act(actor, action, source, destinations):
 
 
 def visible_stores(actor, *, lock=False):
-    scope = StaffLocationGrant.objects.filter(user=actor).values('location_id')
+    scope = points_for(actor).values('pk')
     stores = Store.objects.filter(stock_location_id__in=scope, stock_location__is_central=False, stock_location__is_active=True)
     if lock:
         stores = stores.select_for_update(of=("self",))
@@ -223,8 +262,11 @@ def execute(*, actor, action, event_id, data, kind=Kind.TRANSFER):
         ).first()
         if product is None:
             raise ValidationError('Không tìm thấy SKU.')
-        stores = visible_stores(actor, lock=True)
-        if not stores or not can_act(actor, CREATE, source, [store.stock_location for store in stores]):
+        staff = is_local_staff(actor)
+        if staff and set(data) != {'sku', 'quantity', 'routes'}:
+            raise ValidationError('Cần xem lại đề xuất theo tuyến trước khi gửi.')
+        stores = staff_stores(actor, source, kind, lock=True) if staff else visible_stores(actor, lock=True)
+        if not stores or (not staff and not can_act(actor, CREATE, source, [store.stock_location for store in stores])):
             raise PermissionError('Cần quyền lập đề xuất ở nguồn và các điểm đích.')
     else:
         item_id = data.get('id')
@@ -233,7 +275,14 @@ def execute(*, actor, action, event_id, data, kind=Kind.TRANSFER):
         item = ReplenishmentProposal.objects.select_for_update(of=('self',)).select_related(
             'source', 'product__base_unit',
         ).prefetch_related('destinations').filter(pk=item_id, source=source, kind=kind).first()
-        if item is None or not can_read(actor, item):
+        if item is None:
+            raise PermissionError('Hồ sơ không thuộc phạm vi.')
+        if is_local_staff(actor):
+            if action != 'draft' or not staff_owns_scope(actor, item, lock=True):
+                raise PermissionError('Hồ sơ không thuộc phạm vi.')
+            if set(data) != {'id', 'destination'}:
+                raise ValidationError('Phiếu nháp dùng đúng lượng được duyệt.')
+        elif not can_read(actor, item):
             raise PermissionError('Hồ sơ không thuộc phạm vi.')
         if action == 'refresh':
             if not can_act(actor, CREATE, source, list(item.destinations.all())):
@@ -259,10 +308,19 @@ def execute(*, actor, action, event_id, data, kind=Kind.TRANSFER):
         if command.payload_hash != digest:
             raise ValidationError('Mã yêu cầu đã dùng với nội dung khác.')
         if command.result.get('blocked'):
+            if action == 'create' and staff:
+                raise PermissionError('Yêu cầu không thuộc phạm vi.')
             if {store.stock_location_id for store in stores} != set(command.result['locations']):
                 raise PermissionError('Phạm vi đã thay đổi. Hãy gửi yêu cầu xem trước mới.')
             return command.result
         original_result = ReplenishmentProposal.objects.get(pk=command.result['id'])
+        if action == 'create' and staff:
+            if (original_result.created_by_id != actor.pk or set(original_result.destinations.values_list('pk', flat=True))
+                    != {s.stock_location_id for s in stores}):
+                raise PermissionError('Phạm vi tuyến đã thay đổi.')
+            return command.result
+        if action == 'draft' and is_local_staff(actor) and original_result.pk == item.pk:
+            return command.result
         if not can_read(actor, original_result):
             raise PermissionError('Hồ sơ không thuộc phạm vi.')
         return command.result
@@ -274,6 +332,11 @@ def execute(*, actor, action, event_id, data, kind=Kind.TRANSFER):
             conflicts = purchase_conflict_messages(actor, source, product, snapshot)
             if conflicts:
                 snapshot = {**snapshot, 'status': 'BLOCKED', 'blockers': conflicts}
+        if staff:
+            summary = staff_summary(snapshot, kind)
+            if (data['quantity'] != summary['quantity']
+                    or data['routes'] != [s.stock_location.code for s in stores]):
+                raise ValidationError('Lượng hoặc phạm vi đã thay đổi. Xem lại trước khi gửi.')
         if kind == Kind.PURCHASE and snapshot['status'] == 'BLOCKED':
             command.result = {'blocked': True, 'locations': [store.stock_location_id for store in stores],
                               'blockers': snapshot['blockers']}

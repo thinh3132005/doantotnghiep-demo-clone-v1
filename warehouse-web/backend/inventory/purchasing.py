@@ -18,7 +18,8 @@ from .permissions import APPROVE_PO_ACTION, CREATE_PO_ACTION, has_chain_purchase
 from .purchase_price_options import effective_approved_prices
 from .business_time import business_date
 from .purchase_replenishment import purchase_basis_expired
-from .replenishment_proposals import can_read
+from .replenishment_proposals import can_read, staff_owns_scope
+from .warehouse_access import is_local_staff
 
 
 def _required_text(value, label):
@@ -106,7 +107,10 @@ def _lock_purchase_proposals(actor, destination, lines):
         pk__in=proposal_ids, source=destination, kind=ReplenishmentProposal.Kind.PURCHASE,
     ).prefetch_related("destinations").order_by("pk")
     locked = {proposal.pk: proposal for proposal in proposals}
-    if proposal_ids != locked.keys() or any(not can_read(actor, proposal) for proposal in locked.values()):
+    if proposal_ids != locked.keys() or any(
+        not (staff_owns_scope(actor, proposal, lock=True) if is_local_staff(actor) else can_read(actor, proposal))
+        for proposal in locked.values()
+    ):
         raise PermissionError("Đề xuất mua không thuộc phạm vi lập PO.")
     return locked
 

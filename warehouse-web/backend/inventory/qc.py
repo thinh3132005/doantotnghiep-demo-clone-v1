@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
 from access_audit.models import AuditEntry, StaffProfile
-from access_audit.policy import has_action_at_location
+from .warehouse_access import has_action_at_location
 from sales.quantities import validate_sku_quantity
 
 from .ledger import apply_stock_change
@@ -29,6 +29,8 @@ from .receiving import can_receive_at
 CRITERIA = ("SKU", "QUANTITY", "PACKAGING", "SEAL", "EXTERIOR", "LABEL", "LOT_CODE", "EXPIRY", "DOCUMENT")
 NA_CANDIDATES = {"PACKAGING", "SEAL", "EXTERIOR", "LABEL", "LOT_CODE", "EXPIRY"}
 CONFIGURE = "inventory.qc.configure"
+from .warehouse_access import CHECKLIST
+
 CHECK = "inventory.qc.check"
 RELEASE = "inventory.qc.release"
 VERIFY = "inventory.qc.verify"
@@ -49,7 +51,7 @@ def _central():
 def has_qc_action(user, action, location=None):
     location = location or _central()
     profile = StaffProfile.MANAGEMENT if action in {CONFIGURE, RESOLVE_DISCREPANCY, APPROVE_EXCEPTION} else StaffProfile.QUALITY_CONTROL
-    if action == RECORD_DISCREPANCY:
+    if action in (RECORD_DISCREPANCY, CHECKLIST):
         profile = StaffProfile.POINT_OPERATIONS
     return has_action_at_location(user, profile, action, location)
 
@@ -293,7 +295,8 @@ def create_part(*, actor, lot_id, quantity):
 @transaction.atomic
 def save_check(*, actor, part_id, criterion, result, note):
     location = _central()
-    _require(actor, CHECK, location)
+    if not has_qc_action(actor, CHECKLIST, location):
+        _require(actor, CHECK, location)
     part = QCPart.objects.select_for_update().select_related("lot__product").filter(pk=part_id).first()
     if part is None or part.status != QCPart.Status.PENDING or part.revisions.exclude(approved=False).exists():
         raise ValidationError("Phần hàng không còn chờ QC.")
@@ -334,7 +337,7 @@ def _evidence_rule():
 def upload_evidence(*, actor, receipt_id=None, file, purpose, lot_id=None, part_id=None, discrepancy_id=None):
     location = _central()
     if not (can_receive_at(actor, location) or any(has_qc_action(actor, action, location) for action in
-            (CHECK, VERIFY, RECORD_DISCREPANCY, RESOLVE_DISCREPANCY))):
+            (CHECK, CHECKLIST, VERIFY, RECORD_DISCREPANCY, RESOLVE_DISCREPANCY))):
         raise PermissionError("Không có quyền tải bằng chứng tại kho trung tâm.")
     rule = _evidence_rule()
     discrepancy = QCDiscrepancy.objects.select_related("order", "receipt").filter(
@@ -672,6 +675,12 @@ def _check_release_gates(part, policy, location):
     return remaining
 
 
+def participated_in_checks(actor, part):
+    return (part.checks.filter(checked_by=actor).exists() or AuditEntry.objects.filter(
+        actor=actor, action="inventory.qc.check.saved", target_kind="QCCheckResult",
+        target_id__in=[str(pk) for pk in part.checks.values_list("pk", flat=True)]).exists())
+
+
 @transaction.atomic
 def decide_part(*, actor, part_id, outcome, reason):
     location = _central()
@@ -681,6 +690,8 @@ def decide_part(*, actor, part_id, outcome, reason):
     if part is None or part.status != QCPart.Status.PENDING or part.revisions.exclude(approved=False).exists() or QCDecision.objects.filter(part=part).exists():
         raise ValidationError("Phần hàng đã được quyết định hoặc không tồn tại.")
     _receipt_line(part.lot)
+    if participated_in_checks(actor, part):
+        raise PermissionError("Người đã ghi checklist không được quyết định phần hàng này.")
     if outcome not in QCDecision.Outcome.values:
         raise ValidationError("Quyết định QC không hợp lệ.")
     reason = _text(reason, "Lý do quyết định", 4000)

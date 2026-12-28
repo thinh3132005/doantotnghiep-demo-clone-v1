@@ -1,3 +1,5 @@
+import { WarehouseDate } from './WarehouseDate'
+import { showDay } from './calendarDay'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import PurchaseClosurePanel, { type PurchaseClosure } from './PurchaseClosurePanel'
 import SupplierPriceManagement from './SupplierPriceManagement'
@@ -45,12 +47,6 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
   const [lines, setLines] = useState<DraftLine[]>([emptyLine])
   const lineSupplier = useRef<string | undefined>(undefined)
   const [activeTab, setActiveTab] = useState<'orders' | 'prices'>('orders')
-  useEffect(() => {
-    if (window.location.hash === '#danh-muc') {
-      window.location.replace('/warehouse/catalog/suppliers')
-    }
-  }, [])
-
   const draftDirty = Boolean(code || reason || requestedDeliveryDate || notes
     || lines.some(line => line.priceId || line.quantity || line.proposalId))
 
@@ -190,7 +186,7 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
     <div className="content-heading"><div><p className="page-eyebrow">VẬN HÀNH KHO</p><h1>Mua hàng cấp chuỗi</h1><p className="page-description">Quản lý nhà cung cấp, phiên bản bảng giá đã duyệt và đơn mua hàng có dấu vết người lập/người duyệt.</p></div></div>
     {(data?.can_create || data?.can_approve || data?.can_send || data?.can_create_price || data?.can_approve_price) && <div className="purchase-tabs" role="tablist" aria-label="Nghiệp vụ mua hàng">
       {(data.can_create || data.can_approve || data.can_send) && <button type="button" role="tab" aria-selected={activeTab === 'orders'} className={activeTab === 'orders' ? 'is-active' : ''} onClick={() => setActiveTab('orders')}>Đơn mua hàng</button>}
-      {(data.can_create_price || data.can_approve_price) && <button type="button" role="tab" aria-selected={activeTab === 'prices'} className={activeTab === 'prices' ? 'is-active' : ''} onClick={() => setActiveTab('prices')}>Bảng giá nhà cung cấp</button>}
+      {(data.can_create_price || data.can_approve_price) && <button type="button" role="tab" aria-selected={activeTab === 'prices'} className={activeTab === 'prices' ? 'is-active' : ''} onClick={() => setActiveTab('prices')}>Bảng giá</button>}
     </div>}
     {canViewSuppliers && <p><a className="secondary-button" href="/warehouse/catalog/suppliers">Danh mục nhà cung cấp</a></p>}
     {error && <p className="alert-message" role="alert">{error}</p>}
@@ -204,9 +200,10 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
         <label>Mã PO<input required disabled={busy} value={code} onChange={event => setCode(event.target.value)} placeholder="Ví dụ: PO-2026-01" /></label>
         <CatalogLookup label="Nhà cung cấp" load={lookupSuppliers} value={supplier} onChange={supplierChanged} disabled={busy}
           details={item => <span>{[item.contact_name, item.email, item.phone].filter(Boolean).join(' · ')}</span>} />
-        <label>Ngày giao yêu cầu<input disabled={busy} type="date" value={requestedDeliveryDate} onChange={event => setRequestedDeliveryDate(event.target.value)} /></label>
+        <WarehouseDate label="Ngày giao yêu cầu" disabled={busy} value={requestedDeliveryDate} onValue={day => setRequestedDeliveryDate(day)} />
         <label className="po-reason">Ghi chú gửi nhà cung cấp<textarea disabled={busy} rows={2} value={notes} onChange={event => setNotes(event.target.value)} maxLength={4000} /></label>
         {!supplierCode && lines.some(line => line.priceId || line.quantity || line.proposalId) && <p className="po-reason">Chọn lại nhà cung cấp trước để tiếp tục các dòng đang nhập. Chọn nhà cung cấp khác sẽ bỏ các dòng đó.</p>}
+        {supplierCode && <p className="po-reason">Gõ mã hoặc tên SKU rồi nhấn Enter, hoặc bấm Tra cứu. Chỉ hiện SKU có bước số lượng và giá đã duyệt còn hiệu lực của nhà cung cấp này vào ngày lập đơn. Giá chờ duyệt chưa dùng được.</p>}
         {supplierCode && lines.map((line, index) => <div className="po-line" key={`${supplierCode}:${line.id}`}>
           <CatalogLookup label={`SKU dòng ${index + 1}`} load={productLookup} value={line.product} disabled={busy}
             details={productUnitLabel} onChange={product => setLineProduct(line.id, product)} />
@@ -234,7 +231,7 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
         <div><strong>{order.code}</strong><span className="soft-badge" data-purchase-status={order.status}>{order.status === 'APPROVED' ? 'Đã duyệt' : 'Chờ duyệt'}</span></div>
         <p><b>{order.supplier_name}</b> · {order.supplier_code} → {order.destination_code} · Người lập: {order.created_by}{order.approved_by ? ` · Người duyệt: ${order.approved_by}` : ''}</p>
         <p>Email nhà cung cấp: {order.supplier_email || 'Chưa cấu hình'} · Địa chỉ nhận: {order.destination_address || 'Chưa cấu hình'}</p>
-        {order.requested_delivery_date && <p>Ngày giao yêu cầu: {order.requested_delivery_date}</p>}{order.notes && <p>Ghi chú: {order.notes}</p>}
+        {order.requested_delivery_date && <p>Ngày giao yêu cầu: {showDay(order.requested_delivery_date)}</p>}{order.notes && <p>Ghi chú: {order.notes}</p>}
         <div className="po-table-wrap"><table className="po-detail-table"><thead><tr><th>SKU / sản phẩm</th><th>Số lượng</th><th>Đơn giá snapshot</th><th>Thành tiền</th></tr></thead><tbody>{order.lines.map(line => <tr key={line.sku}><td><b>{line.sku}</b> · {line.product_name} ({line.unit}){line.purchase_proposal_id && <small> · Đề xuất mua #{line.purchase_proposal_id}</small>}</td><td>{line.quantity}</td><td>{formatMoney(line.unit_price)}</td><td>{formatMoney(line.line_total)}</td></tr>)}</tbody><tfoot><tr><th colSpan={3}>Tổng giá trị PO</th><th>{formatMoney(order.total_value)}</th></tr></tfoot></table></div>
         <div className="po-card-actions">
           {order.status === 'APPROVED' && <a className="po-secondary-button" href={`/api/inventory/purchase-orders/${encodeURIComponent(order.code)}/pdf/`} target="_blank" rel="noreferrer">Xem / tải PDF</a>}
@@ -245,10 +242,10 @@ export default function PurchaseOrdersPage({ csrfToken, username }: { csrfToken:
         {order.closure && <PurchaseClosurePanel code={order.code} closure={order.closure} csrfToken={csrfToken} onSaved={async () => {
           setData(await loadOrders(new AbortController().signal))
         }} />}
-        {order.supplier_responses.length > 0 && <details className="po-history" open><summary>Phản hồi nhà cung cấp ({order.supplier_responses.length})</summary><ul>{order.supplier_responses.map((reply, index) => <li key={`${reply.recorded_at}-${index}`}>{reply.response_text}{reply.expected_delivery_date && ` · Ngày giao xác nhận: ${reply.expected_delivery_date}`} · Ghi nhận bởi {reply.recorded_by}, {new Date(reply.recorded_at).toLocaleString('vi-VN')}</li>)}</ul></details>}
+        {order.supplier_responses.length > 0 && <details className="po-history" open><summary>Phản hồi nhà cung cấp ({order.supplier_responses.length})</summary><ul>{order.supplier_responses.map((reply, index) => <li key={`${reply.recorded_at}-${index}`}>{reply.response_text}{reply.expected_delivery_date && ` · Ngày giao xác nhận: ${showDay(reply.expected_delivery_date)}`} · Ghi nhận bởi {reply.recorded_by}, {new Date(reply.recorded_at).toLocaleString('vi-VN')}</li>)}</ul></details>}
         {order.status === 'APPROVED' && data.can_send && order.send_attempts.length > 0 && <form className="po-response-form" onSubmit={recordResponse}>
           <label>Ghi nhận phản hồi<textarea required maxLength={4000} value={responseCode === order.code ? responseText : ''} onFocus={() => focusResponseForm(order.code)} onChange={event => { setResponseCode(order.code); setResponseText(event.target.value) }} rows={2} /></label>
-          <label>Ngày giao nhà cung cấp xác nhận<input type="date" value={responseCode === order.code ? expectedDeliveryDate : ''} onFocus={() => focusResponseForm(order.code)} onChange={event => { setResponseCode(order.code); setExpectedDeliveryDate(event.target.value) }} /></label>
+          <WarehouseDate label="Ngày giao nhà cung cấp xác nhận" value={responseCode === order.code ? expectedDeliveryDate : ''} onFocus={() => focusResponseForm(order.code)} onValue={day => { setResponseCode(order.code); setExpectedDeliveryDate(day) }} />
           <button className="po-secondary-button" type="submit" disabled={busy || responseCode !== order.code || !responseText.trim()}>Lưu phản hồi</button>
         </form>}
       </article>)}</div>}
