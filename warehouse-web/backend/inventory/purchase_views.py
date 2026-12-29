@@ -23,6 +23,7 @@ from .purchase_delivery import (
     record_supplier_response,
     send_purchase_order,
 )
+from .purchase_closure import ClosureConflict, change_purchase_closure, closure_details
 from .purchase_documents import render_purchase_order_pdf
 from .purchase_price_options import effective_approved_prices
 
@@ -94,7 +95,7 @@ class PurchaseOrderView(APIView):
             "can_approve_price": can_approve_price,
             "suppliers": list(Supplier.objects.filter(is_active=True).order_by("code").values("code", "name")) if include_options else [],
             "prices": _price_options(prices) if include_options else [],
-            "results": [_order_payload(order) for order in orders],
+            "results": [{**_order_payload(order), "closure": closure_details(order, request.user)} for order in orders],
         })
         response["Cache-Control"] = "no-store"
         return response
@@ -146,9 +147,29 @@ class PurchaseOrderDetailView(APIView):
         ).filter(code__iexact=code).first()
         if order is None:
             return Response({"detail": "Không tìm thấy PO."}, status=404)
-        response = Response(_order_payload(order))
+        response = Response({**_order_payload(order), "closure": closure_details(order, request.user)})
         response["Cache-Control"] = "no-store"
         return response
+
+
+class PurchaseOrderClosureView(APIView):
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, code):
+        if not _can_view_orders(request.user):
+            return Response({"detail": "Không có quyền xử lý đơn mua."}, status=403)
+        if not isinstance(request.data, dict):
+            return Response({"detail": "Dữ liệu không hợp lệ."}, status=400)
+        try:
+            result = change_purchase_closure(actor=request.user, code=code, data=request.data)
+        except PermissionError as error:
+            return Response({"detail": str(error)}, status=403)
+        except ClosureConflict as error:
+            return Response({"detail": _error(error)}, status=409)
+        except ValidationError as error:
+            return Response({"detail": _error(error)}, status=400)
+        return Response(result, headers={"Cache-Control": "no-store"})
 
 
 class PurchaseOrderPdfView(APIView):

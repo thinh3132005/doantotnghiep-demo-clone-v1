@@ -7,11 +7,12 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
-from access_audit.models import AuditEntry, StaffActionGrant, StaffLocationGrant, StaffProfile, StaffProfileGrant
+from access_audit.models import AuditEntry, StaffActionGrant, StaffLocationGrant, StaffProfile, StaffProfileGrant, WarehouseAccess
 from sales.models import Product, UnitOfMeasure
 
 from .models import PurchaseOrder, PurchaseOrderLine, StockLedgerEntry, StockLocation, StockPosition, Supplier, SupplierPriceVersion
 from .permissions import APPROVE_PO_ACTION, CREATE_PO_ACTION
+from .warehouse_access import DEFAULT_ACTIONS, MANAGER
 
 
 class PurchaseOrderPermissionTests(TestCase):
@@ -95,6 +96,15 @@ class PurchaseOrderPermissionTests(TestCase):
         self.assertEqual(self.create(self.buyer).status_code, 201)
         self.assertEqual(self.approve(self.buyer).status_code, 403)
         self.assertEqual(PurchaseOrder.objects.get(code="PO-1").status, PurchaseOrder.Status.DRAFT)
+
+    def test_single_warehouse_manager_role_needs_a_second_manager_to_approve(self):
+        for user in (self.buyer, self.manager):
+            WarehouseAccess.objects.create(user=user, role=MANAGER,
+                                           actions=sorted(DEFAULT_ACTIONS[MANAGER]))
+        self.assertEqual(self.create(self.buyer).status_code, 201)
+        self.assertEqual(self.approve(self.buyer).status_code, 403)
+        self.assertEqual(self.approve(self.manager).status_code, 200)
+        self.assertEqual(PurchaseOrder.objects.get(code="PO-1").approved_by, self.manager)
 
     def test_central_manager_does_not_inherit_chain_approval(self):
         self.grant(self.buyer, StaffProfile.PURCHASING, CREATE_PO_ACTION)

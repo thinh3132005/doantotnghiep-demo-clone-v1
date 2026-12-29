@@ -23,6 +23,7 @@ class DemandForecastSeries(models.Model):
     product = models.ForeignKey('sales.Product', on_delete=models.PROTECT)
     quality = models.CharField(max_length=32, choices=Quality.choices)
     quantities = models.JSONField(default=list)
+    history_quantities = models.JSONField(default=list)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['run', 'store', 'product'], name='forecast_run_store_sku_unique')]

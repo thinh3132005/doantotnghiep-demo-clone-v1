@@ -561,3 +561,8 @@
 - Quản lý vòng đời PO và hoàn hạn mức đề xuất. Bảo toàn snapshot và tệp PDF PO đã phát hành. Bổ sung ngoại lệ giá mua theo FR-13.
 - Đăng ký Danh mục trên sidebar. Bổ sung danh mục Sản phẩm và Đơn vị tính chỉ đọc. Chuẩn hóa tra cứu danh mục theo mã, tên và F4.
 - Điều chuyển cửa hàng đến cửa hàng theo FR-06. Dashboard tổng quan Kho theo FR-12. Tích hợp Web Bán hàng và Web Phân tích.
+
+## Ứng viên đồng bộ Kho 5202 với main
+
+- Lấy giao diện và nghiệp vụ từ bản transfer-capacity của 5202. Bảo toàn hợp đồng Kho tại 3ded6d1 và tách quyền cũ. Xem COUNTER_DISCOVERY.md và VPS_READINESS.md.
+- Bản ghép thử qua 37 kiểm thử giao diện, kiểm tra Chrome đăng ký SKU cùng ĐVT và tra cứu điều chuyển. Đối chiếu khôi phục chỉ đọc trên PostgreSQL 17 và nâng cấp thử từ main với quyền mẫu. Cần duyệt riêng trước phát hành, chuyển dữ liệu hoặc kết nối hệ thống thật.

@@ -3,7 +3,7 @@ import { Badge, QCIcon } from './Controls'
 import { criterionLabels, resultLabels } from './workflow'
 
 export default function Checklist({ controller: c, lot, part, onSave, progress, onEvidence }: { controller: Controller; lot: Lot; part: Part; onSave: (part: Part) => void; progress: { partId: number; done: number; total: number } | null; onEvidence: () => void }) {
-  const editable = c.allowed('inventory.qc.check') && part.status === 'PENDING'
+  const editable = (c.allowed('inventory.qc.checklist') || c.allowed('inventory.qc.check')) && part.status === 'PENDING'
   const completed = c.data.criteria.filter(code => part.checks.some(check => check.criterion === code && check.note.trim())).length
   const dirty = c.data.criteria.filter(code => {
     const key = `check-${part.id}-${code}`, saved = part.checks.find(check => check.criterion === code)
@@ -12,7 +12,7 @@ export default function Checklist({ controller: c, lot, part, onSave, progress, 
   const hasFailure = c.data.criteria.some(code => c.value(`check-${part.id}-${code}-result`, part.checks.find(check => check.criterion === code)?.result || '') === 'FAIL')
   const hasDefectProof = c.data.evidence.some(item => item.part_id === part.id && item.purpose === 'DEFECT')
   return <section className="qcw-panel">
-    <div className="qcw-section-heading"><div><small>KIỂM TRA TỪNG TIÊU CHÍ</small><h2>Checklist · phần #{part.id}</h2><p>Mục chưa kiểm tra luôn để trống. Kết quả chỉ có hiệu lực sau khi lưu thành công.</p></div><Badge tone={completed === c.data.criteria.length ? 'success' : 'neutral'}>{completed}/{c.data.criteria.length} đã ghi</Badge></div>
+    <div className="qcw-section-heading"><div><small>KIỂM TRA TỪNG TIÊU CHÍ</small><h2>Checklist · phần #{part.id}</h2><p>Ghi chú từng tiêu chí hoặc dùng ghi chú chung cho mục đạt. Bổ sung bằng chứng lỗi khi không đạt. Chọn Lưu checklist để ghi kết quả.</p></div><Badge tone={completed === c.data.criteria.length ? 'success' : 'neutral'}>{completed}/{c.data.criteria.length} đã ghi</Badge></div>
     <div className="qcw-progress" aria-label="Tiến độ checklist đã lưu"><progress max={c.data.criteria.length || 1} value={completed} /><span>{Math.round(completed * 100 / (c.data.criteria.length || 1))}% hoàn thành</span></div>
     {!editable && <div className="qcw-callout">{part.status === 'PENDING' ? 'Bạn đang xem checklist. Chỉ người có quyền QC mới được ghi kết quả.' : 'Phần hàng đã có quyết định. Checklist được giữ để truy vết.'}</div>}
     {editable && <div className="qcw-common-note"><label className="qcw-field"><span>Ghi chú kiểm tra chung cho các mục Đạt</span><textarea rows={2} disabled={c.busy} aria-describedby={`qc-note-help-${part.id}`} placeholder="Nhập ghi chú thực tế; dùng cho các mục Đạt chưa có ghi chú riêng." value={c.value(`common-${part.id}`)} onChange={event => c.set(`common-${part.id}`, event.target.value)} /></label><p id={`qc-note-help-${part.id}`} className="qcw-muted">Mỗi tiêu chí vẫn cần ghi chú. Mục Không đạt / Không áp dụng phải có giải thích riêng.</p></div>}

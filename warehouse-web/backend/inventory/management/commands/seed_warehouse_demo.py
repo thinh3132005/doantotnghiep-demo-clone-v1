@@ -17,6 +17,8 @@ from access_audit.models import (
     StaffProfile,
     StaffProfileGrant,
 )
+from access_audit.models import WarehouseAccess
+from inventory.warehouse_access import LEGACY_ROLES
 from inventory.models import (
     StockLocation,
     Store,
@@ -147,6 +149,12 @@ class Command(BaseCommand):
                 reason="Gán phạm vi điểm demo để xem tồn kho.",
                 after_state={"location_code": location.code},
             )
+        preferred_role = next((LEGACY_ROLES[value] for value in (
+            StaffProfile.ADMINISTRATION, StaffProfile.MANAGEMENT, StaffProfile.PURCHASING,
+            StaffProfile.QUALITY_CONTROL, StaffProfile.POINT_OPERATIONS,
+        ) if value in profiles), None)
+        if preferred_role:
+            WarehouseAccess.objects.get_or_create(user=user, defaults={"role": preferred_role, "legacy": True})
         return user, password
 
     def _get_central_location(self):

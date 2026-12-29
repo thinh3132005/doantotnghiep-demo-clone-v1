@@ -1,3 +1,6 @@
+import { showDay } from './calendarDay'
+import CatalogLookup from './catalog/CatalogLookup'
+import { lookupReplenishmentProducts, type Product } from './catalog/productDirectory'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, ConfirmDialog, Empty, Field } from './qc/Controls'
 import type { Confirmation } from './qc/types'
@@ -40,7 +43,7 @@ type Detail = {
   reviewed_by: string | null; reviewed_at: string | null; reason: string; accepted: { quantity?: string };
   snapshot: Preview; can_review: boolean; can_refresh: boolean;
   purchase_allocation: { approved: string; allocated: string; remaining: string; draft: string;
-    committed: string; received: string; needs_verification: boolean; planning_note: string | null;
+    committed: string; received: string; released?: string; needs_verification: boolean; planning_note: string | null;
     lines: { code: string; status: 'DRAFT' | 'APPROVED'; quantity: string; received: string }[] } | null;
   purchase_conflicts: string[];
 }
@@ -59,12 +62,12 @@ async function api<T>(query = '', options?: RequestInit) {
 function Basis({ result }: { result: Preview }) {
   return <>
     <div className="qcw-section-heading"><div><h3>{result.sku} · {result.product_name}</h3>
-      <p>{result.location} · {result.as_of} · Đơn vị {result.unit}</p></div><Badge tone="warning">Dự báo giả lập</Badge></div>
+      <p>{result.location} · {showDay(result.as_of)} · Đơn vị {result.unit}</p></div><Badge tone="warning">Yêu cầu nguồn POS đã xác minh</Badge></div>
     {result.blockers.length > 0 && <div className="qcw-message qcw-message--error" role="alert">
       <strong>Chưa thể lập đề xuất mua</strong><ul>{result.blockers.map(message => <li key={message}>{message}</li>)}</ul>
     </div>}
     {result.status === 'NO_SHORTAGE' && <p role="status">Đủ hàng trong kỳ. Không phát sinh đề xuất mua.</p>}
-    {result.policy && <p>Kỳ mua {result.policy.lead_time_days} ngày, đến {result.purchase_due} · MOQ lập kế hoạch {result.policy.minimum_order ? quantity(result.policy.minimum_order) : 'Chưa cấu hình'} · Bội lập kế hoạch {result.policy.pack_multiple ? quantity(result.policy.pack_multiple) : 'Theo bước lượng SKU'}</p>}
+    {result.policy && <p>Kỳ mua {result.policy.lead_time_days} ngày, đến {showDay(result.purchase_due)} · MOQ lập kế hoạch {result.policy.minimum_order ? quantity(result.policy.minimum_order) : 'Chưa cấu hình'} · Bội lập kế hoạch {result.policy.pack_multiple ? quantity(result.policy.pack_multiple) : 'Theo bước lượng SKU'}</p>}
     {result.calculation && <dl className="qcw-metrics">{Object.entries(metrics).map(([key, label]) =>
       <div key={key}><dt>{label}</dt><dd>{quantity(result.calculation![key as keyof typeof metrics])} {result.unit}</dd></div>
     )}</dl>}
@@ -85,17 +88,17 @@ function Basis({ result }: { result: Preview }) {
     <details><summary>Căn cứ và cách tính</summary>
       <p>Lượng cần mua = thiếu sau phân bổ + thiếu tồn an toàn trung tâm − PO đến trong kỳ, tối thiểu bằng 0. Lượng dương làm tròn lên theo MOQ và bội đóng gói hoặc bước lượng SKU.</p>
       {result.basis.flatMap(row => row.transfer_commitments.map(transfer => <p key={transfer.id}>
-        {row.store} · {transfer.code} · {quantity(transfer.quantity)} · {transfer.estimated_arrival ? `Ngày đến ước tính ${transfer.estimated_arrival}` : 'Chưa có ngày đến'} · {transfer.counted ? 'Được tính' : 'Không tính'}
+        {row.store} · {transfer.code} · {quantity(transfer.quantity)} · {transfer.estimated_arrival ? `Ngày đến ước tính ${showDay(transfer.estimated_arrival)}` : 'Chưa có ngày đến'} · {transfer.counted ? 'Được tính' : 'Không tính'}
       </p>))}
       {result.orders?.map(order => <p key={order.line_id}>
-        PO {order.code} · {quantity(order.remaining)} còn về · {order.eta || 'Chưa xác nhận ngày giao'} · {order.counted ? 'Được tính' : 'Không tính'}
+        PO {order.code} · {quantity(order.remaining)} còn về · {showDay(order.eta) || 'Chưa xác nhận ngày giao'} · {order.counted ? 'Được tính' : 'Không tính'}
       </p>)}
     </details>
   </>
 }
 
 export default function PurchaseReplenishment({ csrfToken }: { csrfToken: string }) {
-  const [sku, setSku] = useState('')
+  const [product, setProduct] = useState<Product | null>(null)
   const [list, setList] = useState<Listing | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [detail, setDetail] = useState<Detail | null>(null)
@@ -151,16 +154,20 @@ export default function PurchaseReplenishment({ csrfToken }: { csrfToken: string
 
   function calculate(event: FormEvent) {
     event.preventDefault()
+    if (!product) return
     setDetail(null); setPreview(null)
-    void run(async () => setPreview(await api<Preview>('&' + new URLSearchParams({ preview: '1', sku: sku.trim() }))))
+    void run(async () => setPreview(await api<Preview>('&' + new URLSearchParams({ preview: '1', sku: product.sku }))))
   }
 
   return <>
     <section className="qcw-panel">
       <h2>Đề xuất mua bổ sung</h2>
       <form className="qcw-toolbar" onSubmit={calculate}>
-        <Field label="SKU cần mua bổ sung" required maxLength={128} value={sku} onChange={event => setSku(event.target.value)} />
-        <button className="qcw-button qcw-button--primary" disabled={busy || !sku.trim()}>Xem trước lượng mua</button>
+        <CatalogLookup label="SKU cần mua bổ sung" load={lookupReplenishmentProducts('')} value={product} disabled={busy} onChange={item => {
+          if (item?.id !== product?.id) { setPreview(null); setError('') }
+          setProduct(item)
+        }} />
+        <button className="qcw-button qcw-button--primary" disabled={busy || !product}>Xem trước lượng mua</button>
       </form>
       {busy && <p role="status">Đang xử lý…</p>}
       {error && !confirmation && <p className="qcw-message qcw-message--error" role="alert">{error}</p>}
@@ -186,6 +193,7 @@ export default function PurchaseReplenishment({ csrfToken }: { csrfToken: string
             <dt>Giữ trong PO chờ duyệt</dt><dd>{quantity(detail.purchase_allocation.draft)} {detail.snapshot.unit}</dd>
             <dt>Trong PO đã duyệt</dt><dd>{quantity(detail.purchase_allocation.committed)} {detail.snapshot.unit}</dd>
             <dt>Đã nhận (thuộc PO đã duyệt)</dt><dd>{quantity(detail.purchase_allocation.received)} {detail.snapshot.unit}</dd>
+            {Number(detail.purchase_allocation.released) > 0 && <><dt>Hạn mức đã hoàn do đóng PO</dt><dd>{quantity(detail.purchase_allocation.released ?? '0')} {detail.snapshot.unit}</dd></>}
             <dt>Hạn mức còn lại</dt><dd>{quantity(detail.purchase_allocation.remaining)} {detail.snapshot.unit}</dd>
           </dl>
           {detail.purchase_allocation.needs_verification && <p role="status">Kỳ nhu cầu đã hết. Cần xác minh lại căn cứ trước khi lập PO mới.</p>}
@@ -221,7 +229,7 @@ export default function PurchaseReplenishment({ csrfToken }: { csrfToken: string
         : list.results.length ? <>
           <div className="qcw-table-wrap"><table className="qcw-table">
             <thead><tr><th>Mã</th><th>SKU</th><th>Ngày tính</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
-            <tbody>{list.results.map(row => <tr key={row.id}><td>#{row.id}</td><td>{row.sku}</td><td>{row.as_of}</td>
+            <tbody>{list.results.map(row => <tr key={row.id}><td>#{row.id}</td><td>{row.sku}</td><td>{showDay(row.as_of)}</td>
               <td>{states[row.status]}</td><td><button className="qcw-button" disabled={busy}
                 onClick={() => void run(() => open(row.id))}>Mở đề xuất mua #{row.id}</button></td></tr>)}</tbody>
           </table></div>

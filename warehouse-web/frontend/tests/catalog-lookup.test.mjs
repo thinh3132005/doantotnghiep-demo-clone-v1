@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { acceptLookup, exactMatch, lookupEnterAction, productUnitLabel, selectPurchaseProduct, updatePurchaseLine } from '../src/catalog/lookup.ts'
+import { transferLookup, acceptLookup, exactMatch, lookupEnterAction, productUnitLabel, selectPurchaseProduct, updatePurchaseLine } from '../src/catalog/lookup.ts'
 
 const first = { code: 'NCC-1', name: 'Nhà cung cấp An' }
 const second = { code: 'NCC-10', name: 'Nhà cung cấp An Bình' }
@@ -55,4 +55,43 @@ test('phản hồi PO cập nhật theo ID dòng dù dòng đứng trước đã
   assert.deepEqual(updatePurchaseLine([first, second], 2, () => ({ sku: 'SKU-2' })),
     [{ ...first, sku: 'SKU-2' }, second])
   assert.deepEqual(updatePurchaseLine([second], 2, () => ({ sku: 'SKU-2' })), [second])
+})
+
+test('điều chuyển chỉ kiểm tra phạm vi khi tìm trống và không trộn sản phẩm khác vào kết quả', async () => {
+  const calls = []
+  const signal = new AbortController().signal
+  const load = transferLookup(async (q,n,s) => {
+    calls.push(q)
+    assert.equal(s, signal)
+    return page(q === 'x' ? [] : [first])
+  })
+  assert.deepEqual((await load('N',1,signal)).results,[first])
+  assert.deepEqual(calls,['N'])
+  const miss = await load('x',1,signal)
+  assert.match(miss.emptyMessage,/khớp mã hoặc tên/)
+  assert.deepEqual(miss.results,[])
+  assert.deepEqual(calls,['N','x',''])
+})
+
+test('điều chuyển không có tồn nguồn, lỗi quyền vẫn báo lỗi', async () => {
+  const signal = new AbortController().signal
+  let count = 0
+  const empty = transferLookup(async () => { count++; return page([]) })
+  assert.match((await empty('',1,signal)).emptyMessage,/còn tồn ở nguồn/)
+  assert.equal(count,1)
+  assert.match((await empty('á',1,signal)).emptyMessage,/còn tồn ở nguồn/)
+  const denied = transferLookup(async q => { if (!q) throw new Error('Từ chối'); return page([]) })
+  await assert.rejects(denied('x',1,signal), /Từ chối/)
+})
+
+test('mã khớp chính xác bị chặn chỉ hiển thị, không tự chọn hoặc lặp dòng', async () => {
+  const signal = new AbortController().signal
+  for (const rows of [[first], [second]]) {
+    const load = transferLookup(async () => page(rows, first), item => item.code === first.code)
+    const result = await load(first.code, 1, signal)
+    assert.equal(exactMatch(first.code, result), null)
+    assert.deepEqual(result.results.filter(item => item.code === first.code), [first])
+  }
+  const load = transferLookup(async () => page([first], first), () => false)
+  assert.equal((await load(first.code, 1, signal)).exact, first)
 })

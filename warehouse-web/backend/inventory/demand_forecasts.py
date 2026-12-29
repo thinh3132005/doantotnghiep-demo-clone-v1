@@ -58,11 +58,24 @@ def import_synthetic_forecast(payload):
     return _save_forecast(payload, source_kind='synthetic')
 
 
+def _history_quantities(row, history_dates):
+    days = row.get('history', [])
+    if days == []:
+        return []
+    if not isinstance(days, list) or len(days) != HISTORY_DAYS:
+        raise ValidationError('Cần đủ 28 ngày khi cung cấp ảnh chụp lịch sử.')
+    if any(not isinstance(day, dict) or 'quantity' not in day or day.get('date') != expected
+           for day, expected in zip(days, history_dates, strict=True)):
+        raise ValidationError('Ngày lịch sử phải liên tục đến ngày chốt.')
+    return [None if day.get('quantity') is None else _forecast_quantity(day['quantity']) for day in days]
+
+
 @transaction.atomic
 def _save_forecast(payload, *, source_kind):
     try:
         cutoff = date.fromisoformat(payload.get('forecast_as_of'))
         history_start = cutoff - timedelta(days=HISTORY_DAYS - 1)
+        history_dates = [(history_start + timedelta(days=step)).isoformat() for step in range(HISTORY_DAYS)]
         forecast_dates = [(cutoff + timedelta(days=step)).isoformat() for step in range(1, HORIZON + 1)]
     except (TypeError, ValueError, OverflowError) as error:
         raise ValidationError('Ngày chốt dự báo không hợp lệ.') from error
@@ -78,23 +91,28 @@ def _save_forecast(payload, *, source_kind):
         if (sku, store) in seen:
             raise ValidationError('Trùng SKU–cửa hàng trong lần dự báo.')
         seen.add((sku, store))
-        normalized.append((sku, store, row.get('quality'), _quantities(row, forecast_dates)))
+        amounts = _quantities(row, forecast_dates)
+        history = _history_quantities(row, history_dates)
+        if amounts and None in history:
+            raise ValidationError('Chuỗi có dự báo không thể có ngày thiếu trong lịch sử được cung cấp.')
+        normalized.append((sku, store, row.get('quality'), amounts, history))
     products = {product.sku: product.pk for product in Product.objects.filter(sku__in={row[0] for row in normalized})}
     stores = {store.code: store for store in Store.objects.select_for_update(of=('self',)).filter(
                   code__in={row[1] for row in normalized}, stock_location__is_central=False,
               ).order_by('pk')}
     if any(sku not in products or store not in stores for sku, store in seen):
         raise ValidationError('SKU hoặc cửa hàng bán lẻ không tồn tại trong danh mục chuẩn.')
-    snapshots = sorted((products[sku], stores[store].pk, stores[store].stock_location_id, quality, amounts)
-                       for sku, store, quality, amounts in normalized)
-    raw = json.dumps([meta, snapshots], sort_keys=True, default=str).encode('utf-8')
+    snapshots = sorted((products[sku], stores[store].pk, stores[store].stock_location_id, quality, amounts, history)
+                       for sku, store, quality, amounts, history in normalized)
+    fingerprint_rows = [row if row[-1] else row[:-1] for row in snapshots]
+    raw = json.dumps([meta, fingerprint_rows], sort_keys=True, default=str).encode('utf-8')
     run, created = DemandForecastRun.objects.get_or_create(fingerprint=hashlib.sha256(raw).hexdigest(), defaults=meta)
     if created:
         require_active_locations([store.stock_location_id for store in stores.values()])
         DemandForecastSeries.objects.bulk_create([
             DemandForecastSeries(run=run, product_id=product, store_id=store, location_id=location,
-                                 quality=quality, quantities=amounts)
-            for product, store, location, quality, amounts in snapshots
+                                 quality=quality, quantities=amounts, history_quantities=history)
+            for product, store, location, quality, amounts, history in snapshots
         ])
     return run, created
 

@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
@@ -17,13 +18,15 @@ from .qc import CONFIGURE, QC_TIMEZONE, _central, _group_code, _require, effecti
 
 
 LEVELS = ('NORMAL', 'WARNING', 'URGENT', 'TODAY', 'EXPIRED')
+DEFAULT_WARNING_DAYS = 30
+DEFAULT_URGENT_DAYS = 7
 
 
 def business_date():
     return timezone.now().astimezone(ZoneInfo(QC_TIMEZONE)).date()
 
 
-def alert_level(days, warning=30, urgent=7):
+def alert_level(days, warning=DEFAULT_WARNING_DAYS, urgent=DEFAULT_URGENT_DAYS):
     if days < 0:
         return 'EXPIRED'
     if days == 0:
@@ -40,7 +43,7 @@ def thresholds(product):
     group = _group_code(product)
     if policy is None and group:
         policy = ExpiryAlertPolicy.objects.filter(product__isnull=True, group_code__iexact=group).order_by('-pk').first()
-    return (policy.warning_days, policy.urgent_days, policy.pk) if policy else (30, 7, None)
+    return (policy.warning_days, policy.urgent_days, policy.pk) if policy else (DEFAULT_WARNING_DAYS, DEFAULT_URGENT_DAYS, None)
 
 
 @transaction.atomic
@@ -69,8 +72,8 @@ def configure_alerts(*, actor, sku='', group_code='', warning_days, urgent_days)
     AuditEntry.objects.create(actor=actor, action='inventory.expiry_alert.configured',
                               target_kind='ExpiryAlertPolicy', target_id=str(item.pk), location=location,
                               before_state={'policy_id': previous.pk if previous else None,
-                                            'warning_days': previous.warning_days if previous else 30,
-                                            'urgent_days': previous.urgent_days if previous else 7},
+                                            'warning_days': previous.warning_days if previous else DEFAULT_WARNING_DAYS,
+                                            'urgent_days': previous.urgent_days if previous else DEFAULT_URGENT_DAYS},
                               after_state={'sku': sku, 'group_code': group_code, 'warning_days': warning_days,
                                      'urgent_days': urgent_days, 'policy_id': item.pk},
                               reason='Cấu hình ngưỡng cảnh báo hạn dùng, tách biệt QC đầu vào.')
@@ -78,11 +81,12 @@ def configure_alerts(*, actor, sku='', group_code='', warning_days, urgent_days)
 
 
 class ExpiryAlertView(APIView):
+    stock_permission = staticmethod(can_view_stock)
     authentication_classes = [SessionAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        locations = [item for item in StockLocation.objects.all().order_by('code') if can_view_stock(request.user, item)]
+        locations = [item for item in StockLocation.objects.all().order_by('code') if self.stock_permission(request.user, item)]
         central = StockLocation.objects.filter(is_central=True).first()
         can_configure = bool(central and has_qc_action(request.user, CONFIGURE, central))
         if not locations and not can_configure:
@@ -100,6 +104,12 @@ class ExpiryAlertView(APIView):
         sku = request.query_params.get('sku', '').strip()
         if sku:
             positions = positions.filter(lot__product__sku__iexact=sku)
+        query = request.query_params.get('q', '').strip()
+        if len(query) > 255:
+            return Response({'detail': 'Từ khóa tối đa 255 ký tự.'}, status=400)
+        if query:
+            positions = positions.filter(Q(lot__product__sku__icontains=query) | Q(lot__product__name__icontains=query)
+                                         | Q(lot__supplier_lot_code__icontains=query))
         today = business_date()
         results = []
         for position in positions.select_related('location', 'lot__product').order_by('lot__expires_on', 'pk'):
@@ -127,9 +137,11 @@ class ExpiryAlertView(APIView):
         except ValueError:
             return Response({'detail': 'Trang không hợp lệ.'}, status=400)
         return Response({'business_date': today.isoformat(), 'timezone': QC_TIMEZONE,
+                         'defaults': {'warning_days': DEFAULT_WARNING_DAYS, 'urgent_days': DEFAULT_URGENT_DAYS},
                          'locations': [{'code': item.code, 'name': item.name} for item in locations],
                          'can_configure': can_configure, 'count': len(results), 'page': page,
-                         'pages': max(1, (len(results) + 49) // 50), 'results': results[(page-1)*50:page*50]})
+                         'pages': max(1, (len(results) + 49) // 50), 'results': results[(page-1)*50:page*50]},
+                        headers={'Cache-Control': 'no-store'})
 
     def post(self, request):
         try:

@@ -1,3 +1,5 @@
+import { WarehouseDate } from './WarehouseDate'
+import { showDay } from './calendarDay'
 import { useEffect, useState, type FormEvent } from 'react'
 import CatalogLookup from './catalog/CatalogLookup'
 import { productUnitLabel } from './catalog/lookup'
@@ -25,7 +27,7 @@ type PriceVersion = {
   rejected_at: string | null
   rejection_reason: string
 }
-type PriceData = { can_create: boolean; can_approve: boolean; results: PriceVersion[] }
+type PriceData = { own_drafts_only?: boolean; can_create: boolean; can_approve: boolean; results: PriceVersion[] }
 type PriceForm = {
   supplier_code: string
   version: string
@@ -112,8 +114,8 @@ function PriceCard({
     </div>
     <div className="price-facts">
       <div><span>Đơn giá</span><strong>{price.unit_price}</strong></div>
-      <div><span>Hiệu lực từ</span><strong>{price.valid_from}</strong></div>
-      <div><span>Hiệu lực đến</span><strong>{price.valid_to || 'Không giới hạn'}</strong></div>
+      <div><span>Hiệu lực từ</span><strong>{showDay(price.valid_from)}</strong></div>
+      <div><span>Hiệu lực đến</span><strong>{showDay(price.valid_to) || 'Không giới hạn'}</strong></div>
     </div>
     <div className="price-audit">
       <span>Lập bởi <strong>{price.created_by || 'Không lưu trong dữ liệu cũ'}</strong> · {dateTime(price.created_at)}</span>
@@ -239,10 +241,6 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
   async function saveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!form || !product) return
-    if (form.valid_from && form.valid_to && form.valid_from > form.valid_to) {
-      setError('Ngày hiệu lực từ không được lớn hơn ngày hiệu lực đến.')
-      return
-    }
     setSaving(true)
     setError('')
     setNotice('')
@@ -318,7 +316,7 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
           <label>Nhà cung cấp<select value={supplierFilter} onChange={event => setSupplierFilter(event.target.value)}><option value="">Tất cả</option>{suppliers.map(supplier => <option key={supplier.code} value={supplier.code}>{supplier.code} · {supplier.name}</option>)}</select></label>
           <label>Trạng thái<select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="">Tất cả</option><option value="DRAFT">Bản nháp</option><option value="SUBMITTED">Chờ duyệt</option><option value="APPROVED">Đã duyệt</option><option value="REJECTED">Đã từ chối</option></select></label>
         </div>
-        {filtered.length === 0 ? <p className="lot-empty">Không có phiên bản giá phù hợp.</p> : <div className="po-orders">{filtered.map(price => <PriceCard key={price.id} price={price} canCreate={data?.can_create || false} canApprove={data?.can_approve || false} username={username} onEdit={editDraft} onCopy={copyRejected} onAction={action} />)}</div>}
+        {filtered.length === 0 ? <p className="lot-empty">Không có phiên bản giá phù hợp.</p> : <div className="po-orders">{filtered.map(price => <PriceCard key={price.id} price={price} canCreate={!!data?.can_create && (!data.own_drafts_only || price.created_by === username)} canApprove={data?.can_approve || false} username={username} onEdit={editDraft} onCopy={copyRejected} onAction={action} />)}</div>}
       </>}
     </section>
 
@@ -331,8 +329,8 @@ export default function SupplierPriceManagement({ csrfToken, username }: { csrfT
         {initialSku && <p role="status">Đang tra SKU {initialSku}…</p>}
         <label>Mã phiên bản<input required maxLength={128} value={form.version} onChange={event => setField('version', event.target.value)} placeholder="Ví dụ: V2026-12" /></label>
         <label>Đơn giá<input required type="number" min="0.000001" step="0.000001" value={form.unit_price} onChange={event => setField('unit_price', event.target.value)} /></label>
-        <label>Hiệu lực từ<input required type="date" max={form.valid_to || undefined} value={form.valid_from} onChange={event => setField('valid_from', event.target.value)} /></label>
-        <label>Hiệu lực đến<input type="date" min={form.valid_from || undefined} value={form.valid_to} onChange={event => setField('valid_to', event.target.value)} /><small>Để trống nếu chưa xác định ngày kết thúc.</small></label>
+        <WarehouseDate label="Hiệu lực từ" required value={form.valid_from} onValue={day => setField('valid_from', day)} />
+        <WarehouseDate label="Hiệu lực đến" value={form.valid_to} onValue={day => setField('valid_to', day)} help="Để trống nếu chưa xác định ngày kết thúc." />
         <label className="po-reason">Lý do tạo hoặc chỉnh sửa<textarea required rows={2} maxLength={2000} value={form.reason} onChange={event => setField('reason', event.target.value)} /></label>
         <div className="supplier-actions"><button className="primary-button" type="submit" disabled={saving || !product}>{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</button><button className="secondary-button" type="button" disabled={saving} onClick={() => { setInitialSku(''); setForm(null) }}>Hủy</button></div>
       </form>

@@ -1,3 +1,4 @@
+import { showDay } from './calendarDay'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ConfirmDialog, Empty, Field } from './qc/Controls'
 import type { Confirmation } from './qc/types'
@@ -122,7 +123,7 @@ function ReceiptForm({ detail, onAction, busy, version }: {
           <option value="">Chọn lô</option>{choices.filter(choice => !choice.verified || choice.key === portion.allocation_id ||
             !portions.some(row => row.allocation_id === choice.key)).map(lot => <option key={lot.key} value={lot.key}>
             {lot.verified ? `Sai lệch đã xác minh · ${discrepancyKinds[lot.verified.kind]} · ` : ''}
-            {lot.line.order_line_ref} · {lot.line.sku} · {lot.lot_code || `#${lot.lot_id}`} · {lot.expires_on || 'Chưa có ngày hạn'} · {quantity(lot.verified?.decision?.verified_quantity ?? lot.remaining)} {lot.line.unit}
+            {lot.line.order_line_ref} · {lot.line.sku} · {lot.lot_code || `#${lot.lot_id}`} · {showDay(lot.expires_on) || 'Chưa có ngày hạn'} · {quantity(lot.verified?.decision?.verified_quantity ?? lot.remaining)} {lot.line.unit}
           </option>)}
         </select></label>
         <Field label="Lượng thực nhận" required inputMode="decimal" value={portion.quantity} disabled={!!verified}

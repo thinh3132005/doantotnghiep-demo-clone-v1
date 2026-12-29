@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import './login.css'
 
 type LoginPageProps = {
+  warehouse?: boolean
   username: string
   password: string
   onUsername: (value: string) => void
@@ -51,13 +52,13 @@ function RetailIllustration() {
             <path className="login-chart-grid" d="M0 34H480 M0 82H480 M0 130H480" />
             <defs>
               <linearGradient id="login-chart-fill" x1="0" x2="0" y1="0" y2="1">
-                <stop stopColor="#14B8A6" stopOpacity=".28" />
-                <stop offset="1" stopColor="#14B8A6" stopOpacity="0" />
+                <stop stopColor="#6E9BFF" stopOpacity=".31" />
+                <stop offset="1" stopColor="#6E9BFF" stopOpacity="0" />
               </linearGradient>
             </defs>
             <path fill="url(#login-chart-fill)" d="M0 118 C40 110 55 119 82 99 S140 109 174 78 S226 96 260 64 S310 76 348 41 S414 67 480 19 V156 H0Z" />
             <path className="login-chart-line" d="M0 118 C40 110 55 119 82 99 S140 109 174 78 S226 96 260 64 S310 76 348 41 S414 67 480 19" />
-            <circle cx="348" cy="41" r="5" fill="#99F6E4" stroke="#0F766E" strokeWidth="3" />
+            <circle cx="348" cy="41" r="5" fill="#A9C3FF" stroke="#435FBE" strokeWidth="3" />
           </svg>
         </div>
       </div>
@@ -80,11 +81,19 @@ function PasswordVisibilityIcon({ visible }: { visible: boolean }) {
   </svg>
 }
 
-export default function LoginPage({ username, password, onUsername, onPassword, onSubmit, busy, message }: LoginPageProps) {
+export default function LoginPage({ warehouse, username, password, onUsername, onPassword, onSubmit, busy, message }: LoginPageProps) {
   const [showPassword, setShowPassword] = useState(false)
 
-  return <main className="login-layout">
-    <section className="login-intro" aria-label="Giới thiệu hệ thống">
+  return <main className={warehouse ? 'login-layout warehouse-login' : 'login-layout'}>
+    {warehouse ? <section className="warehouse-login-intro" aria-labelledby="warehouse-login-name">
+      <svg aria-hidden="true" width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 9.5 12 4l9 5.5V20H3zM7 20v-8h10v8M7 16h10" />
+      </svg>
+      <div>
+        <h1 id="warehouse-login-name">Web Kho</h1>
+        <p>Quản lý tồn kho, mua hàng và nhận hàng theo điểm tồn.</p>
+      </div>
+    </section> : <section className="login-intro" aria-label="Giới thiệu hệ thống">
       <LoginBrand />
       <div className="login-intro-content">
         <span className="login-intro-eyebrow"><span /> KHÔNG GIAN VẬN HÀNH THỐNG NHẤT</span>
@@ -95,16 +104,17 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
       <div className="login-intro-footer">
         <span>BÁN HÀNG</span><i /><span>KHO HÀNG</span><i /><span>PHÂN TÍCH</span>
       </div>
-    </section>
+    </section>}
 
     <section className="login-form-side" aria-labelledby="login-title">
-      <div className="login-side-top"><span className="login-side-dot" /> ỨNG DỤNG NỘI BỘ</div>
+      {!warehouse && <div className="login-side-top"><span className="login-side-dot" /> ỨNG DỤNG NỘI BỘ</div>}
       <div className="login-card">
-        <div className="login-form-emblem" aria-hidden="true">
+        {!warehouse && <><div className="login-form-emblem" aria-hidden="true">
           <span className="login-brand-mark"><span /><span /><span /><span /></span>
         </div>
-        <h2 id="login-title">Đăng nhập hệ thống Kho</h2>
-        <p className="login-form-description">Sử dụng tài khoản nội bộ (tên đăng nhập hoặc Gmail) đã được phân quyền để tiếp tục công việc.</p>
+        <p className="login-form-eyebrow">DÀNH CHO NHÂN VIÊN</p></>}
+        <h2 id="login-title">{warehouse ? 'Đăng nhập Web Kho' : 'Chào mừng trở lại'}</h2>
+        <p className="login-form-description">Đăng nhập để tiếp tục công việc trong khu vực được phân quyền của bạn.</p>
 
         {message && <div className="login-error" role="alert">
           <span className="login-error-icon" aria-hidden="true">!</span>
@@ -113,8 +123,8 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
 
         <form onSubmit={onSubmit} aria-busy={busy}>
           <div className="login-field">
-            <label htmlFor="staff-username">Tên đăng nhập hoặc Email</label>
-            <input id="staff-username" name="username" type="text" value={username} onChange={event => onUsername(event.target.value)} autoComplete="username" placeholder="VD: admin hoặc email@gmail.com" required />
+            <label htmlFor="staff-username">Tên đăng nhập</label>
+            <input id="staff-username" name="username" type="text" value={username} onChange={event => onUsername(event.target.value)} autoComplete="username" placeholder="Nhập tên đăng nhập" required />
           </div>
           <div className="login-field">
             <label htmlFor="staff-password">Mật khẩu</label>
@@ -136,18 +146,9 @@ export default function LoginPage({ username, password, onUsername, onPassword, 
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
           Chỉ dành cho tài khoản nội bộ đã được phân quyền
         </p>
-        <a
-          className="login-back-link"
-          href={
-            window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-              ? 'http://localhost:5174'
-              : `${window.location.protocol}//${window.location.hostname}`
-          }
-        >
-          <span aria-hidden="true">←</span> Về website bán hàng
-        </a>
+        <a className="login-back-link" href="/"><span aria-hidden="true">←</span> Về website khách hàng</a>
       </div>
-      <footer className="login-side-footer">© Hệ thống bán lẻ. Ứng dụng nội bộ.</footer>
+      {!warehouse && <footer className="login-side-footer">© Hệ thống bán lẻ. Ứng dụng nội bộ.</footer>}
     </section>
   </main>
 }

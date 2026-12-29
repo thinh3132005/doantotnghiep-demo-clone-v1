@@ -34,7 +34,8 @@ class AnalyticsReadContractTests(TestCase):
         with patch('inventory.counter_demand.business_date', return_value=date(2026, 12, 2)):
             run, _ = import_counter_demand(cutoff=date(2026, 12, 1), covered_from=date(2026, 11, 4),
                                            covered_through=date(2026, 12, 1), snapshot_version='for-export',
-                                           pairs=[('COUNTER', 'SHOP')], rows=[])
+                                           coverage=[{'sku':'COUNTER', 'store_code':'SHOP', 'location':'C-P1', 'source':'sales-counter',
+                            'complete':True, 'from':'2026-11-04', 'through':'2026-12-01'}], pairs=[('COUNTER', 'SHOP')], rows=[])
         endpoint = '/api/inventory/analytics-read/'
         forecast = self.client.get(endpoint + 'forecasts/', {'id': run.series.get().pk}).json()
         self.assertEqual(forecast['totals']['30'], '0.000000')

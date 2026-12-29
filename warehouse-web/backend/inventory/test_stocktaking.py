@@ -1,4 +1,7 @@
 from decimal import Decimal
+from datetime import datetime, timezone
+from unittest.mock import patch
+from .business_time import business_date
 from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -34,8 +37,39 @@ class StocktakingTests(TestCase):
         return execute(actor=actor or (self.manager if action in ['approve','reject'] else self.receiver),action=action,event_id=key or str(uuid4()),data=data)
 
     def draft(self,lots=None):
-        result=self.call('create',{'code':'COUNT-'+str(uuid4()),'location':self.central.code,'lot_ids':lots or [self.lot_a],'reason':'Đếm fixture'})
+        result=self.call('create',{'location':self.central.code,'lot_ids':lots or [self.lot_a],'reason':'Đếm fixture'})
         return Stocktake.objects.get(pk=result['id'])
+
+    def test_number_replay_vietnam_midnight_cancel_and_old_codes(self):
+        payload = dict(location=self.central.code, lot_ids=[self.lot_a], reason='  Đếm thực tế  ')
+        with patch('inventory.business_time.timezone.now', return_value=datetime(2026,12,27,16,59,tzinfo=timezone.utc)):
+            one = self.call('create',payload,key='first')
+            self.assertEqual(one['code'],'KK-20261227-001')
+            self.assertEqual(Stocktake.objects.get(pk=one['id']).reason,'Đếm thực tế')
+            self.call('cancel',dict(stocktake_id=one['id'], reason='Hủy thử'))
+            self.assertEqual(self.call('create',payload)['code'],'KK-20261227-002')
+        with patch('inventory.business_time.timezone.now', return_value=datetime(2026,12,27,17,0,tzinfo=timezone.utc)):
+            self.assertEqual(self.call('create',payload,key='first'),one)
+            with self.assertRaises(ValidationError):
+                self.call('create',payload|{'reason':'Khác'},key='first')
+            self.assertEqual(self.call('create',payload)['code'],'KK-20261228-001')
+            for code in ['kk-20261228-999','KK-20261228-MANUAL','KK-20261229-1234']:
+                Stocktake.objects.create(location=self.other,code=code,reason='Cũ',created_by=self.receiver)
+            self.assertEqual(self.call('create',payload)['code'],'KK-20261228-1000')
+            self.assertEqual(self.call('create',payload)['code'],'KK-20261228-1001')
+
+    def test_invalid_or_rolled_back_does_not_consume_number(self):
+        data = dict(location=self.central.code,lot_ids=[self.lot_a],reason='Đếm')
+        for bad in [dict(reason='  '), dict(reason=None),dict(code='KK-20261228-098'),dict(lot_ids=[])]:
+            with self.assertRaises(ValidationError):
+                self.call('create',data|bad,key='issue')
+        with patch('inventory.stocktaking.audit',side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.call('create',data,key='issue')
+        self.assertFalse(Stocktake.objects.exists())
+        saved=self.call('create',data,key='issue')
+        self.assertEqual(saved['code'],business_date().strftime('KK-%Y%m%d-001'))
+        self.assertEqual(StocktakeLine.objects.filter(stocktake_id=saved['id']).count(),1)
 
     def count(self,item,quantity='3',verified=False,resnapshot=False):
         return self.call('count',{'stocktake_id':item.pk,'lines':[{'line_id':item.lines.first().pk,'counted':quantity,'reason':'Căn cứ kiểm đếm test','surplus_verified':verified,'resnapshot':resnapshot}]})
@@ -169,6 +203,7 @@ class StocktakingTests(TestCase):
         self.assertTrue(self.client.get('/api/admin/session/').json()['stocktake_access'])
         response=self.client.get('/api/inventory/stocktakes/?positions=1&location='+self.central.code)
         self.assertEqual(response.status_code,200);self.assertTrue(response.json()['positions'])
+        self.assertTrue(all(item['product_name'] for item in response.json()['positions']))
         self.assertEqual(self.client.get('/api/inventory/stocktakes/?positions=1&location='+self.other.code).status_code,403)
         self.client.force_login(self.inspector)
         self.assertEqual(self.client.get('/api/inventory/stocktakes/?id='+str(item.pk)).status_code,403)
@@ -198,6 +233,25 @@ class StocktakingConcurrencyTests(TransactionTestCase):
     call,draft,count,submit,approve,tearDown=StocktakingTests.call,StocktakingTests.draft,StocktakingTests.count,StocktakingTests.submit,StocktakingTests.approve,StocktakingTests.tearDown
     def setUp(self):
         fixtures.QCTests.setUpTestData.__func__(type(self));StocktakingTests.setUp(self)
+
+    def test_distinct_locations_and_concurrent_replay(self):
+        self.grant(self.receiver,StaffProfile.POINT_OPERATIONS,[ACTIONS['create'][0]],self.other)
+        StockPosition.objects.create(location=self.other,lot_id=self.lot_b,physical=Decimal('1'))
+        barrier=Barrier(3)
+        def issue(i):
+            try:
+                data=dict(location=self.other.code if i else self.central.code,
+                          lot_ids=[self.lot_b if i else self.lot_a],reason='Thử đồng thời')
+                barrier.wait(timeout=20)
+                return self.call('create',data,key='same' if i else 'second')
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            a,b,c=pool.map(issue,[0,1,1])
+        self.assertEqual(b,c)
+        self.assertEqual({a['code'],b['code']},{business_date().strftime('KK-%Y%m%d-')+s for s in ('001','002')})
+        self.assertEqual(Stocktake.objects.count(),2)
+        self.assertEqual(StocktakeLine.objects.count(),2)
 
     def test_competing_approvals_same_snapshot_only_apply_once(self):
         one,two=self.draft(),self.draft()

@@ -11,7 +11,7 @@ from access_audit.models import StaffProfile
 from sales.models import Product, UnitOfMeasure
 
 from .ledger import apply_stock_change
-from .models import StockLocation, StockLot, Supplier, SupplierPriceVersion
+from .models import StockLocation, StockLot, Store, Supplier, SupplierPriceVersion
 from .permissions import CREATE_PO_ACTION, CREATE_SUPPLIER_PRICE_ACTION, VIEW_STOCK_ACTION
 from .test_location_catalog import user_at
 
@@ -31,6 +31,15 @@ class ProductCatalogTests(TestCase):
         cls.reader = user_at('catalog-reader', [cls.point], [VIEW_STOCK_ACTION])
         cls.buyer = user_at('catalog-buyer', [], [CREATE_PO_ACTION, CREATE_SUPPLIER_PRICE_ACTION], StaffProfile.PURCHASING)
         cls.outsider = get_user_model().objects.create_user(username='catalog-outsider')
+
+    def test_replenishment_lookup_includes_canonical_skus_without_a_stock_position(self):
+        visible = Store.objects.create(code='CAT-STORE', stock_location=self.point)
+        self.client.force_login(self.reader)
+        url = BASE + 'products/'
+        params = {'context': 'replenishment', 'store': visible.code, 'q': 'GIÒN'}
+        self.assertEqual([row['sku'] for row in self.client.get(url, params).json()['results']], [self.other.sku])
+        self.assertEqual(self.client.get(url, {**params, 'store': 'UNASSIGNED'}).status_code, 403)
+        self.assertEqual(self.client.get(url, {**params, 'store': ''}).status_code, 403)
 
     def test_lookup_exact_partial_name_unit_filter_pages_and_detail(self):
         Product.objects.bulk_create([
@@ -133,4 +142,9 @@ class ProductCatalogTests(TestCase):
         self.assertEqual([item['id'] for item in history['results']], [self.other.pk])
         stock = self.client.get(BASE + 'products/', {'context': 'stock', 'location': self.point.code}).json()
         self.assertEqual([item['id'] for item in stock['results']], [self.other.pk])
+        query = {'context': 'stock', 'location': self.point.code, 'q': self.product.sku}
+        known = self.client.get(BASE + 'products/', query).json()
+        self.assertEqual([item['id'] for item in known['results']], [self.other.pk])
+        self.assertEqual(known['exact']['id'], self.product.pk)
+        self.assertEqual(self.client.get(BASE + 'products/', query | {'location': self.central.code}).status_code, 403)
         self.assertEqual(self.client.get(BASE + 'products/', {'context': 'history', 'location': self.central.code}).status_code, 403)

@@ -7,9 +7,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from .models import StockLocation, StockTransfer, TransferSourcePlan
-from access_audit.models import StaffLocationGrant
+from .warehouse_access import points_for, route_points
 from .transfer_permissions import allowed, ACTIONS
-from .transfers import execute, pending
+from .transfers import execute, late_receipt_match, pending
 
 
 def location_actions(user, location):
@@ -35,7 +35,8 @@ def payload(item, user):
             for r in item.receipts.select_related('received_by').order_by('pk')],
         'issues': [{'id': i.pk, 'allocation_id': i.allocation_id, 'kind': i.kind, 'quantity': str(i.quantity), 'observed_sku': i.observed_sku,
             'quantity_unit': i.quantity_unit, 'holding_location': i.holding_location, 'description': i.description,
-            'recorded_by': i.recorded_by.get_username(), 'resolved_by': i.resolved_by.get_username() if i.resolved_by_id else None, 'resolution': i.resolution}
+            'recorded_by': i.recorded_by.get_username(), 'resolved_by': i.resolved_by.get_username() if i.resolved_by_id else None, 'resolution': i.resolution,
+            'late_receipts': late_receipt_match(i, i.allocation) if i.kind == 'SHORTAGE' and not i.resolved_at else []}
             for i in item.issues.select_related('recorded_by','resolved_by').order_by('pk')]}
 
 
@@ -47,7 +48,10 @@ class TransferView(APIView):
         locations = [{'id': p.pk, 'code': p.code, 'name': p.name, 'is_central': p.is_central, 'is_active': p.is_active, 'is_store': hasattr(p, 'store'), 'actions': location_actions(request.user, p)}
             for p in StockLocation.objects.select_related('store').order_by('pk')]
         creator = any(p['is_central'] and 'create' in p['actions'] for p in locations)
-        assigned = set(StaffLocationGrant.objects.filter(user=request.user).values_list('location__code', flat=True))
+        assigned = set(points_for(request.user).values_list('code', flat=True))
+        if creator:
+            assigned.update(route_points(request.user, StockLocation.objects.filter(is_central=True).first())
+                            .values_list("code", flat=True))
         locations = [p for p in locations if p['actions'] or creator and p['code'] in assigned and p['is_store'] and p['is_active']]
         if not locations:
             return Response({'detail': 'Chưa có quyền điều chuyển tại điểm nào.'}, status=403)
@@ -91,6 +95,14 @@ class TransferView(APIView):
     def post(self, request):
         if not isinstance(request.data, dict) or not isinstance(request.data.get('data'), dict):
             return Response({'detail': 'Cần action, event_id và data.'}, status=400)
+        if request.data.get('action') == 'receive':
+            data = request.data['data']
+            forbidden = {'actor', 'actor_id', 'user_id', 'received_by', 'received_by_id'}
+            lines = data.get('lines')
+            if (forbidden.intersection(request.data) or forbidden.intersection(data)
+                    or isinstance(lines, list) and any(
+                        isinstance(row, dict) and forbidden.intersection(row) for row in lines)):
+                return Response({'detail': 'Người nhận được xác định từ phiên đăng nhập.'}, status=400)
         try:
             result = execute(actor=request.user, action=request.data.get('action'), event_id=request.data.get('event_id'), data=request.data['data'])
         except PermissionError as error:

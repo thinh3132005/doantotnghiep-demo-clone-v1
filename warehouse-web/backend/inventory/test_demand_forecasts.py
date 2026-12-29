@@ -84,11 +84,14 @@ class DemandForecastTests(TestCase):
         self.client.force_login(self.viewer)
         rows = self.client.get(self.url, {'sku': 'forecast-sku'}).json()
         self.assertEqual(rows['count'], 1)
+        self.assertEqual(self.client.get(self.url, {'sku_q': 'e', 'store_q': 'ore-a'}).json()['count'], 1)
+        self.assertEqual(self.client.get(self.url, {'sku_q': 'sku', 'store_q': 'ore-b'}).json()['count'], 0)
         self.assertEqual(self.client.get(self.url, {'store': 'STORE-B'}).json()['count'], 0)
         detail = self.client.get(self.url, {'id': rows['results'][0]['id']}).json()
         self.assertEqual(detail['source_kind'], 'synthetic')
         self.assertEqual(detail['totals'], {'7': '14.875000', '14': '29.750000', '30': '63.750000'})
         self.assertEqual(len(detail['days']), 30)
+        self.assertEqual(detail['history'], [])
         self.assertEqual(detail['days'][-1]['date'], '2027-01-01')
         missing = DemandForecastSeries.objects.get(store__code='STORE-B')
         self.assertEqual(self.client.get(self.url, {'id': missing.pk}).status_code, 404)
@@ -98,3 +101,25 @@ class DemandForecastTests(TestCase):
         self.assertEqual(row['days'], [])
         self.assertIsNone(row['totals'])
         self.assertEqual(self.client.post(self.url, {}).status_code, 405)
+
+    def test_history_preserves_missing_observations_and_zeros_in_scope(self):
+        payload = self.payload()
+        missing = payload['forecasts'][1]
+        missing['history'] = [
+            {'date': (self.cutoff - timedelta(days=offset)).isoformat(),
+             'quantity': None if offset == 27 else '0'}
+            for offset in range(27, -1, -1)
+        ]
+        run, _ = import_synthetic_forecast(payload)
+        self.assertEqual(import_synthetic_forecast(payload), (run, False))
+        item = run.series.get(store__code='STORE-B')
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.get(self.url, {'id': item.pk}).status_code, 404)
+        StaffLocationGrant.objects.create(user=self.viewer, location=self.second)
+        detail = self.client.get(self.url, {'id': item.pk}).json()
+        self.assertIsNone(detail['history'][0]['quantity'])
+        self.assertEqual(detail['history'][-1]['quantity'], '0.000000')
+        self.assertEqual(detail['days'], [])
+        missing['history'][0]['date'] = missing['history'][1]['date']
+        with self.assertRaises(ValidationError):
+            import_synthetic_forecast(payload)

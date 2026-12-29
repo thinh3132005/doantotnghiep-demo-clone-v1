@@ -38,7 +38,7 @@ class StocktakeView(APIView):
         items=Stocktake.objects.filter(location__code__in=codes).select_related('location','created_by','decided_by').order_by('-pk')
         if request.query_params.get('positions')=='1':
             if not loc:return Response({'detail':'Chọn điểm tồn cần kiểm kê.'},status=400)
-            response=Response({'positions':[{'lot_id':p.lot_id,'lot_code':p.lot.supplier_lot_code,'sku':p.lot.product.sku,'unit':p.lot.product.base_unit.code,'physical':str(p.physical),'reserved':str(p.reserved),'quarantined':str(p.quarantined)} for p in StockPosition.objects.filter(location__code=loc).select_related('lot__product__base_unit').order_by('lot_id')]})
+            response=Response({'positions':[{'lot_id':p.lot_id,'lot_code':p.lot.supplier_lot_code,'sku':p.lot.product.sku,'product_name':p.lot.product.name,'unit':p.lot.product.base_unit.code,'physical':str(p.physical),'reserved':str(p.reserved),'quarantined':str(p.quarantined)} for p in StockPosition.objects.filter(location__code=loc).select_related('lot__product__base_unit').order_by('lot_id')]})
         elif request.query_params.get('id'):
             identity=request.query_params['id'];item=items.filter(pk=identity).first() if identity.isdigit() else None
             if item is None:return Response({'detail':'Phiếu không thuộc phạm vi xem.'},status=403)

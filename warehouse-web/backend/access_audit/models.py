@@ -176,3 +176,5 @@ class AuditEntry(models.Model):
 
     def delete(self, *args, **kwargs):
         raise TypeError("Audit entries are append-only")
+
+from .warehouse_models import WarehouseAccess  # noqa: E402,F401

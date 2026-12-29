@@ -104,7 +104,7 @@ class AdminAccessView(APIView):
         if not isinstance(username, str) or not username.strip():
             return None
         return get_user_model()._default_manager.filter(
-            username=username.strip()
+            username=username.strip(), warehouse_access__isnull=True
         ).first()
 
     def get(self, request):

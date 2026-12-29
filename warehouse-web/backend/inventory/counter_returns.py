@@ -8,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from access_audit.models import AuditEntry, StaffProfile
-from access_audit.policy import has_action_at_location
+from access_audit.policy import has_action_at_location as shared_action_at_location
 from sales.models import Product
 from sales.quantities import validate_sku_quantity
 
@@ -20,6 +20,7 @@ from .ledger import apply_stock_change
 from .location_activity import require_active_locations
 from .models import DeliveryReturnDiscrepancy, InventoryCommandResult, StockLocation, StockLot, StockPosition
 from .reservations import _code, _lines
+from .warehouse_access import has_action_at_location
 
 
 OPEN_ACTION = 'inventory.counter_return.open'
@@ -40,7 +41,8 @@ def _sale(sale_ref, point):
 def _require(actor, action, stock_location_code):
     point = StockLocation.objects.filter(code__iexact=_code(stock_location_code, 'mã điểm tồn')).first()
     profile = StaffProfile.MANAGEMENT if action == RECONCILE_ACTION else StaffProfile.POINT_OPERATIONS
-    if point is None or not has_action_at_location(actor, profile, action, point):
+    check = shared_action_at_location if action == OPEN_ACTION else has_action_at_location
+    if point is None or not check(actor, profile, action, point):
         raise PermissionError('Hồ sơ không thuộc phạm vi thao tác tại điểm tồn.')
     return point
 

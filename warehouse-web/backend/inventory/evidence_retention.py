@@ -2,6 +2,7 @@
 
 from django.db.models import Sum
 
+from .qc import effective_received
 from .models import QCDecision, QCDiscrepancy, QCExpiryException, QCLotVerification, QCPart, PurchaseReceiptLine
 
 
@@ -12,11 +13,11 @@ def closed_at(evidence):
         lines = PurchaseReceiptLine.objects.filter(receipt_id=evidence.receipt_id, lot__isnull=False)
         lot_ids = list(lines.values_list('lot_id', flat=True))
         for line in lines:
-            parts = QCPart.objects.filter(lot_id=line.lot_id)
+            parts = QCPart.objects.filter(lot_id=line.lot_id).exclude(revisions__approved=True)
             # Rejected goods still need a disposition workflow; retaining them is conservative.
             if parts.exclude(status='RELEASED').exists():
                 return None
-            if (parts.aggregate(total=Sum('quantity'))['total'] or 0) != line.received_quantity:
+            if (parts.aggregate(total=Sum('quantity'))['total'] or 0) != effective_received(line):
                 return None
             decisions = QCDecision.objects.filter(part__lot_id=line.lot_id)
             if decisions.count() != parts.count():

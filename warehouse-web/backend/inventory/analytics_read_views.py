@@ -15,7 +15,11 @@ from .transfer_permissions import allowed
 from .views import StockLedgerHistoryView, StockSnapshotView
 
 
+from .permissions import can_view_shared_stock
+
+
 class AnalyticsStockView(StockSnapshotView):
+    stock_permission = staticmethod(can_view_shared_stock)
     def get(self, request):
         response = super().get(request)
         if response.status_code == 200:
@@ -29,6 +33,7 @@ class AnalyticsStockView(StockSnapshotView):
 
 
 class AnalyticsLedgerView(StockLedgerHistoryView):
+    stock_permission = staticmethod(can_view_shared_stock)
     def get(self, request):
         response = super().get(request)
         if response.status_code == 200:
@@ -43,6 +48,7 @@ class AnalyticsLedgerView(StockLedgerHistoryView):
 
 
 class AnalyticsExpiryView(ExpiryAlertView):
+    stock_permission = staticmethod(can_view_shared_stock)
     def get(self, request):
         response = super().get(request)
         if response.status_code == 200:

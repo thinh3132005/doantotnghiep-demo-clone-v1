@@ -1,3 +1,4 @@
+import { WarehouseDate } from './WarehouseDate'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, ConfirmDialog, Empty, Field, QCIcon, Tabs } from './qc/Controls'
 import { quantity, dateLabel } from './qc/workflow'
@@ -5,8 +6,21 @@ import './qc/qc.css'
 import './transfers.css'
 import CatalogLookup from './catalog/CatalogLookup'
 import { lookupTransferDestination, type Point } from './catalog/locationDirectory'
-import { productUnitLabel } from './catalog/lookup'
+import { transferLookup } from './catalog/lookup'
 import { lookupTransferProducts, type Product } from './catalog/productDirectory'
+
+const blocked = (p:Product) => !(Number(p.capacity?.maximum)>0)
+const eligibleProducts = transferLookup(lookupTransferProducts,blocked)
+
+function capacityInfo(p:Product, configure:boolean) {
+  const c = p.capacity
+  if (!c) return 'Chưa xác định lượng có thể chuyển'
+  const fmt = (v:string|null) => v===null ? 'Chưa xác định' : quantity(v)
+  return <span style={{display:'block',gridColumn:'1 / -1',whiteSpace:'normal'}}>
+    {p.base_unit.name} · Khả dụng {fmt(c.available)} · Đủ QC và hạn dùng {fmt(c.eligible)} · Bảo vệ {fmt(c.protected)} · <strong>Tối đa ước tính {fmt(c.maximum)}</strong>
+    {c.reasons.length>0 && <span style={{display:'block'}}>{c.reasons.join(' · ')}. {c.protected===null && (configure ? 'Mở Bảo vệ tồn nguồn.' : 'Liên hệ quản lý để lập kế hoạch nguồn.')}</span>}
+  </span>
+}
 
 type Location = { id: number; is_active: boolean; code: string; name: string; is_central: boolean; is_store: boolean; actions: string[] }
 type Row = { id: number; code: string; source: string; destination: string; status: string; created_by: string }
@@ -114,7 +128,10 @@ export default function TransfersPage({ csrfToken, username }: { csrfToken: stri
   }
   async function open(id: number) { await refresh(id, page, true) }
   function confirm(next: Decision) { setError(''); setNotice(''); setDecision(next) }
-  const input = (label: string, name: string, options: { required?: boolean; type?: string; placeholder?: string } = {}) => <Field key={name} label={label} name={name} required={options.required !== false} type={options.type || 'text'} placeholder={options.placeholder} disabled={disabled} value={value(name)} onChange={e=>put(name,e.target.value)} />
+  const input = (label: string, name: string, options: { required?: boolean; type?: string; placeholder?: string } = {}) => options.type === 'date'
+    ? <WarehouseDate key={name} name={name} label={label} required={options.required !== false} disabled={disabled}
+        value={value(name)} onValue={day => put(name, day)} />
+    : <Field key={name} label={label} name={name} required={options.required !== false} type={options.type || 'text'} placeholder={options.placeholder} disabled={disabled} value={value(name)} onChange={e=>put(name,e.target.value)} />
   return <div className="qc-workspace transfers-workspace">
     <header className="qcw-header"><div><div className="qcw-eyebrow">KHO / PHÂN PHỐI NỘI BỘ</div><h1>Điều chuyển hàng hóa</h1><p>Trung tâm → cửa hàng · giữ khi duyệt, tăng tồn đích khi thực nhận.</p></div><button className="qcw-button" disabled={busy} onClick={()=>void refresh(detail?.id)}><QCIcon name="refresh" />Làm mới</button></header>
     {error && <div role="alert" className="qcw-message qcw-message--error">{error}</div>}{notice && <div role="status" className="qcw-message qcw-message--success">{notice}</div>}
@@ -124,19 +141,22 @@ export default function TransfersPage({ csrfToken, username }: { csrfToken: stri
         {summary.results.length ? <div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>Phiếu</th><th>Nguồn → Đích</th><th>Người lập</th><th>Trạng thái</th><th /></tr></thead><tbody>{summary.results.map(row=><tr key={row.id}><td><strong>{row.code}</strong></td><td>{row.source} → {row.destination}</td><td>{row.created_by}</td><td><Badge>{summary.statuses[row.status]}</Badge></td><td><button className="qcw-button" disabled={busy} onClick={()=>void open(row.id)}>Mở hồ sơ</button></td></tr>)}</tbody></table></div> : <Empty title="Chưa có phiếu phù hợp">Tạo phiếu mới hoặc thay bộ lọc trong phạm vi được giao.</Empty>}
         <div className="qcw-pagination"><span>{summary.count} phiếu · trang {summary.page}/{summary.pages}</span>{[summary.page-1,summary.page+1].map((p,i)=><button key={i} className="qcw-button" disabled={busy || p < 1 || p > summary.pages} onClick={()=>void refresh(undefined,p)}>{i?'Sau →':'← Trước'}</button>)}</div>
       </section>}
-      {view === 'create' && <section className="qcw-panel"><h2>Lập phiếu từ trung tâm</h2><form className="qcw-form qcw-form--columns" onSubmit={createTransfer}>
-        {input('Mã phiếu','code')}<CatalogLookup label="Điểm nhận đã được phân công" load={lookupTransferDestination} disabled={disabled}
+      {view === 'create' && <section className="qcw-panel"><h2>Lập phiếu từ trung tâm</h2>
+        <p className="qcw-muted">Nhập mã hoặc tên sản phẩm rồi nhấn Enter. F4 xem hàng còn tồn. Mức tối đa được kiểm tra lại khi quản lý duyệt và khi xuất.</p>
+        <form className="qcw-form qcw-form--columns" onSubmit={createTransfer}>
+        {input('Mã phiếu','code')}<CatalogLookup label="Điểm nhận theo tuyến" load={lookupTransferDestination} disabled={disabled}
           value={destination} onChange={setDestination} />
         {createLines.map((line, index) => <div key={line.id} className="qcw-span qcw-form qcw-form--columns">
-          <CatalogLookup label={`SKU dòng ${index + 1}`} load={lookupTransferProducts} value={line.product} details={productUnitLabel}
+          <CatalogLookup label={`Sản phẩm điều chuyển · dòng ${index + 1}`} load={eligibleProducts} blocked={blocked} info={p=>capacityInfo(p,can('configure',central?.code))} value={line.product}
+            details={product => <>{capacityInfo(product,can('configure',central?.code))}{product.quantity_step ? `Bước số lượng: ${quantity(product.quantity_step)} ${product.base_unit.name}` : product.base_unit.name}</>}
             disabled={disabled} onChange={product => updateCreateLine(line.id, { product })} />
-          <Field label={`Lượng cơ sở dòng ${index + 1}`} required disabled={disabled} value={line.quantity}
+          <Field label={`Số lượng điều chuyển${line.product ? ' (' + line.product.base_unit.name + ')' : ''} · dòng ${index + 1}`} required disabled={disabled} value={line.quantity}
             onChange={event => updateCreateLine(line.id, { quantity: event.target.value })} />
           {createLines.length > 1 && <button type="button" className="qcw-button qcw-button--danger-outline" disabled={disabled}
             onClick={() => setCreateLines(rows => rows.filter(row => row.id !== line.id))}>Xóa dòng {index + 1}</button>}
         </div>)}
         <button type="button" className="qcw-button" disabled={disabled}
-          onClick={() => { const id = nextLine.current++; setCreateLines(rows => [...rows, { id, product: null, quantity: '' }]) }}>+ Thêm SKU</button>
+          onClick={() => { const id = nextLine.current++; setCreateLines(rows => [...rows, { id, product: null, quantity: '' }]) }}>+ Thêm sản phẩm</button>
         {input('Lý do cấp hàng','create-reason')}<div><button className="qcw-button qcw-button--primary"
           disabled={disabled || !destination || createLines.some(line => !line.product)}>Lưu phiếu chờ duyệt</button></div></form></section>}
       {view === 'plan' && <><section className="qcw-panel"><h2>Kế hoạch phân phối và tồn an toàn</h2><p className="qcw-muted">Đây là kế hoạch do quản lý xác nhận, chưa phải dự báo AI. Thiếu cấu hình hiệu lực thì chặn duyệt/xuất. Phiên bản có ngày bắt đầu mới hơn được ưu tiên; cùng ngày dùng bản ghi mới nhất, giữ lịch sử.</p><form className="qcw-form qcw-form--columns" onSubmit={e=>{const data=form(e);void run('configure',{...data,reason:data['plan-reason']})}}>{input('SKU','sku')}{input('Nhu cầu kế hoạch (đơn vị cơ sở)','planned_demand')}{input('Tồn an toàn (đơn vị cơ sở)','safety_stock')}{input('Hiệu lực từ','effective_from',{type:'date'})}{input('Hiệu lực đến','effective_until',{type:'date',required:false})}{input('Lý do cấu hình','plan-reason')}<div><button className="qcw-button qcw-button--primary" disabled={disabled}>Lưu phiên bản kế hoạch</button></div></form></section><section className="qcw-panel"><h3>50 phiên bản gần đây</h3><div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>SKU / phiên bản</th><th>Nhu cầu</th><th>An toàn</th><th>Hiệu lực</th></tr></thead><tbody>{summary.plans.map(p=><tr key={p.id}><td>{p.sku} · #{p.id}</td><td>{quantity(p.planned_demand)}</td><td>{quantity(p.safety_stock)}</td><td>{dateLabel(p.effective_from)} → {p.effective_until?dateLabel(p.effective_until):'Chưa kết thúc'}</td></tr>)}</tbody></table></div></section></>}
