@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from access_audit.models import AuditEntry, StaffProfile
 
 from .models import Supplier
+from .warehouse_access import is_local_staff
 from .permissions import (
     APPROVE_SUPPLIER_PRICE_ACTION,
     APPROVE_PO_ACTION,
@@ -59,9 +60,10 @@ def _read_supplier_data(data, existing=None):
         raise ValidationError("Mã nhà cung cấp không hợp lệ.")
     name = _required_text(data.get("name"), "Tên nhà cung cấp", 255)
     contact_name = _optional_text(data.get("contact_name", ""), "Người liên hệ", 255)
-    email = _optional_text(data.get("email", ""), "Email", 254).lower()
-    phone = _optional_text(data.get("phone", ""), "Số điện thoại", 64)
-    address = _optional_text(data.get("address", ""), "Địa chỉ", 4000)
+    contact_field = _required_text if existing is None else _optional_text
+    email = contact_field(data.get("email"), "Email", 254).lower()
+    phone = contact_field(data.get("phone"), "Số điện thoại", 64)
+    address = contact_field(data.get("address"), "Địa chỉ", 4000)
     is_active = data.get("is_active", existing.is_active if existing else True)
     if type(is_active) is not bool:
         raise ValidationError("Trạng thái nhà cung cấp không hợp lệ.")
@@ -82,12 +84,14 @@ def _read_supplier_data(data, existing=None):
 
 
 def _can_manage_suppliers(user):
+    if is_local_staff(user):
+        return False
     return has_chain_purchase_action(user, StaffProfile.PURCHASING, CREATE_PO_ACTION)
 
 
 def _can_view_suppliers(user):
     return any((
-        _can_manage_suppliers(user),
+        has_chain_purchase_action(user, StaffProfile.PURCHASING, CREATE_PO_ACTION),
         has_chain_purchase_action(user, StaffProfile.MANAGEMENT, APPROVE_PO_ACTION),
         has_chain_purchase_action(user, StaffProfile.PURCHASING, CREATE_SUPPLIER_PRICE_ACTION),
         has_chain_purchase_action(user, StaffProfile.MANAGEMENT, APPROVE_SUPPLIER_PRICE_ACTION),
@@ -156,7 +160,7 @@ class SupplierListView(APIView):
             return Response({"detail": "Bộ lọc nhà cung cấp không hợp lệ."}, status=400)
         can_manage = _can_manage_suppliers(request.user)
         if context == "po":
-            if not can_manage:
+            if not has_chain_purchase_action(request.user, StaffProfile.PURCHASING, CREATE_PO_ACTION):
                 return Response({"detail": "Không có quyền lập đơn mua hàng."}, status=403)
             suppliers = suppliers.filter(is_active=True)
         elif status != "all":

@@ -1,0 +1,295 @@
+:is(.warehouse-ui, .warehouse-login) {
+  --wh-ink: #1c3028;
+  --wh-muted: #52665b;
+  --wh-canvas: #f4f6f2;
+  --wh-paper: #fff;
+  --wh-wash: #edf3ee;
+  --wh-line: #d8e2da;
+  --wh-control: #a7b9ad;
+  --wh-forest: #132e25;
+  --wh-action: #176348;
+  --wh-action-hover: #10503a;
+  --wh-focus: #217c59;
+  --wh-danger: #a42e32;
+  --wh-radius: 8px;
+  color: var(--wh-ink);
+  background: var(--wh-canvas);
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+:is(.warehouse-ui, .warehouse-login) ::selection { background: #c7e8d3; color: #132e25; }
+
+:is(.warehouse-ui, .warehouse-login) :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--wh-focus);
+  outline-offset: 3px;
+}
+
+.warehouse-ui.app-layout { grid-template-columns: 220px minmax(0, 1fr); }
+.warehouse-ui .sidebar { background: var(--wh-forest); color: #ecf6ef; border: 0; padding: 22px 13px; }
+.warehouse-ui .warehouse-rail-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 12px; gap: 12px; }
+.warehouse-brand { display: flex; align-items: center; gap: 10px; font-size: 19px; }
+.warehouse-brand svg { color: #a6d8b9; flex: none; }
+.warehouse-menu-toggle { display: none; }
+.warehouse-ui .side-section { margin-top: 16px; }
+.warehouse-nav-group:empty { display: none; }
+.warehouse-nav-group:not(:empty) ~ .warehouse-nav-group:not(:empty) { border-top: 1px solid #365345; margin-top: 7px; padding-top: 7px; }
+.warehouse-ui .side-caption { color: #b0cabb; font-size: 11px; letter-spacing: .045em; }
+.warehouse-ui .sidebar :is(.side-link, .workspace-links a) {
+  min-height: 37px;
+  padding: 7px 10px;
+  gap: 9px;
+  border-radius: 6px;
+  color: #dcebe1;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.warehouse-ui .sidebar .side-link svg { width: 17px; height: 17px; flex: none; }
+.warehouse-ui .sidebar :is(.side-link, .workspace-links a):hover { color: #fff; background: #244437; }
+.warehouse-ui .sidebar :is(.side-link.is-active, .workspace-links a.is-selected) { color: #fff; background: #2c5342; }
+.warehouse-ui .sidebar .side-link.is-active { box-shadow: inset 0 0 0 1px #719583; }
+.warehouse-ui .sidebar :is(a, button):focus-visible { outline-color: #a6d8b9; }
+.warehouse-ui .app-main, .warehouse-ui .page-content { min-width: 0; }
+.warehouse-ui .topbar { height: auto; min-height: 59px; padding: 8px 28px; border-color: var(--wh-line); }
+.warehouse-ui .breadcrumb { flex-wrap: wrap; gap: 6px; color: var(--wh-muted); min-width: 0; }
+.warehouse-ui .breadcrumb strong { color: var(--wh-ink); }
+.warehouse-ui .user-tools { flex: none; gap: 8px; }
+.warehouse-ui .user-name { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+.warehouse-ui .user-avatar { background: var(--wh-wash); color: var(--wh-action); }
+.warehouse-ui .page-content { width: min(1440px, 100%); padding: 24px 28px 48px; }
+.warehouse-ui .warehouse-skip { position: fixed; inset: 8px auto auto 8px; z-index: 20; padding: 10px 15px; border-radius: 6px; background: var(--wh-paper); color: var(--wh-action); }
+.warehouse-ui .warehouse-skip:not(:focus) { clip-path: inset(50%); }
+
+.warehouse-ui .page-content h1 { margin: 0; color: var(--wh-ink); font-size: 1.75rem; font-weight: 750; letter-spacing: -.025em; line-height: 1.2; overflow-wrap: anywhere; }
+.warehouse-ui .page-content :is(h2, h3, h4) { color: var(--wh-ink); letter-spacing: -.01em; }
+.warehouse-ui :is(.page-eyebrow, .qcw-eyebrow, .section-kicker) { display: none; }
+.warehouse-ui :is(.content-heading, .qcw-header) { margin-bottom: 18px; }
+.warehouse-ui :is(.stock-empty p, .lot-empty, .qcw-muted, .qcw-footnote, .qcw-section-heading p, .ledger-table td small, .page-description, .panel-intro, .ledger-note, .ledger-status, .po-card p, .po-card li, .qcw-empty) { color: var(--wh-muted); }
+.warehouse-ui :is(.surface-panel, .qcw-panel, .po-card, .catalog-panel, .stock-summary > div) {
+  min-width: 0;
+  border: 1px solid var(--wh-line);
+  border-radius: var(--wh-radius);
+  background: var(--wh-paper);
+  box-shadow: none;
+}
+.warehouse-ui :is(.surface-panel, .qcw-panel) { padding: 19px; }
+.warehouse-ui .stock-empty { min-height: 180px; border-radius: var(--wh-radius); background: transparent; }
+.warehouse-ui .stock-empty-icon { width: 44px; height: 44px; }
+.warehouse-ui .qcw-stat { border-color: var(--wh-line); border-radius: var(--wh-radius); padding: 13px; box-shadow: none; }
+.warehouse-ui .qcw-stat strong { font-size: 1.4rem; margin: 7px 0; }
+.warehouse-ui .stock-summary { grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); gap: 9px; }
+.warehouse-ui .stock-summary > div { padding: 12px 14px; }
+.warehouse-ui .stock-summary span { color: var(--wh-muted); font-size: 12px; }
+.warehouse-ui .stock-summary .available { background: #e5f3e9; border-color: #afd0bc; }
+.warehouse-ui .stock-summary .incoming { background: #edf3f6; border-color: #c5d8e3; }
+
+.warehouse-ui :is(.catalog-tabs, .purchase-tabs, .qcw-tabs) {
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  border-color: var(--wh-line);
+}
+.warehouse-ui :is(.catalog-tabs, .purchase-tabs, .qcw-tabs) :is(a, button) {
+  min-height: 40px;
+  border-radius: 5px 5px 0 0;
+  color: var(--wh-muted);
+}
+.warehouse-ui :is(.catalog-tabs, .purchase-tabs, .qcw-tabs) :is(a, button):hover { background: var(--wh-wash); color: var(--wh-action); }
+.warehouse-ui :is(.catalog-tabs, .purchase-tabs, .qcw-tabs) :is([aria-current="page"], [aria-selected="true"], .is-active) {
+  color: var(--wh-action);
+  border-bottom-color: var(--wh-action);
+  font-weight: 750;
+}
+
+.warehouse-ui :is(.table-wrap, .qcw-table-wrap, .po-table-wrap, .catalog-table-wrap) {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--wh-line);
+  border-radius: 7px;
+}
+.warehouse-ui .page-content table { font-variant-numeric: tabular-nums; }
+.warehouse-ui .page-content table :is(th, td) { border-bottom-color: var(--wh-line); padding: 10px 11px; }
+.warehouse-ui .page-content table th { background: #edf2ed; color: #3a5145; font-size: 12px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+.warehouse-ui .page-content table tr:last-child td { border-bottom: 0; }
+.warehouse-ui .page-content table tbody tr:hover td { background-color: #f4f8f4; }
+.warehouse-ui .page-content :is(.numeric, .qcw-number, [class$="-numeric"]) { text-align: end; }
+.warehouse-ui :is(.po-card-actions, .qcw-toolbar, .qcw-filters, .catalog-toolbar, .panel-title) { flex-wrap: wrap; gap: 8px; }
+
+.warehouse-ui :is(.primary-button, .secondary-button, .po-secondary-button, .po-add, .po-remove, .qcw-button, .icon-button, .catalog-popup-trigger),
+.warehouse-login .login-submit {
+  --wh-button-bg: var(--wh-paper);
+  --wh-button-fg: var(--wh-ink);
+  --wh-button-line: var(--wh-control);
+  --wh-button-hover: var(--wh-wash);
+  --wh-button-active: #dce9df;
+  min-height: 36px;
+  border: 1px solid var(--wh-button-line);
+  border-radius: 6px;
+  color: var(--wh-button-fg);
+  background: var(--wh-button-bg);
+  box-shadow: none;
+  transform: none;
+  filter: none;
+  font-weight: 650;
+  line-height: 1.3;
+  text-decoration: none;
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+.warehouse-ui :is(.primary-button, .qcw-button--primary), .warehouse-login .login-submit {
+  --wh-button-bg: var(--wh-action);
+  --wh-button-fg: #fff;
+  --wh-button-line: var(--wh-action);
+  --wh-button-hover: var(--wh-action-hover);
+  --wh-button-active: #0b412d;
+}
+.warehouse-ui :is(.qcw-button--quiet, .icon-button) {
+  --wh-button-bg: transparent;
+  --wh-button-fg: var(--wh-action);
+  --wh-button-line: transparent;
+}
+.warehouse-ui .qcw-text-button { color: var(--wh-action); text-decoration: underline; text-underline-offset: 3px; }
+.warehouse-ui :is(.po-remove, .qcw-button--danger-outline, .warehouse-danger-outline) {
+  --wh-button-fg: var(--wh-danger);
+  --wh-button-line: #ca9191;
+  --wh-button-hover: #fff0ee;
+  --wh-button-active: #f7deda;
+}
+.warehouse-ui .qcw-button--danger {
+  --wh-button-bg: var(--wh-danger);
+  --wh-button-fg: #fff;
+  --wh-button-line: var(--wh-danger);
+  --wh-button-hover: #8a252a;
+  --wh-button-active: #701e23;
+}
+.warehouse-ui :is(.primary-button, .secondary-button, .po-secondary-button, .po-add, .po-remove, .qcw-button, .icon-button, .catalog-popup-trigger):hover:not(:disabled),
+.warehouse-login .login-submit:hover:not(:disabled) {
+  color: var(--wh-button-fg);
+  border-color: var(--wh-button-line);
+  background: var(--wh-button-hover);
+  box-shadow: none;
+  transform: none;
+  filter: none;
+}
+.warehouse-ui :is(.primary-button, .secondary-button, .po-secondary-button, .po-add, .po-remove, .qcw-button, .icon-button, .catalog-popup-trigger):active:not(:disabled),
+.warehouse-login .login-submit:active:not(:disabled) { background: var(--wh-button-active); box-shadow: none; }
+.warehouse-ui button:disabled, .warehouse-login .login-submit:disabled {
+  color: #526258;
+  background: #e8eee9;
+  border-color: #d5dfd7;
+  cursor: not-allowed;
+  opacity: 1;
+  box-shadow: none;
+}
+.warehouse-ui button[aria-busy=true], .warehouse-login form[aria-busy=true] .login-submit { cursor: wait; }
+
+.warehouse-ui .page-content :is(input:not([type=checkbox], [type=radio], [type=file]), select, textarea),
+.warehouse-login .login-field input {
+  min-width: 0;
+  border-color: var(--wh-control);
+  border-radius: 6px;
+  color: var(--wh-ink);
+  background: var(--wh-paper);
+  font-size: .875rem;
+  caret-color: var(--wh-action);
+}
+.warehouse-ui .catalog-field input { min-height: 40px; padding: 8px 10px; border-style: solid; border-width: 1px; }
+.warehouse-ui .page-content :is(input, textarea)::placeholder,
+.warehouse-login .login-field input::placeholder { color: #586a60; opacity: 1; }
+.warehouse-ui .page-content :is(input, select, textarea):focus,
+.warehouse-login .login-field input:focus { border-color: var(--wh-focus); box-shadow: none; }
+.warehouse-ui .page-content :is(input[type=checkbox], input[type=radio]) { accent-color: var(--wh-action); }
+.warehouse-ui [data-purchase-status=APPROVED] { color: #155a3d; background: #e4f3e9; }
+.warehouse-ui [data-purchase-status=DRAFT] { color: #715019; background: #f8efd9; }
+.warehouse-ui :is(.soft-badge, .po-send-status, .qcw-badge) { border-radius: 5px; font-variant-numeric: tabular-nums; }
+.warehouse-ui :is(.alert-message, .qcw-error) { border-radius: 6px; }
+.warehouse-ui dialog { width: min(var(--wh-dialog-width, 720px), calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow: auto; border-color: var(--wh-line); border-radius: 10px; color: var(--wh-ink); background: var(--wh-paper); }
+.warehouse-ui dialog.catalog-dialog { --wh-dialog-width: 900px; }
+.warehouse-ui dialog::backdrop { background: #142d2680; }
+.warehouse-ui :is(.qcw-empty, .catalog-empty) { min-width: 0; overflow-wrap: anywhere; }
+
+.warehouse-login.login-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.warehouse-login .warehouse-login-intro {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 22px;
+  padding: clamp(28px, 7vw, 112px);
+  background: var(--wh-forest);
+  color: #fff;
+}
+.warehouse-login .warehouse-login-intro svg { color: #a6d8b9; }
+.warehouse-login .warehouse-login-intro h1 { margin: 0; font-size: 3rem; line-height: 1.08; letter-spacing: -.035em; }
+.warehouse-login .warehouse-login-intro p { margin: 12px 0 0; max-width: 31ch; color: #d1e6d8; font-size: 1rem; line-height: 1.6; }
+.warehouse-login .login-form-side { display: grid; grid-template-rows: auto; place-items: center; min-height: 100dvh; padding: 28px; background: var(--wh-canvas); }
+.warehouse-login .login-card { width: min(100%, 432px); padding: 28px; border: 1px solid var(--wh-line); border-radius: 10px; background: var(--wh-paper); box-shadow: none; animation: none; }
+.warehouse-login .login-card h2 { color: var(--wh-ink); font-size: 1.6rem; letter-spacing: -.025em; }
+.warehouse-login :is(.login-form-description, .login-access-note, .login-field label) { color: var(--wh-muted); }
+.warehouse-login :is(.login-password-toggle, .login-back-link) { color: var(--wh-action); }
+.warehouse-login .login-password-toggle:hover { color: var(--wh-action-hover); background: var(--wh-wash); }
+
+@media (max-width: 1000px) {
+  .warehouse-ui.app-layout { grid-template-columns: 190px minmax(0, 1fr); }
+  .warehouse-ui :is(.page-content, .topbar) { padding-inline: 18px; }
+}
+@media (max-width: 760px) {
+  .warehouse-ui.app-layout, .warehouse-login.login-layout { display: block; }
+  .warehouse-ui .sidebar { position: static; height: auto; padding: 10px 14px; overflow: visible; }
+  .warehouse-ui .warehouse-rail-heading { padding: 0; }
+  .warehouse-ui .warehouse-menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 7px 10px;
+    border: 1px solid #739785;
+    border-radius: 6px;
+    color: #fff;
+    background: #244437;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .warehouse-ui .sidebar-content[data-menu-open=false] { display: none; }
+  .warehouse-ui .sidebar :is(.side-link, .workspace-links a) { min-height: 44px; }
+  .warehouse-ui .sidebar .side-section { margin-top: 12px; }
+  .warehouse-ui .topbar { min-height: 54px; }
+  .warehouse-ui .page-content { padding-top: 18px; }
+  .warehouse-ui :is(.surface-panel, .qcw-panel) { padding: 12px; }
+  .warehouse-ui :is(.primary-button, .secondary-button, .po-secondary-button, .po-add, .po-remove, .qcw-button, .icon-button, .catalog-popup-trigger) { min-height: 44px; }
+  .warehouse-login .warehouse-login-intro { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 20px 16px; gap: 12px; }
+  .warehouse-login .warehouse-login-intro svg { width: 32px; height: 32px; }
+  .warehouse-login .warehouse-login-intro h1 { font-size: 1.55rem; }
+  .warehouse-login .warehouse-login-intro p { margin-top: 3px; font-size: .875rem; }
+  .warehouse-login .login-form-side { min-height: 0; padding: 22px 14px; }
+  .warehouse-login .login-card { padding: 20px; }
+}
+@media (max-width: 520px) {
+  .warehouse-ui :is(.page-content, .topbar) { padding-inline: 12px; }
+  .warehouse-ui .page-content h1 { font-size: 1.5rem; }
+  .warehouse-ui .user-name { display: none; }
+  .warehouse-ui :is(.po-form, .po-line) { grid-template-columns: minmax(0, 1fr); }
+  .warehouse-ui .po-line > button { justify-self: start; }
+  .warehouse-ui .qcw-filters > .qcw-field { width: min(100%, 220px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.warehouse-ui, .warehouse-login) :is(button, a, input) { transition: none; }
+  .warehouse-login .login-button-spinner { animation: none; }
+}
+
+.warehouse-ui .expiry-level {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+  color: #475569;
+  background: #edf1f5;
+}
+.warehouse-ui .expiry-level[data-level="NORMAL"] { color: #15603d; background: #e3f5eb; }
+.warehouse-ui .expiry-level[data-level="WARNING"] { color: #794309; background: #fff1cc; }
+.warehouse-ui .expiry-level[data-level="URGENT"] { color: #ae1c24; background: #ffe6e6; }
+.warehouse-ui .expiry-level[data-level="TODAY"] { color: #8a1420; background: #ffced1; }
+.warehouse-ui .expiry-level[data-level="EXPIRED"] { color: #fff; background: #921c2a; }

@@ -6,7 +6,7 @@ import './transfers.css'
 
 type Place = { code:string; name:string; actions:string[] }
 type Row = { id:number; code:string; location:string; status:string; created_by:string }
-type Position = { lot_id:number; lot_code:string; sku:string; unit:string; physical:string; reserved:string; quarantined:string }
+type Position = { lot_id:number; lot_code:string; sku:string; product_name:string; unit:string; physical:string; reserved:string; quarantined:string }
 type Line = { id:number; lot_id:number; lot_code:string; sku:string; unit:string; physical:string; reserved:string; quarantined:string; counted:string|null; counted_by:string|null; reason:string; surplus_verified:boolean; stale:boolean; delta:string|null }
 type Observation = { id:number; observed_sku:string; observed_lot:string; quantity:string; unit:string; holding_location:string; reason:string }
 type Detail = Row & { reason:string; counted_users:string[]; decided_by:string|null; decision_reason:string; lines:Line[]; observations:Observation[] }
@@ -23,6 +23,9 @@ export default function StocktakesPage({csrfToken,username}:{csrfToken:string;us
   const [summary,setSummary]=useState<Summary|null>(null),[detail,setDetail]=useState<Detail|null>(null),[positions,setPositions]=useState<Position[]>([])
   const [view,setView]=useState('list'),[draft,setDraft]=useState<Record<string,string>>({}),[selected,setSelected]=useState<number[]>([])
   const [query,setQuery]=useState(''),[status,setStatus]=useState(''),[location,setLocation]=useState(''),[newLocation,setNewLocation]=useState(''),[positionsFor,setPositionsFor]=useState('')
+  const [reasonError,setReasonError]=useState(false)
+  const reasonInput=useRef<HTMLInputElement>(null)
+  const [lotQuery,setLotQuery]=useState('')
   const [busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[decision,setDecision]=useState<Decision|null>(null)
   const lock=useRef(false),requests=useRef(new Map<string,string>())
   const val=(key:string,fallback='')=>draft[key] ?? fallback
@@ -33,6 +36,10 @@ export default function StocktakesPage({csrfToken,username}:{csrfToken:string;us
   const dirty=!!detail?.lines.some(line=>['count','reason','verified','resnapshot'].some(field=>Object.hasOwn(draft,lineKey(line,field))))
   const canDecide=detail&&detail.status==='SUBMITTED'&&can('approve',detail.location)&&detail.created_by!==username&&!detail.lines.some(l=>l.counted_by===username)&&!(detail.counted_users||[]).includes(username)
   const canCount=detail&&can('count',detail.location)
+  const term = lotQuery.trim().toLocaleLowerCase('vi-VN')
+  const matchingPositions = term ? positions.filter(position =>
+    [position.sku, position.product_name, position.lot_code, String(position.lot_id)]
+      .some(value => value.toLocaleLowerCase('vi-VN').includes(term))) : positions
   async function load(id?:number,page=1) {
     setReady(false)
     try {
@@ -51,8 +58,19 @@ export default function StocktakesPage({csrfToken,username}:{csrfToken:string;us
   async function choosePositions() {
     if(lock.current||!newLocation)return
     lock.current=true;setBusy(true);setError('');setPositionsFor('')
-    try {const data=await body(await fetch('/api/inventory/stocktakes/?'+new URLSearchParams({positions:'1',location:newLocation})));setPositions(data.positions);setPositionsFor(newLocation);setSelected([])}catch(cause){setError(cause instanceof Error?cause.message:'Không đọc được lô.')}finally{lock.current=false;setBusy(false)}
+    try {const data=await body(await fetch('/api/inventory/stocktakes/?'+new URLSearchParams({positions:'1',location:newLocation})));setPositions(data.positions);setPositionsFor(newLocation);setSelected([]);setLotQuery('')}catch(cause){setError(cause instanceof Error?cause.message:'Không đọc được lô.')}finally{lock.current=false;setBusy(false)}
   }
+  function createStocktake() {
+    const reason=val('new-reason').trim()
+    if (!reason) {
+      setReasonError(true)
+      reasonInput.current?.focus()
+      return
+    }
+    if (!selected.length || positionsFor!==newLocation || !newLocation) return
+    void run('create',{location:newLocation,reason,lot_ids:[...selected].sort((a,b)=>a-b)})
+  }
+
   async function run(action:string,data:Record<string,unknown>) {
     if(lock.current||!ready)return
     lock.current=true;setBusy(true);setError('');setNotice('')
@@ -60,12 +78,29 @@ export default function StocktakesPage({csrfToken,username}:{csrfToken:string;us
     if(!event){event=crypto.randomUUID();requests.current.set(signature,event)}
     try {
       const result=await body(await fetch('/api/inventory/stocktakes/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify({action,event_id:event,data})}))
-      requests.current.delete(signature);setDecision(null);setNotice('Máy chủ đã xác nhận thao tác.')
+      if (action==='create' && (!result.code || !result.stocktake_id)) {
+        throw new Error('Chưa xác nhận được mã phiếu. Hãy gửi lại với cùng thông tin.')
+      }
+      requests.current.delete(signature);setDecision(null)
+      const saved=action==='create' ? 'Đã lập phiếu '+result.code+'.' : 'Máy chủ đã xác nhận thao tác.'
+      setNotice(saved)
+      if (action==='create') {
+        put('new-reason','')
+        setReasonError(false)
+        setSelected([])
+        setPositions([])
+        setPositionsFor('')
+        setLotQuery('')
+      }
       if(action==='observe')setDraft(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!key.startsWith(`doc-${data.stocktake_id}-unknown-`))))
       if(action==='count')setDraft(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!key.startsWith(`doc-${data.stocktake_id}-line-`))))
-      if(!await load(result.stocktake_id))setNotice('Đã ghi thao tác, chưa đồng bộ được dữ liệu. Tải lại trước khi ghi tiếp.')
+      if(!await load(result.stocktake_id))setNotice(saved+' Chưa tải được hồ sơ. Hãy làm mới danh sách.')
       else setView('detail')
-    }catch(cause){setError(cause instanceof Error?cause.message:'Không ghi được thao tác.')}finally{lock.current=false;setBusy(false)}
+    }catch(cause){
+      setError(action==='create' && cause instanceof TypeError
+        ? 'Chưa nhận được phản hồi. Giữ nguyên thông tin và nhấn lập phiếu lại để kiểm tra cùng yêu cầu.'
+        : cause instanceof Error?cause.message:'Không ghi được thao tác.')
+    }finally{lock.current=false;setBusy(false)}
   }
   function confirm(action:string,title:string,description:string) {
     setError('');setNotice('');setDecision({action,title,description,data:{stocktake_id:detail?.id,reason:val(prefix+'action-reason')}})
@@ -79,8 +114,21 @@ export default function StocktakesPage({csrfToken,username}:{csrfToken:string;us
       {view==='list'&&<section className="qcw-panel"><form className="qcw-toolbar" onSubmit={e=>{e.preventDefault();void read()}}><Field label="Mã phiếu / SKU" value={query} onChange={e=>setQuery(e.target.value)}/><label className="qcw-field"><span>Trạng thái</span><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Tất cả</option>{Object.entries(summary.statuses).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label><label className="qcw-field"><span>Điểm tồn</span><select value={location} onChange={e=>setLocation(e.target.value)}><option value="">Phạm vi được giao</option>{summary.locations.filter(p=>p.actions.includes('view')).map(p=><option key={p.code}>{p.code}</option>)}</select></label><button className="qcw-button" disabled={busy}>Tìm kiếm</button></form>
         {summary.results.length?<div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>Phiếu</th><th>Điểm tồn</th><th>Người lập</th><th>Trạng thái</th><th/></tr></thead><tbody>{summary.results.map(row=><tr key={row.id}><td><strong>{row.code}</strong></td><td>{row.location}</td><td>{row.created_by}</td><td><Badge>{summary.statuses[row.status]}</Badge></td><td><button className="qcw-button" disabled={busy} onClick={()=>void read(row.id)}>Mở phiếu</button></td></tr>)}</tbody></table></div>:<Empty title="Chưa có phiếu phù hợp">Thay bộ lọc hoặc lập phiếu trong phạm vi được giao.</Empty>}
         <div className="qcw-pagination"><span>{summary.count} phiếu · trang {summary.page}/{summary.pages}</span>{[summary.page-1,summary.page+1].map((page,i)=><button key={i} className="qcw-button" disabled={busy||page<1||page>summary.pages} onClick={()=>void read(undefined,page)}>{i?'Sau →':'← Trước'}</button>)}</div></section>}
-      {view==='create'&&<section className="qcw-panel"><h2>Chọn phạm vi kiểm kê</h2><p className="qcw-muted">Không khóa hoạt động Bán hàng. Chỉ chọn lô đã có vị thế tại điểm; ảnh chụp được lấy khi lưu phiếu.</p><div className="qcw-toolbar"><label className="qcw-field"><span>Điểm kiểm kê</span><select value={newLocation} disabled={busy} onChange={e=>{setNewLocation(e.target.value);setPositionsFor('');setSelected([]);setPositions([])}}><option value="">Chọn điểm tồn</option>{summary.locations.filter(p=>p.actions.includes('create')&&p.actions.includes('view')).map(p=><option key={p.code}>{p.code}</option>)}</select></label><button className="qcw-button" disabled={disabled||!newLocation} onClick={()=>void choosePositions()}>Đọc danh sách lô</button></div>
-        {positionsFor&&<form className="qcw-form" onSubmit={e=>{e.preventDefault();void run('create',{location:newLocation,code:val('new-code'),reason:val('new-reason'),lot_ids:selected})}}>{input('Mã phiếu kiểm kê','new-code')}{input('Lý do / phạm vi đếm','new-reason')}<div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>Chọn SKU / lô</th><th>Vật lý</th><th>Giữ</th><th>Cách ly</th></tr></thead><tbody>{positions.map(p=><tr key={p.lot_id}><td><label><input type="checkbox" checked={selected.includes(p.lot_id)} disabled={disabled} onChange={e=>setSelected(old=>e.target.checked?[...old,p.lot_id]:old.filter(id=>id!==p.lot_id))}/> {p.sku} · {p.lot_code||'Chưa rõ mã lô'} · #{p.lot_id}</label></td><td>{quantity(p.physical)} {p.unit}</td><td>{quantity(p.reserved)}</td><td>{quantity(p.quarantined)}</td></tr>)}</tbody></table></div>{!positions.length&&<Empty title="Chưa có lô tại điểm">Không tự tạo lô từ kết quả kiểm kê.</Empty>}<div><button className="qcw-button qcw-button--primary" disabled={disabled||!selected.length||positionsFor!==newLocation}>Chụp số dư và lập phiếu</button></div></form>}</section>}
+      {view==='create'&&<section className="qcw-panel"><h2>Chọn phạm vi kiểm kê</h2><p className="qcw-muted">Không khóa hoạt động Bán hàng. Chỉ chọn lô đã có vị thế tại điểm; ảnh chụp được lấy khi lưu phiếu.</p><div className="qcw-toolbar"><label className="qcw-field"><span>Điểm kiểm kê (*)</span><select value={newLocation} disabled={busy} onChange={e=>{setNewLocation(e.target.value);setPositionsFor('');setSelected([]);setPositions([])}}><option value="">Chọn điểm tồn</option>{summary.locations.filter(p=>p.actions.includes('create')&&p.actions.includes('view')).map(p=><option key={p.code} value={p.code}>{p.code} — {p.name}</option>)}</select></label><button className="qcw-button" disabled={disabled||!newLocation} onClick={()=>void choosePositions()}>Đọc danh sách lô</button></div>
+        {positionsFor&&<><div className="qcw-toolbar">
+          <Field label="Lọc lô theo SKU, tên hàng hoặc mã lô" type="search" maxLength={255} value={lotQuery}
+            onChange={event=>setLotQuery(event.target.value)} />
+          <span role="status">Hiện {matchingPositions.length}/{positions.length} lô · Đã chọn {selected.length}</span>
+        </div><form className="qcw-form" noValidate onSubmit={e=>{e.preventDefault();createStocktake()}}>
+          <div className="qcw-field"><span>Mã phiếu kiểm kê</span><strong>Tự sinh khi lập phiếu</strong></div>
+          <label className="qcw-field">
+            <span>Lý do / phạm vi đếm (*)</span>
+            <input ref={reasonInput} required maxLength={4000} disabled={disabled}
+              aria-invalid={reasonError} aria-describedby={reasonError?'stocktake-reason-error':undefined}
+              value={val('new-reason')} onChange={e=>{put('new-reason',e.target.value);setReasonError(false)}}/>
+          </label>
+          {reasonError && <p role="alert" id="stocktake-reason-error" className="qcw-message qcw-message--error">Vui lòng nhập lý do hoặc phạm vi đếm.</p>}
+          <div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>Chọn SKU / lô (*)</th><th>Vật lý</th><th>Giữ</th><th>Cách ly</th></tr></thead><tbody>{matchingPositions.map(p=><tr key={p.lot_id}><td><label><input type="checkbox" checked={selected.includes(p.lot_id)} disabled={disabled} onChange={e=>setSelected(old=>e.target.checked?[...old,p.lot_id]:old.filter(id=>id!==p.lot_id))}/> {p.sku} · {p.lot_code||'Chưa rõ mã lô'} · #{p.lot_id}</label></td><td>{quantity(p.physical)} {p.unit}</td><td>{quantity(p.reserved)}</td><td>{quantity(p.quarantined)}</td></tr>)}</tbody></table></div>{!positions.length&&<Empty title="Chưa có lô tại điểm">Không tự tạo lô từ kết quả kiểm kê.</Empty>}{positions.length>0&&!matchingPositions.length&&<Empty title="Không tìm thấy lô phù hợp" />}<div><button className="qcw-button qcw-button--primary" disabled={disabled||!selected.length||positionsFor!==newLocation}>Chụp số dư và lập phiếu</button></div></form></>}</section>}
       {view==='detail'&&detail&&<>
         <section className="qcw-panel"><div className="qcw-section-heading"><div><h2>{detail.code}</h2><p>{detail.location} · người lập {detail.created_by}</p></div><Badge>{summary.statuses[detail.status]}</Badge></div><p>{detail.reason}</p>{detail.decided_by&&<p>Quyết định: {detail.decided_by} · {detail.decision_reason}</p>}
           <p className="qcw-muted">Đã đếm {detail.lines.filter(l=>l.counted!==null).length}/{detail.lines.length} lô. Ô trống chưa được kiểm đếm; số 0 phải nhập rõ. Hàng thừa được duyệt vào cách ly, chưa được bán.</p>

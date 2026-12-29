@@ -131,12 +131,15 @@ def _configure(actor, data, source):
 
 
 def _create(actor, data, source):
+    if 'source' in data and text(data['source'], 'Điểm xuất', 128).casefold() != source.code.casefold():
+        raise ValidationError('Tuyến hiện tại chỉ hỗ trợ xuất từ kho trung tâm.')
     destination = StockLocation.objects.filter(code__iexact=text(data.get('destination'), 'Điểm nhận', 128), store__isnull=False, is_central=False).first()
     if destination is None:
         raise ValidationError('Đích phải là điểm tồn cửa hàng đã ánh xạ.')
     # Creating a route requires assigned scope at both ends, without implicitly granting receipt rights.
-    from access_audit.models import StaffLocationGrant
-    if not StaffLocationGrant.objects.filter(user=actor, location=destination).exists():
+    from .warehouse_access import points_for, route_points
+    if not (points_for(actor).filter(pk=destination.pk).exists()
+            or route_points(actor, source, lock=True).filter(pk=destination.pk).exists()):
         raise PermissionError('Chưa được phân công phạm vi điểm nhận để lập tuyến này.')
     require_active_locations([source.pk, destination.pk])
     if not StockLocation.objects.filter(pk=destination.pk, code__iexact=data['destination'].strip(), store__isnull=False).exists():
@@ -177,6 +180,11 @@ def _create(actor, data, source):
 
 
 def _approve(actor, data, transfer):
+    from .counter_demand import require_pos_basis
+    from .models import ReplenishmentTransferDraft
+    link = ReplenishmentTransferDraft.objects.filter(transfer=transfer).select_related('proposal').first()
+    if link:
+        require_pos_basis(link.proposal)
     if transfer.status != 'DRAFT' or transfer.created_by_id == actor.pk:
         raise ValidationError('Chỉ người khác được duyệt phiếu đang chờ.')
     list(StockPosition.objects.select_for_update().filter(location=transfer.source).order_by('pk'))
@@ -204,6 +212,11 @@ def _approve(actor, data, transfer):
 
 
 def _dispatch(actor, data, transfer):
+    from .counter_demand import require_pos_basis
+    from .models import ReplenishmentTransferDraft
+    link = ReplenishmentTransferDraft.objects.filter(transfer=transfer).select_related('proposal').first()
+    if link:
+        require_pos_basis(link.proposal)
     if transfer.status != 'APPROVED':
         raise ValidationError('Chỉ xuất phiếu đã duyệt và giữ đủ hàng.')
     list(StockPosition.objects.select_for_update().filter(location=transfer.source).order_by('pk'))
@@ -256,9 +269,22 @@ def _receive(actor, data, transfer):
     for row in rows:
         if not isinstance(row, dict):
             raise ValidationError('Dòng nhận không hợp lệ.')
-        allocation = allocations.get(int(row.get('allocation_id', 0)))
+        key = row.get('allocation_id')
+        if type(key) is not int and not (isinstance(key, str) and key.isascii() and key.isdecimal()):
+            raise ValidationError('Mã phân bổ không hợp lệ.')
+        if len(str(key)) > 19:
+            raise ValidationError('Mã phân bổ không hợp lệ.')
+        allocation = allocations.get(int(key))
         if allocation is None or allocation.pk in seen:
             raise ValidationError('Phân bổ không thuộc phiếu hoặc bị lặp.')
+        product = allocation.lot.product
+        expected = {'sku': product.sku, 'unit': product.base_unit.code, 'lot_id': allocation.lot_id,
+                    'lot_code': allocation.lot.supplier_lot_code,
+                    'expires_on': allocation.lot.expires_on.isoformat() if allocation.lot.expires_on else None}
+        scoped = 'store_code' in data or 'stock_location_code' in data
+        if any((scoped or key in row) and (key not in row or type(row[key]) is not type(value)
+                or row[key] != value) for key, value in expected.items()):
+            raise ValidationError('SKU, đơn vị, lô hoặc hạn không khớp phân bổ.')
         seen.add(allocation.pk)
         good = amount(row.get('good'), allocation.lot.product, zero=True)
         damaged = amount(row.get('damaged'), allocation.lot.product, zero=True)
@@ -302,22 +328,57 @@ def _issue(actor, data, transfer):
     return item
 
 
+def late_receipt_match(item, allocation):
+    """Use only uniquely attributable posted receipts. Recheck under the transfer lock on write."""
+    if (item.kind != 'SHORTAGE' or item.resolved_at or allocation is None
+            or allocation.line.transfer_id != item.transfer_id or allocation.pk != item.allocation_id
+            or allocation.closed_shortage or allocation.received != allocation.quantity):
+        return []
+    if TransferIssue.objects.filter(allocation=allocation, kind='SHORTAGE').exclude(pk=item.pk).exists():
+        return []
+    lines = list(TransferReceiptLine.objects.filter(
+        allocation=allocation, receipt__transfer_id=item.transfer_id,
+    ).select_related('receipt').order_by('receipt_id'))
+    if sum((line.good + line.damaged for line in lines), ZERO) != allocation.received:
+        return []
+    later = [line for line in lines if line.receipt.received_at > item.recorded_at]
+    if sum((line.good + line.damaged for line in later), ZERO) != item.quantity:
+        return []
+    return [{'id': line.receipt_id, 'code': line.receipt.code, 'line_id': line.pk,
+             'good': str(line.good), 'quarantined': str(line.damaged)} for line in later]
+
+
 def _resolve(actor, data, transfer):
     item = TransferIssue.objects.select_for_update().filter(pk=data.get('issue_id'), transfer=transfer).first()
     if item is None or item.resolved_at or item.recorded_by_id == actor.pk:
         raise ValidationError('Sai lệch không còn mở hoặc người ghi đang tự xác nhận.')
     reason = text(data.get('reason'), 'Căn cứ xác nhận xử lý')
+    late = data.get('disposition') == 'RECEIVED_LATE'
+    if ('disposition' in data or 'receipt_ids' in data) and not (late and item.kind == 'SHORTAGE'):
+        raise ValidationError('Chỉ đối chiếu nhận bù cho sai lệch thiếu.')
+    result = {'resolved': True, 'closed_shortage': '0', 'stock_changed': False}
+    resolution = reason
     if item.kind == 'SHORTAGE':
         allocation = TransferAllocation.objects.select_for_update().get(pk=item.allocation_id)
-        if item.quantity > pending(allocation):
-            raise ValidationError('Phần thiếu đã được nhận hoặc xử lý ở hồ sơ khác.')
-        # Explicit disposition closes transit accounting only; source was already shipped.
-        allocation.closed_shortage += item.quantity
-        allocation.save(update_fields=['closed_shortage'])
-    item.resolved_by, item.resolved_at, item.resolution = actor, timezone.now(), reason
+        if late:
+            matches = late_receipt_match(item, allocation)
+            ids = data.get('receipt_ids')
+            if (not matches or not isinstance(ids, list) or any(type(pk) is not int for pk in ids)
+                    or ids != [row['id'] for row in matches]):
+                raise ValidationError('Chưa khớp đủ phiếu nhận bù của phân bổ. Hãy tải lại và đối chiếu.')
+            result.update(disposition='RECEIVED_LATE', receipts=matches, allocation_id=allocation.pk,
+                          transfer_id=transfer.pk, quantity=str(item.quantity), lot_id=allocation.lot_id)
+            resolution = 'Đã nhận bù qua ' + ', '.join(f"#{row['id']} ({row['code']})" for row in matches) + '. ' + reason
+        else:
+            if item.quantity > pending(allocation):
+                raise ValidationError('Không đủ lượng chờ để đóng thiếu. Hãy kiểm tra các phiếu nhận bù.')
+            allocation.closed_shortage += item.quantity
+            allocation.save(update_fields=['closed_shortage'])
+            result['closed_shortage'] = str(item.quantity)
+    item.resolved_by, item.resolved_at, item.resolution = actor, timezone.now(), resolution
     item.save(update_fields=['resolved_by','resolved_at','resolution'])
     update_state(transfer)
-    audit(actor, 'issue.resolved', item, {'resolved': False}, {'resolved': True, 'closed_shortage': str(item.quantity) if item.kind == 'SHORTAGE' else '0', 'stock_changed': False}, reason, transfer.destination)
+    audit(actor, 'issue.resolved', item, {'resolved': False}, result, reason, transfer.destination)
     return item
 
 
@@ -330,6 +391,9 @@ def execute(*, actor, action, event_id, data):
     if action in ['configure','create']:
         require(actor, action, source)
     else:
+        if 'store_code' in data or 'stock_location_code' in data:
+            if action not in ('receive', 'issue') or type(data.get('transfer_id')) is not int or not 0 < data['transfer_id'] < 2**63:
+                raise ValidationError('Thao tác hoặc mã phiếu nhận không hợp lệ.')
         transfer = StockTransfer.objects.select_for_update(of=('self',)).select_related('source','destination').filter(pk=data.get('transfer_id'), source=source).first()
         if transfer is None:
             raise PermissionError('Không có phiếu trong phạm vi yêu cầu.')
@@ -348,6 +412,13 @@ def execute(*, actor, action, event_id, data):
             require(actor, 'dispatch', source)
         elif action in ['receive','issue']:
             require(actor, 'receive', transfer.destination)
+            if 'store_code' in data or 'stock_location_code' in data:
+                store = Store.objects.select_for_update().select_related('stock_location').filter(
+                    stock_location_id=transfer.destination_id, stock_location__is_active=True,
+                    stock_location__is_central=False).first()
+                if (not store or data.get('store_code') != store.code
+                        or data.get('stock_location_code') != store.stock_location.code):
+                    raise PermissionError('Cặp cửa hàng và điểm nhận không khớp phiếu.')
         elif action == 'resolve':
             require(actor, 'resolve', source)
             require(actor, 'resolve', transfer.destination)

@@ -1,0 +1,8 @@
+.forecast-explain { min-width: 0; overflow-wrap: anywhere; }
+.forecast-explain summary { font-weight: 600; cursor: pointer; color: #175678; padding: .65rem 0; }
+.forecast-explain summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.forecast-explain p { line-height: 1.55; margin: .65rem 0; }
+.forecast-explain .qcw-table { min-width: 0; width: 100%; }
+.forecast-explain .qcw-table :is(th,td) { white-space: normal; padding: .55rem; }
+.forecast-explain td { font-variant-numeric: tabular-nums; }
+.forecast-explain .forecast-notice { padding: .7rem; background: #fff5d9; color: #684500; }

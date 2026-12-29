@@ -7,13 +7,15 @@ import json
 from django.core.exceptions import ValidationError
 from django.db.models import F, Q, Sum
 
-from access_audit.models import AuditEntry, StaffActionGrant, StaffLocationGrant, StaffProfile
+from access_audit.models import AuditEntry, StaffLocationGrant, StaffProfile
+
+from .warehouse_access import ADMINISTER, has_action, points_for
 
 from .business_time import business_date
 from .counter_returns import RETURN_SOURCE, SALE_SOURCE, ReturnBalance
 from .models import (
     DeliveryReturnDiscrepancy, DeliveryReturnLine, InventoryCommandResult, ReplenishmentProposal, StockLocation,
-    StockPosition, StockReservation, Stocktake, StockTransfer, Store,
+    StockPosition, StockReservation, Stocktake, StockTransfer, Store, StoreProfile,
 )
 from .purchase_replenishment import purchase_allocation_lines, purchase_allocation_quantities, purchase_basis_expired
 
@@ -32,19 +34,22 @@ class CatalogConflict(ValidationError):
 
 
 def grants(user):
-    return set(StaffActionGrant.objects.filter(
-        profile_grant__user=user, profile_grant__profile__in=PROFILES, action_code__in=ACTIONS,
-    ).values_list("action_code", flat=True)) if user.is_active else set()
+    return {action for action in ACTIONS if any(has_action(user, action, profile) for profile in PROFILES)}
 
 
 def assigned_points(user):
-    return StaffLocationGrant.objects.filter(user=user).values("location_id")
+    return points_for(user).values("pk")
+
+
+def managed_points(user):
+    if has_action(user, ADMINISTER):
+        return StockLocation.objects.all()
+    return points_for(user)
 
 
 def require(user, action, *points):
-    if action not in grants(user) or any(
-        not StaffLocationGrant.objects.filter(user=user, location=point).exists() for point in points
-    ):
+    scope = managed_points(user)
+    if action not in grants(user) or any(not scope.filter(pk=point.pk).exists() for point in points):
         raise PermissionError("Không có quyền thao tác danh mục tại điểm tồn yêu cầu.")
 
 
@@ -58,7 +63,7 @@ def read_text(data, field, maximum, *, optional=False):
 def has_history(item):
     """Check durable references and the counter-sale/return result records."""
     for relation in item._meta.related_objects:
-        if relation.related_model in (AuditEntry, StaffLocationGrant, Store) or relation.many_to_many:
+        if relation.related_model in (AuditEntry, StaffLocationGrant, Store, StoreProfile) or relation.many_to_many:
             continue
         if relation.related_model._base_manager.filter(**{relation.field.attname: item.pk}).exists():
             return True
@@ -74,6 +79,15 @@ def location_data(point):
     }
 
 
+def location_detail_data(point):
+    return {
+        **location_data(point),
+        "contact_name": point.contact_name,
+        "contact_phone": point.contact_phone,
+        "area_sqm": format(point.area_sqm, ".2f") if point.area_sqm is not None else None,
+    }
+
+
 def store_data(store):
     point = store.stock_location
     return {
@@ -81,6 +95,35 @@ def store_data(store):
         "location": {"id": point.pk, "code": point.code, "name": point.name, "is_active": point.is_active},
         "is_active": point.is_active,
     }
+
+
+PROFILE_FIELDS = {"name": 255, "address": 4000, "contact_name": 255, "contact_phone": 64}
+
+
+def profile_values(raw, previous):
+    if not isinstance(raw, dict) or not raw or raw.keys() - PROFILE_FIELDS.keys():
+        raise ValidationError("Cần nhập hồ sơ cửa hàng hợp lệ.")
+    values = {**(previous or {}), **raw}
+    if not isinstance(values.get("name"), str) or not values["name"].strip():
+        raise ValidationError("Cần nhập tên cửa hàng.")
+    values = {key: read_text(values, key, size, optional=key != "name") for key, size in PROFILE_FIELDS.items()}
+    phone = values["contact_phone"]
+    if phone and (not any(c.isdecimal() for c in phone) or any(
+        not c.isdecimal() and c not in "+().- " for c in phone
+    )):
+        raise ValidationError("Số điện thoại cửa hàng không hợp lệ.")
+    return values
+
+
+def store_summary(store):
+    profile = getattr(store, "profile", None)
+    return {**store_data(store), "store_name": profile.name if profile else "", "name": profile.name if profile else "", "has_profile": profile is not None}
+
+
+def store_detail(store):
+    data = store_summary(store)
+    data["profile"] = {key: getattr(store.profile, key) for key in PROFILE_FIELDS} if data["has_profile"] else None
+    return data
 
 
 def revision(data):

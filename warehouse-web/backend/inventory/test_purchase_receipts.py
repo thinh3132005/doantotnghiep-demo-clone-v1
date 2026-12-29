@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier
@@ -76,6 +77,27 @@ class PurchaseReceiptTests(TestCase):
             "/api/inventory/purchase-receipts/", json.dumps(self.payload(**overrides)),
             content_type="application/json",
         )
+
+    def test_auto_manual_collision_and_request_replay(self):
+        self.grant(self.receiver, location=self.central)
+        self.assertEqual(self.post(self.receiver, code="pn-1-001").status_code, 201)
+        args = dict(code=None, request_id=str(uuid4()), supplier_document_number="DN-2")
+        first = self.post(self.receiver, **args)
+        self.assertEqual(first.json()["code"], "PN-1-002")
+        self.assertEqual(self.post(self.receiver, **args).json(), first.json())
+        args["supplier_document_number"] = "changed"
+        self.assertEqual(self.post(self.receiver, **args).status_code, 400)
+        self.assertEqual(StockLedgerEntry.objects.count(), 2)
+
+    def test_auto_guards(self):
+        self.grant(self.receiver, location=self.central)
+        key = str(uuid4())
+        for kwargs in [dict(code=None), dict(code=None, request_id="bad"),
+                       dict(code="PN-X", request_id=key),
+                       dict(code=None, request_id=key, po_code="missing")]:
+            self.assertEqual(self.post(self.receiver, **kwargs).status_code, 400)
+        self.assertEqual(self.post(self.outsider, code=None, request_id=key).status_code, 403)
+        self.assertFalse(PurchaseReceipt.objects.exists())
 
     def test_partial_receipts_update_quarantine_and_remaining_without_changing_po(self):
         self.grant(self.receiver, location=self.central)
@@ -278,3 +300,27 @@ class PurchaseReceiptConcurrencyTests(TransactionTestCase):
         self.assertEqual(PurchaseReceipt.objects.count(), 1)
         self.assertEqual(StockLedgerEntry.objects.count(), 1)
         self.assertEqual(StockPosition.objects.get().quarantined, Decimal("7"))
+
+    def test_two_automatic_receipts_and_concurrent_retry(self):
+        fixture = PurchaseReceiptTests
+        fixture.setUpTestData()
+        fixture.grant(self, fixture.receiver, location=fixture.central)
+        for replay in (False, True):
+            keys = [str(uuid4()), str(uuid4())]
+            barrier = Barrier(2)
+
+            def receive(index):
+                close_old_connections()
+                try:
+                    barrier.wait(timeout=5)
+                    data = fixture.payload(self, code=None, request_id=keys[index],
+                                           supplier_document_number=keys[index])
+                    return post_purchase_receipt(actor=fixture.receiver, **data)["code"]
+                finally:
+                    close_old_connections()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                numbers = list(pool.map(receive, [0, 0] if replay else [0, 1]))
+            expected = ["PN-1-003"] * 2 if replay else ["PN-1-001", "PN-1-002"]
+            self.assertCountEqual(numbers, expected)
+        self.assertEqual(StockLedgerEntry.objects.count(), 3)

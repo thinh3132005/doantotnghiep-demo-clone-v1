@@ -100,6 +100,31 @@ class SupplierDirectoryTests(TestCase):
         self.assertEqual(no_reason.status_code, 400)
         self.assertEqual(Supplier.objects.count(), 1)
 
+    def test_new_supplier_requires_contact_fields(self):
+        self.client.force_login(self.buyer)
+        for field, label in (("email", "Email"), ("phone", "Số điện thoại"), ("address", "Địa chỉ")):
+            for value in (None, "   "):
+                with self.subTest(field=field, value=value):
+                    payload = json.loads(self.payload())
+                    if value is None:
+                        del payload[field]
+                    else:
+                        payload[field] = value
+                    response = self.call("post", "/api/inventory/suppliers/", payload=json.dumps(payload))
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(response.json()["detail"], f"{label} không hợp lệ.")
+        self.assertEqual(Supplier.objects.count(), 1)
+        self.assertFalse(AuditEntry.objects.filter(action="inventory.supplier.created").exists())
+
+    def test_legacy_supplier_with_empty_contact_fields_can_be_deactivated(self):
+        payload = self.payload(code="SUP-1", email="", phone="", address="", is_active=False)
+        response = self.call("put", "/api/inventory/suppliers/SUP-1/", self.buyer, payload)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.supplier.refresh_from_db()
+        self.assertFalse(self.supplier.is_active)
+        self.assertEqual((self.supplier.email, self.supplier.phone, self.supplier.address), ("", "", ""))
+        self.assertEqual(AuditEntry.objects.filter(action="inventory.supplier.updated").count(), 1)
+
     def test_update_audits_before_and_after_values(self):
         payload = self.payload(
             code="SUP-1", name="Nhà cung cấp đã cập nhật", email="contact@example.com"
@@ -232,6 +257,7 @@ class ConcurrentSupplierCreationTests(TransactionTestCase):
                 ready.wait()
                 return client.post("/api/inventory/suppliers/", {
                     "code": code, "name": "Nhà cung cấp", "reason": "Thử tạo song song",
+                    "email": "supplier@example.com", "phone": "024 555 0100", "address": "Hà Nội",
                 }, content_type="application/json").status_code
             finally:
                 connection.close()

@@ -8,8 +8,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from access_audit.models import StaffLocationGrant
 
+from .warehouse_access import points_for
 from .delivery_return_permissions import RECEIVE_ACTION, RECONCILE_ACTION, granted_actions
 from .counter_returns import (RETURN_SOURCE, close_counter_shortage, counter_return_payload,
                               receive_counter_return, record_counter_discrepancy, verify_counter_discrepancy)
@@ -65,7 +65,7 @@ class DeliveryReturnView(APIView):
 
     def get(self, request):
         actions = granted_actions(request.user)
-        scope = StaffLocationGrant.objects.filter(user=request.user).values('location_id')
+        scope = points_for(request.user).values('pk')
         if not actions or not scope.exists():
             return Response({'detail': 'Chưa có quyền hàng trả tại điểm tồn.'}, status=403)
         if request.query_params.get('workflow') != 'legacy':
@@ -89,7 +89,7 @@ class DeliveryReturnView(APIView):
     def _counter_get(self, request, scope):
         # JSON stores the point ID as a number. Compare against the assigned numeric IDs.
         items = InventoryCommandResult.objects.filter(source=RETURN_SOURCE, operation='open',
-                                                      result__location_id__in=list(scope.values_list('location_id', flat=True)))
+                                                      result__location_id__in=list(scope.values_list('pk', flat=True)))
         reference = request.query_params.get('ref')
         if reference is not None:
             item = items.filter(event_id=reference).first()

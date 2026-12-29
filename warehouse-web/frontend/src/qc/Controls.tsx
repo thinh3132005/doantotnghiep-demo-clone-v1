@@ -1,3 +1,4 @@
+import { issue, sizeLabel } from './pendingEvidence'
 import { useEffect, useRef, type InputHTMLAttributes, type ReactNode } from 'react'
 import type { Confirmation, Controller, Evidence } from './types'
 import { evidenceLabel } from './workflow'
@@ -39,14 +40,68 @@ export function ConfirmDialog({ confirmation, busy, error, onCancel, onConfirm }
   </dialog>
 }
 export function EvidenceList({ items }: { items: Evidence[] }) {
-  return items.length ? <ul className="qcw-files">{items.map(item => <li key={item.id}><span className="qcw-file-icon"><QCIcon name="file" /></span><div><a href={`/api/inventory/qc/evidence/${item.id}/`} target="_blank" rel="noreferrer">{item.name}</a><small>{evidenceLabel(item.purpose)} · Hồ sơ #{item.id}</small></div>{item.retention_hold && <Badge tone="warning">Đang giữ lưu trữ</Badge>}</li>)}</ul> : <p className="qcw-muted">Chưa có bằng chứng trong phạm vi này.</p>
+  return items.length ? <ul aria-label="Bằng chứng đã lưu" className="qcw-files">{items.map(item => <li key={item.id}><span className="qcw-file-icon"><QCIcon name="file" /></span><div><a href={`/api/inventory/qc/evidence/${item.id}/`} target="_blank" rel="noreferrer">{item.name}</a><small>{evidenceLabel(item.purpose)} · Hồ sơ #{item.id}</small></div>{item.retention_hold && <Badge tone="warning">Đang giữ lưu trữ</Badge>}</li>)}</ul> : <p className="qcw-muted">Chưa có bằng chứng trong phạm vi này.</p>
 }
+function Preview({ file }: { file: File }) {
+  const image = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    if (!image.current) return
+    const url = URL.createObjectURL(file)
+    image.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return <img ref={image} alt={`Xem trước ${file.name}`} />
+}
+
 export function Upload({ controller: c, scopeKey, payload, title = 'Tải bằng chứng' }: { controller: Controller; scopeKey: string; payload: Record<string, string>; title?: string }) {
-  const input = useRef<HTMLInputElement>(null)
-  return <form className="qcw-upload" onSubmit={event => { event.preventDefault(); void c.upload(scopeKey, payload).then(saved => { if (saved && input.current) input.current.value = '' }) }}>
-    <QCIcon name="upload" size={24} /><div><strong>{title}</strong><small>JPG, PNG hoặc PDF · {c.data.evidence_config ? `Tối đa ${(c.data.evidence_config.max_file_bytes / 1048576).toLocaleString('vi-VN')} MiB / tệp` : 'Cần cấu hình giới hạn tệp trước khi tải'}</small>
-      <input ref={input} type="file" aria-label={title} accept=".jpg,.jpeg,.png,.pdf" disabled={c.busy || !c.data.evidence_config} onChange={event => c.setFile(scopeKey, event.target.files?.[0])} />
-      {c.files[scopeKey] && <small className="qcw-selected-file">Đã chọn: {c.files[scopeKey].name} · giữ khi chuyển tab</small>}
-    </div><button className="qcw-button qcw-button--primary" disabled={c.busy || !c.files[scopeKey] || !c.data.evidence_config}>Tải lên</button>
+  const picker = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const pending = c.files[scopeKey] ?? []
+  const limit = c.data.evidence_config?.max_file_bytes ?? 0
+  const blocked = pending.some(item => item.uncertain || issue(item.file, limit))
+
+  function remove(id: string, index: number) {
+    const buttons = list.current?.querySelectorAll('button')
+    const next = buttons?.[index + 1] ?? buttons?.[index - 1] ?? picker.current
+    c.removeFile(scopeKey, id)
+    next?.focus()
+  }
+
+  return <form className="qcw-upload" onSubmit={event => { event.preventDefault(); void c.upload(scopeKey, payload) }}>
+    <div>
+      <strong>{title}</strong>
+      <small>JPG, PNG hoặc PDF · {limit ? `Tối đa ${sizeLabel(limit)} / tệp` : 'Cần cấu hình giới hạn tệp trước khi tải'}</small>
+      <span role="status">Chờ tải lên · {pending.length} tệp</span>
+    </div>
+    <label className="qcw-button qcw-pick">
+      <QCIcon name="upload" size={16} />{pending.length ? 'Chọn thêm' : 'Chọn tệp'}
+      <input ref={picker} className="qcw-sr-only" type="file" multiple aria-label={title} accept=".jpg,.jpeg,.png,.pdf"
+        disabled={c.busy || !limit} onChange={event => {
+          const chosen = Array.from(event.currentTarget.files ?? [])
+          event.currentTarget.value = ''
+          void c.addFiles(scopeKey, chosen)
+        }} />
+    </label>
+    {!!pending.length && <>
+      <ul className="qcw-pending" aria-label="Tệp chờ tải lên" ref={list}>
+        {pending.map(({ id, file, uncertain }, index) => {
+          const type = file.name.split('.').pop()?.toUpperCase()
+          const problem = issue(file, limit)
+          return <li key={id}>
+            {/\.(jpe?g|png)$/i.test(file.name) ? <Preview file={file} /> : <span className="qcw-file-icon"><QCIcon name="file" /></span>}
+            <div>
+              <strong>{file.name}</strong>
+              <small>{type} · {sizeLabel(file.size)}</small>
+              {problem && <small role="alert">{problem}</small>}
+              {uncertain && <small role="alert">Chưa rõ tệp đã lưu chưa. Đối chiếu hồ sơ, bỏ khỏi hàng chờ và chỉ chọn lại nếu chưa lưu.</small>}
+            </div>
+            <button type="button" className="qcw-button" disabled={c.busy} onClick={() => remove(id, index)}
+              aria-label={`Bỏ chọn ${file.name}, tệp thứ ${index + 1}`}>Bỏ chọn</button>
+          </li>
+        })}
+      </ul>
+      <div><small>Bỏ chọn chỉ gỡ tệp đang chờ. {blocked ? 'Kiểm tra các tệp có cảnh báo trước khi tải.' : 'Các tệp sẽ được tải lần lượt.'}</small></div>
+    </>}
+    <button type="submit" className="qcw-button qcw-button--primary" disabled={c.busy || !pending.length || !limit || blocked}>Tải lên</button>
   </form>
 }

@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Sum
 
 from access_audit.models import AuditEntry, StaffProfile
-from access_audit.policy import has_action_at_location
+from .warehouse_access import has_action_at_location
 from sales.quantities import validate_sku_quantity
 
 from .delivery_return_permissions import RECEIVE_ACTION, RECONCILE_ACTION

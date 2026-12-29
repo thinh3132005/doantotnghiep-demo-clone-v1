@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { CatalogPagination } from './catalog/CatalogLookup'
+import { catalogRowNumber } from './catalog/lookup'
 import { supplierRequest, supplierUrl, type Supplier } from './catalog/suppliers'
 
 type SupplierForm = Supplier & { reason: string }
@@ -145,6 +146,7 @@ export default function SupplierManagement({ csrfToken }: { csrfToken: string })
         <div><p className="section-kicker">DANH MỤC KHO</p><h2>Nhà cung cấp</h2></div>
         {listing?.can_manage && <button className="primary-button" type="button" disabled={saving} onClick={() => beginForm()}>Thêm nhà cung cấp</button>}
       </div>
+      {listing && !listing.can_manage && <p>Tài khoản có quyền tra cứu nhà cung cấp. Để thêm mới, cần quyền lập đơn mua hàng.</p>}
       {notice && <p className="access-success" role="status">{notice}</p>}
       <form className="po-form catalog-search" onSubmit={event => { event.preventDefault(); filterList({ ...filter, q: draftQuery.trim(), page: 1 }) }}>
         <label>Tìm nhà cung cấp<input type="search" maxLength={255} placeholder="Mã hoặc tên" value={draftQuery} onChange={event => setDraftQuery(event.target.value)} /></label>
@@ -156,9 +158,9 @@ export default function SupplierManagement({ csrfToken }: { csrfToken: string })
       {listError ? <p className="alert-message" role="alert">{listError}</p> : !listing ? <p role="status">Đang tải danh sách…</p>
         : listing.count === 0 ? <p className="lot-empty">Không tìm thấy nhà cung cấp.</p> : <>
           <div className="catalog-table-wrap"><table className="catalog-table">
-            <thead><tr><th scope="col">Mã</th><th scope="col">Nhà cung cấp</th><th scope="col">Liên hệ</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
-            <tbody>{listing.results.map(item => <tr key={item.code}>
-              <td><strong>{item.code}</strong></td><td>{item.name}</td><td>{item.contact_name || item.email || item.phone || '—'}</td>
+            <thead><tr><th scope="col">STT</th><th scope="col">Mã</th><th scope="col">Nhà cung cấp</th><th scope="col">Liên hệ</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+            <tbody>{listing.results.map((item, index) => <tr key={item.code}>
+              <td>{catalogRowNumber(listing.page, index)}</td><td><strong>{item.code}</strong></td><td>{item.name}</td><td>{item.contact_name || item.email || item.phone || '—'}</td>
               <td><span className={`soft-badge${item.is_active ? '' : ' is-muted'}`}>{display(item.is_active)}</span></td>
               <td><button className="secondary-button" type="button" disabled={saving} aria-label={`Xem ${item.code}`} onClick={() => { if (canDiscard()) view(item.code) }}>Chi tiết</button></td>
             </tr>)}</tbody>
@@ -199,9 +201,9 @@ export default function SupplierManagement({ csrfToken }: { csrfToken: string })
         <label>Mã nhà cung cấp<input required maxLength={128} readOnly={Boolean(editingCode && detail?.code_locked)} value={form.code} onChange={event => setField('code', event.target.value)} /></label>
         <label>Tên nhà cung cấp<input required maxLength={255} value={form.name} onChange={event => setField('name', event.target.value)} /></label>
         <label>Người liên hệ<input maxLength={255} value={form.contact_name} onChange={event => setField('contact_name', event.target.value)} /></label>
-        <label>Email<input type="email" maxLength={254} value={form.email} onChange={event => setField('email', event.target.value)} /></label>
-        <label>Số điện thoại<input type="tel" maxLength={64} value={form.phone} onChange={event => setField('phone', event.target.value)} /></label>
-        <label>Địa chỉ<textarea rows={2} maxLength={4000} value={form.address} onChange={event => setField('address', event.target.value)} /></label>
+        <label>Email<input required={!editingCode} type="email" maxLength={254} value={form.email} onChange={event => setField('email', event.target.value)} /></label>
+        <label>Số điện thoại<input required={!editingCode} type="tel" maxLength={64} value={form.phone} onChange={event => setField('phone', event.target.value)} /></label>
+        <label>Địa chỉ<textarea required={!editingCode} rows={2} maxLength={4000} value={form.address} onChange={event => setField('address', event.target.value)} /></label>
         <label>Trạng thái<select value={form.is_active ? 'active' : 'inactive'} onChange={event => setField('is_active', event.target.value === 'active')}><option value="active">Đang hoạt động</option><option value="inactive">Ngừng hoạt động</option></select></label>
         <label className="po-reason">Lý do thay đổi<textarea required rows={2} maxLength={2000} value={form.reason} onChange={event => setField('reason', event.target.value)} /></label>
         <div className="supplier-actions"><button className="primary-button" type="submit">{saving ? 'Đang lưu…' : 'Lưu nhà cung cấp'}</button><button className="secondary-button" type="button" onClick={closeForm}>Hủy</button></div>

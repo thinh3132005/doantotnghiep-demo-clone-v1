@@ -18,7 +18,8 @@ from .permissions import APPROVE_PO_ACTION, CREATE_PO_ACTION, has_chain_purchase
 from .purchase_price_options import effective_approved_prices
 from .business_time import business_date
 from .purchase_replenishment import purchase_basis_expired
-from .replenishment_proposals import can_read
+from .replenishment_proposals import can_read, staff_owns_scope
+from .warehouse_access import is_local_staff
 
 
 def _required_text(value, label):
@@ -106,12 +107,17 @@ def _lock_purchase_proposals(actor, destination, lines):
         pk__in=proposal_ids, source=destination, kind=ReplenishmentProposal.Kind.PURCHASE,
     ).prefetch_related("destinations").order_by("pk")
     locked = {proposal.pk: proposal for proposal in proposals}
-    if proposal_ids != locked.keys() or any(not can_read(actor, proposal) for proposal in locked.values()):
+    if proposal_ids != locked.keys() or any(
+        not (staff_owns_scope(actor, proposal, lock=True) if is_local_staff(actor) else can_read(actor, proposal))
+        for proposal in locked.values()
+    ):
         raise PermissionError("Đề xuất mua không thuộc phạm vi lập PO.")
     return locked
 
 
 def _validate_purchase_allocation(proposal, product, quantity):
+    from .counter_demand import require_pos_basis
+    require_pos_basis(proposal)
     if proposal.status != ReplenishmentProposal.Status.ACCEPTED:
         raise ValidationError("Đề xuất mua chưa được chấp nhận.")
     if proposal.product_id != product.pk or proposal.snapshot.get("unit") != product.base_unit.code:
@@ -119,7 +125,10 @@ def _validate_purchase_allocation(proposal, product, quantity):
     if purchase_basis_expired(proposal.snapshot, business_date()):
         raise ValidationError("Kỳ nhu cầu của đề xuất đã hết. Cần xác minh lại căn cứ trước khi lập PO mới.")
     approved = Decimal(proposal.accepted["quantity"])
-    allocated = proposal.purchase_order_lines.aggregate(quantity=Sum("quantity", default=Decimal("0")))["quantity"]
+    totals = proposal.purchase_order_lines.aggregate(
+        ordered=Sum("quantity", default=Decimal("0")), closed=Sum("closed_remainder__quantity", default=Decimal("0")),
+    )
+    allocated = totals["ordered"] - totals["closed"]
     if quantity > approved - allocated:
         raise ValidationError("Lượng dòng PO vượt lượng còn lại của đề xuất mua.")
     return allocated
@@ -229,6 +238,9 @@ def approve_purchase_order(*, actor, code, reason):
     if order.created_by_id == actor.pk:
         raise PermissionError("Người lập PO không được tự duyệt.")
     for line in order.lines.select_related("price_version"):
+        if line.purchase_proposal_id:
+            from .counter_demand import require_pos_basis
+            require_pos_basis(line.purchase_proposal)
         price = line.price_version
         if price.status != SupplierPriceVersion.Status.APPROVED or price.unit_price != line.unit_price:
             raise ValidationError("Giá nguồn của PO không còn hợp lệ; không thể duyệt PO.")

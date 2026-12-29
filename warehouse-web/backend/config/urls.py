@@ -11,6 +11,7 @@ from inventory.location_catalog_views import LocationCatalogView
 from inventory.product_catalog import ProductCatalogView
 from inventory.stocktake_views import StocktakeView
 from inventory.delivery_return_views import DeliveryReturnView
+from inventory.warehouse_access_views import WarehouseAccessView
 from inventory.ai_views import (
     AiDemandForecastAnalyticsView,
     AiDemandForecastRunView,
@@ -24,6 +25,7 @@ from inventory.qc_views import QCView, QCEvidenceView, QCEvidenceDownloadView
 from inventory.expiry_alerts import ExpiryAlertView
 from inventory.purchase_views import (
     PurchaseOrderApproveView,
+    PurchaseOrderClosureView,
     PurchaseOrderDetailView,
     PurchaseOrderPdfView,
     PurchaseOrderSendView,
@@ -66,6 +68,7 @@ urlpatterns = [
     path("api/inventory/product-catalog/<str:kind>/<int:item_id>/", ProductCatalogView.as_view(), name="inventory-product-catalog-detail"),
     path("api/inventory/expiry-alerts/", ExpiryAlertView.as_view(), name="inventory-expiry-alerts"),
     path("api/health/", health, name="health"),
+    path("api/inventory/access/", WarehouseAccessView.as_view(), name="warehouse-access"),
     path("api/admin/session/", admin_session, name="admin-session"),
     path("api/admin/login/", admin_login, name="admin-login"),
     path("api/admin/logout/", admin_logout, name="admin-logout"),
@@ -80,6 +83,7 @@ urlpatterns = [
     path("api/inventory/purchase-orders/<str:code>/", PurchaseOrderDetailView.as_view(), name="inventory-purchase-order-detail"),
     path("api/inventory/purchase-orders/<str:code>/pdf/", PurchaseOrderPdfView.as_view(), name="inventory-purchase-order-pdf"),
     path("api/inventory/purchase-orders/<str:code>/approve/", PurchaseOrderApproveView.as_view(), name="inventory-purchase-order-approve"),
+    path("api/inventory/purchase-orders/<str:code>/closure/", PurchaseOrderClosureView.as_view(), name="inventory-purchase-order-closure"),
     path("api/inventory/purchase-orders/<str:code>/send/", PurchaseOrderSendView.as_view(), name="inventory-purchase-order-send"),
     path("api/inventory/purchase-orders/<str:code>/supplier-responses/", PurchaseOrderSupplierResponseView.as_view(), name="inventory-purchase-order-supplier-response"),
     path("api/inventory/suppliers/", SupplierListView.as_view(), name="inventory-suppliers"),
@@ -92,6 +96,12 @@ urlpatterns = [
     path("api/inventory/supplier-price-versions/<int:price_id>/reject/", SupplierPriceVersionRejectView.as_view(), name="inventory-supplier-price-version-reject"),
     path("api/inventory/supplier-price-versions/<int:price_id>/draft-from-rejected/", SupplierPriceVersionDraftFromRejectedView.as_view(), name="inventory-supplier-price-version-draft-from-rejected"),
 ]
+
+from inventory.registration_policy import enabled as registration_enabled
+
+if registration_enabled():
+    from inventory.registration_views import RegisterCatalogItem
+    urlpatterns.append(path("api/inventory/registration/<str:kind>/", RegisterCatalogItem.as_view()))
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 

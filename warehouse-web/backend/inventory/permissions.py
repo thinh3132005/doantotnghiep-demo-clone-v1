@@ -1,7 +1,9 @@
 """Action name for reading inventory at an assigned stock location."""
 
-from access_audit.models import StaffActionGrant, StaffProfile, StaffProfileGrant
-from access_audit.policy import has_action_at_location
+from access_audit.models import StaffProfile
+from access_audit.policy import has_action_at_location as shared_action_at_location
+
+from .warehouse_access import has_action, has_action_at_location
 
 
 VIEW_STOCK_ACTION = "inventory.view_stock"
@@ -25,11 +27,12 @@ def has_chain_purchase_action(user, profile, action_code):
     }
     if (profile, action_code) not in allowed:
         return False
-    return StaffActionGrant.objects.filter(
-        profile_grant__user=user,
-        profile_grant__profile=profile,
-        action_code=action_code,
-    ).exists()
+    return has_action(user, action_code, profile)
+
+
+def can_view_shared_stock(user, location):
+    return any(shared_action_at_location(user, profile, VIEW_STOCK_ACTION, location)
+               for profile in StaffProfile.values)
 
 
 def can_view_stock(user, location):

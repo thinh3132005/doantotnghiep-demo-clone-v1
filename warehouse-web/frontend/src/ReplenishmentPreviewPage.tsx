@@ -1,5 +1,9 @@
+import './forecast-review.css'
 import { useEffect, useState } from 'react'
-import { Badge, Empty, Field } from './qc/Controls'
+import { Badge, Empty } from './qc/Controls'
+import CatalogLookup from './catalog/CatalogLookup'
+import { lookupReplenishmentStore, type Item } from './catalog/locationDirectory'
+import { lookupReplenishmentProducts, type Product } from './catalog/productDirectory'
 import { quantity } from './qc/workflow'
 import ReplenishmentProposals from './ReplenishmentProposals'
 import PurchaseReplenishment from './PurchaseReplenishment'
@@ -7,16 +11,16 @@ import './qc/qc.css'
 
 const checks = {
   MISSING_POLICY: 'SKU và cửa hàng chưa có cấu hình thời gian giao và tồn an toàn có hiệu lực.',
-  MISSING_FORECAST: 'Chưa có dự báo tại điểm tồn cho SKU và cửa hàng này.',
+  MISSING_FORECAST: 'Chưa có dự báo hợp lệ cho nguồn đã chọn. Vận hành cần dữ liệu POS đủ 28 ngày đã xác minh. Kho không tự thay bằng dữ liệu mô phỏng.',
   INSUFFICIENT_HISTORY: 'Lần dự báo đã chọn thiếu lịch sử bán hàng.',
   INSUFFICIENT_FORECAST_COVERAGE: 'Dự báo không phủ hết thời gian giao kể từ ngày mai.',
 }
 const metrics = {
   lead_time_demand: 'Nhu cầu trong thời gian giao', safety_stock: 'Tồn an toàn',
-  available: 'Khả dụng đủ hạn', confirmed_incoming: 'Điều chuyển đã xuất, đang về',
+  available: 'Khả dụng đủ hạn', confirmed_incoming: 'Đang về đủ hạn, dự kiến đến trong kỳ',
   inventory_position: 'Vị thế tồn', reorder_point: 'Điểm đặt hàng lại', shortfall: 'Thiếu hụt',
 }
-const stockLabels = { physical: 'Vật lý', reserved: 'Đang giữ', quarantined: 'Cách ly', expired_available: 'Lượng quá hạn đã loại' }
+const stockLabels = { physical: 'Vật lý', reserved: 'Đang giữ', quarantined: 'Cách ly', expired_available: 'Không đủ hạn đến cuối kỳ' }
 const sourceLabels = {
   eligible_available: 'Khả dụng đủ điều kiện điều chuyển', planned_demand: 'Nhu cầu kế hoạch',
   safety_stock: 'Tồn an toàn tại nguồn', protected: 'Tổng lượng cần bảo vệ', surplus: 'Lượng dư ở nguồn',
@@ -25,15 +29,18 @@ const sourceLabels = {
 
 type CentralSource =
   | { status: 'SOURCE_UNAVAILABLE' }
-  | { status: 'MISSING_PLAN'; location: string }
+  | { status: 'MISSING_PLAN' | 'MISSING_QUANTITY_STEP'; location: string }
   | { status: 'READY'; location: string; plan_id: number; effective_from: string; calculation: Record<keyof typeof sourceLabels, string> }
 
 type Preview = {
   status: 'READY' | keyof typeof checks; as_of: string; sku: string; product_name: string; unit: string;
   store: string; location: string; policy: { id: number; effective_from: string; lead_time_days: number; safety_stock: string } | null;
   forecast: { run_id: number; model_version: string; cutoff: string; source: string; source_version: string;
+    totals?: Record<string,string>; silent_history?: boolean;
     window_start?: string; window_end?: string } | null;
   calculation: Record<keyof typeof metrics, string> | null; stock: Record<keyof typeof stockLabels, string> | null;
+  projected_stockout?: string | null;
+  incoming?: { outstanding: string; excluded: string; estimates: { eta: string | null; quantity: string; counted: boolean }[] };
   central_source: CentralSource | null;
 }
 
@@ -49,77 +56,14 @@ type AllocationPreview = {
   skipped: { store: string; location: string; status: keyof typeof checks }[];
 })
 
-type AiUrgency = 'CRITICAL' | 'REORDER' | 'EXPIRY_RISK' | 'HEALTHY'
-type AiRecItem = {
-  sku: string
-  product_name: string
-  unit: string
-  store: string
-  location: string
-  urgency: AiUrgency
-  priority_score: number
-  available: string
-  incoming: string
-  inventory_position: string
-  expiring_soon_14d: string
-  avg_daily_demand_ai: number
-  trend_pct: number
-  lead_time_days: number
-  dynamic_safety_stock: string
-  reorder_point_ai: string
-  days_of_supply: number
-  projected_stockout: string | null
-  recommended_order_qty: string
-  central_surplus: string
-  fulfillment_channel: 'TRANSFER_CENTRAL' | 'SPLIT_CENTRAL_AND_PO' | 'PURCHASE_ORDER' | 'NONE'
-  best_supplier_code: string | null
-  best_supplier_name: string | null
-  best_unit_price: string | null
-  estimated_cost: string
-  reason: string
-}
-
-type AiRecPayload = {
-  as_of: string
-  model_version: string
-  algorithm: string
-  summary: {
-    total_evaluated: number
-    critical_count: number
-    reorder_count: number
-    expiry_risk_count: number
-    healthy_count: number
-    total_estimated_cost: string
-  }
-  recommendations: AiRecItem[]
-}
-
-const urgencyMeta: Record<AiUrgency, { label: string; tone: 'danger' | 'warning' | 'success' | 'neutral' }> = {
-  CRITICAL: { label: 'Khẩn cấp', tone: 'danger' },
-  REORDER: { label: 'Cần nhập', tone: 'warning' },
-  EXPIRY_RISK: { label: 'Cận date', tone: 'warning' },
-  HEALTHY: { label: 'An toàn', tone: 'success' },
-}
-
-const channelLabel: Record<AiRecItem['fulfillment_channel'], string> = {
-  TRANSFER_CENTRAL: 'Điều chuyển kho TT',
-  SPLIT_CENTRAL_AND_PO: 'Kho TT + Đặt PO',
-  PURCHASE_ORDER: 'Đặt mua NCC (PO)',
-  NONE: 'Không cần nhập',
-}
-
 function dateLabel(value: string) { return value.split('-').reverse().join('/') }
 
-function vnd(raw: string | null | undefined) {
-  const n = Number(raw || 0)
-  if (!Number.isFinite(n) || n <= 0) return '—'
-  return `${Math.round(n).toLocaleString('vi-VN')} ₫`
-}
-
-export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: string }) {
-  const [sku, setSku] = useState('')
-  const [store, setStore] = useState('')
-  const [mode, setMode] = useState<'ai' | 'store' | 'allocation'>('ai')
+export default function ReplenishmentPreviewPage({ csrfToken, staff }: { csrfToken: string; staff?: boolean }) {
+  const [product, setProduct] = useState<Product | null>(null)
+  const [point, setPoint] = useState<Item | null>(null)
+  const store = point?.code ?? ''
+  const [simulation, setSimulation] = useState(false)
+  const [mode, setMode] = useState<'store' | 'allocation'>('store')
   const [query, setQuery] = useState<{ sku: string; store: string | null } | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [allocation, setAllocation] = useState<AllocationPreview | null>(null)
@@ -127,47 +71,12 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
   const [showProposals, setShowProposals] = useState(false)
   const [proposalSku, setProposalSku] = useState('')
   const [purchase, setPurchase] = useState(false)
-
   useEffect(() => {
-    if (window.location.hash === '#danh-muc') {
-      window.location.replace('/warehouse/catalog/locations')
-    }
-  }, [])
-
-  // AI replenishment recommendations state
-  const [aiData, setAiData] = useState<AiRecPayload | null>(null)
-  const [aiError, setAiError] = useState('')
-  const [aiLoading, setAiLoading] = useState(false)
-  const [urgencyFilter, setUrgencyFilter] = useState<'' | AiUrgency>('')
-  const [aiSearch, setAiSearch] = useState('')
-
-  useEffect(() => {
-    if (mode !== 'ai' || showProposals) return
-    const controller = new AbortController()
-    setAiLoading(true)
-    setAiError('')
-    const params = new URLSearchParams()
-    if (urgencyFilter) params.set('urgency', urgencyFilter)
-    if (aiSearch.trim()) params.set('q', aiSearch.trim())
-    void fetch(`/api/inventory/ai/replenishment-recommendations/?${params}`, {
-      signal: controller.signal,
-      credentials: 'same-origin',
-    })
-      .then(async response => {
-        const value = await response.json().catch(() => null)
-        if (!response.ok || !value) throw new Error(value?.detail || `Không tải được gợi ý AI (${response.status}).`)
-        if (!controller.signal.aborted) setAiData(value as AiRecPayload)
-      })
-      .catch(cause => { if (!controller.signal.aborted) setAiError(cause.message) })
-      .finally(() => { if (!controller.signal.aborted) setAiLoading(false) })
-    return () => controller.abort()
-  }, [mode, showProposals, urgencyFilter, aiSearch])
-
-  useEffect(() => {
-    if (!query || mode === 'ai') return
+    if (!query) return
     const controller = new AbortController()
     const endpoint = query.store === null ? 'allocation-preview' : 'preview'
     const params = new URLSearchParams({ sku: query.sku })
+    if (query.store !== null && simulation) params.set('simulation', '1')
     if (query.store !== null) params.set('store', query.store)
     void fetch(`/api/inventory/replenishment/${endpoint}/?${params}`, { signal: controller.signal })
       .then(async response => {
@@ -178,7 +87,7 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
         else setPreview(value as Preview)
       }).catch(cause => { if (!controller.signal.aborted) setError(cause.message) })
     return () => controller.abort()
-  }, [query, mode])
+  }, [query, simulation])
 
   function clearResult() {
     setError('')
@@ -187,187 +96,54 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
   }
 
   return <div className="qc-workspace">
-    <header className="qcw-header"><div>
-      <h1>Gợi ý nhập hàng &amp; Bổ sung kho</h1>
-      <p>Tính tồn an toàn động, điểm đặt hàng lại (ROP), đề xuất điều chuyển kho trung tâm hoặc mua bổ sung (PO) theo đặc tả v0.74.</p></div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {!purchase && (
-          <button type="button" className="qcw-button"
-            onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>
-            {showProposals ? 'Quay lại gợi ý nhập hàng' : 'Hồ sơ đề xuất'}
-          </button>
-        )}
-      </div>
-    </header>
-    <div className="qcw-toolbar" role="group" aria-label="Loại đề xuất">
-      <button type="button" className={`qcw-button ${!purchase ? 'qcw-button--primary' : ''}`} aria-pressed={!purchase} onClick={() => setPurchase(false)}>Điều chuyển &amp; Gợi ý AI</button>
-      <button type="button" className={`qcw-button ${purchase ? 'qcw-button--primary' : ''}`} aria-pressed={purchase} onClick={() => setPurchase(true)}>Mua bổ sung (PO)</button>
-    </div>
+    <header className="qcw-header"><div><div className="qcw-eyebrow">KHO / BỔ SUNG HÀNG</div>
+      <h1>Xem trước thiếu hụt</h1><p>Tính nhu cầu bổ sung tại cửa hàng từ dự báo POS đã xác minh và vị thế tồn. Poisson chỉ dùng trong nghiên cứu M5.</p></div>
+      <Badge tone="warning">Thử nghiệm</Badge></header>
+    {!staff && <div className="qcw-toolbar" role="group" aria-label="Loại đề xuất">
+      <button type="button" className="qcw-button" aria-pressed={!purchase} onClick={() => setPurchase(false)}>Điều chuyển</button>
+      <button type="button" className="qcw-button" aria-pressed={purchase} onClick={() => setPurchase(true)}>Mua bổ sung</button>
+    </div>}
     {purchase ? <PurchaseReplenishment csrfToken={csrfToken} /> : <>
+    {!staff && <div className="qcw-toolbar"><button type="button" className="qcw-button"
+      onClick={() => { setShowProposals(!showProposals); setProposalSku('') }}>
+      {showProposals ? 'Quay lại xem trước' : 'Hồ sơ đề xuất'}
+    </button></div>}
     {showProposals ? <ReplenishmentProposals csrfToken={csrfToken} createSku={proposalSku} /> : <>
     <section className="qcw-panel">
-      <div className="qcw-toolbar" role="group" aria-label="Chế độ xem gợi ý nhập hàng">
-        {([
-          { id: 'ai', label: 'Gợi ý nhập hàng' },
-          { id: 'store', label: 'Tra cứu 1 cửa hàng' },
-          { id: 'allocation', label: 'Phân bổ kho trung tâm' },
-        ] as const).map(option => <button key={option.id} type="button"
-          className={`qcw-button ${mode === option.id ? 'qcw-button--primary' : ''}`} aria-pressed={mode === option.id}
-          onClick={() => { if (mode !== option.id) { clearResult(); setQuery(null); setMode(option.id) } }}>
-          {option.label}
+      <div className="qcw-toolbar" role="group" aria-label="Phạm vi xem trước">
+        {(['store', 'allocation'] as const).map(option => <button key={option} type="button"
+          className={`qcw-button ${mode === option ? 'qcw-button--primary' : ''}`} aria-pressed={mode === option}
+          onClick={() => { if (mode !== option) { clearResult(); setQuery(null); setProduct(null); setSimulation(false); setMode(option) } }}>
+          {option === 'store' ? 'Một cửa hàng' : 'Phân bổ theo SKU'}
         </button>)}
       </div>
-
-      {mode === 'ai' ? <>
-        {aiData && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, margin: '12px 0' }}>
-            <div style={{ padding: '10px 12px', border: '1px solid #fecaca', borderRadius: 8, background: '#fef2f2' }}>
-              <div style={{ fontSize: 11.5, color: '#991b1b' }}>Khẩn cấp (sắp hết hàng)</div>
-              <div style={{ fontSize: 19, fontWeight: 700, color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{aiData.summary.critical_count}</div>
-            </div>
-            <div style={{ padding: '10px 12px', border: '1px solid #fde68a', borderRadius: 8, background: '#fffbeb' }}>
-              <div style={{ fontSize: 11.5, color: '#92400e' }}>Cần đặt hàng lại (dưới ROP)</div>
-              <div style={{ fontSize: 19, fontWeight: 700, color: '#b45309', fontVariantNumeric: 'tabular-nums' }}>{aiData.summary.reorder_count}</div>
-            </div>
-            <div style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc' }}>
-              <div style={{ fontSize: 11.5, color: '#475569' }}>Có lô cận date (14 ngày)</div>
-              <div style={{ fontSize: 19, fontWeight: 700, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>{aiData.summary.expiry_risk_count}</div>
-            </div>
-            <div style={{ padding: '10px 12px', border: '1px solid #99f6e4', borderRadius: 8, background: '#f0fdfa' }}>
-              <div style={{ fontSize: 11.5, color: '#115e59' }}>Dự toán nhập ưu tiên</div>
-              <div style={{ fontSize: 17, fontWeight: 700, color: '#0f766e', fontVariantNumeric: 'tabular-nums' }}>{vnd(aiData.summary.total_estimated_cost)}</div>
-            </div>
-          </div>
-        )}
-
-        <div className="qcw-toolbar" style={{ alignItems: 'flex-end' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {([
-              { key: '', label: 'Tất cả' },
-              { key: 'CRITICAL', label: 'Khẩn cấp' },
-              { key: 'REORDER', label: 'Cần nhập' },
-              { key: 'EXPIRY_RISK', label: 'Cận date' },
-              { key: 'HEALTHY', label: 'An toàn' },
-            ] as const).map(f => (
-              <button
-                key={f.key || 'ALL'}
-                type="button"
-                onClick={() => setUrgencyFilter(f.key)}
-                className={`qcw-button ${urgencyFilter === f.key ? 'qcw-button--primary' : ''}`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <Field label="Lọc SKU / cửa hàng" value={aiSearch} onChange={e => setAiSearch(e.target.value)} />
-        </div>
-
-        {aiError ? <div className="qcw-message qcw-message--error" role="alert">{aiError}</div> :
-          aiLoading && !aiData ? <p role="status">Đang phân tích tồn kho &amp; dự báo AI…</p> :
-          !aiData || aiData.recommendations.length === 0 ? <Empty title="Không có mục phù hợp">Thử đổi bộ lọc mức độ ưu tiên hoặc từ khóa SKU.</Empty> : (
-          <div className="qcw-table-wrap">
-            <table className="qcw-table">
-              <thead>
-                <tr>
-                  <th>Mức độ</th>
-                  <th>SKU / Cửa hàng</th>
-                  <th>Tồn khả dụng</th>
-                  <th>Nhu cầu / ngày</th>
-                  <th>Đủ bán</th>
-                  <th>SS động / ROP</th>
-                  <th>Gợi ý nhập</th>
-                  <th>Kênh &amp; NCC giá tốt</th>
-                  <th>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {aiData.recommendations.map(row => {
-                  const meta = urgencyMeta[row.urgency]
-                  const needOrder = Number(row.recommended_order_qty) > 0
-                  return <tr key={`${row.store}-${row.sku}`}>
-                    <td>
-                      <Badge tone={meta.tone}>{meta.label}</Badge>
-                      <small style={{ display: 'block', marginTop: 3 }}>Điểm {row.priority_score}/100</small>
-                    </td>
-                    <td>
-                      <strong>{row.sku} · {row.store}</strong>
-                      <small>{row.product_name} ({row.unit})</small>
-                      <small style={{ color: '#475569' }}>{row.reason}</small>
-                    </td>
-                    <td>
-                      <strong>{quantity(row.available)}</strong>
-                      {Number(row.incoming) > 0 && <small>Đang về: +{quantity(row.incoming)}</small>}
-                      {Number(row.expiring_soon_14d) > 0 && <small style={{ color: '#b45309' }}>Cận date: {quantity(row.expiring_soon_14d)}</small>}
-                    </td>
-                    <td>
-                      <strong>{row.avg_daily_demand_ai}</strong> {row.unit}
-                      <small>{row.trend_pct >= 0 ? `+${row.trend_pct}%` : `${row.trend_pct}%`} (14 ngày)</small>
-                    </td>
-                    <td>
-                      <strong>{row.days_of_supply} ngày</strong>
-                      <small>Giao hàng: {row.lead_time_days} ngày</small>
-                    </td>
-                    <td>
-                      SS: <strong>{quantity(row.dynamic_safety_stock)}</strong>
-                      <small>ROP: {quantity(row.reorder_point_ai)}</small>
-                    </td>
-                    <td>
-                      <strong style={{ color: needOrder ? '#0f766e' : '#64748b' }}>
-                        {needOrder ? `${quantity(row.recommended_order_qty)} ${row.unit}` : '0'}
-                      </strong>
-                      {needOrder && <small>{vnd(row.estimated_cost)}</small>}
-                    </td>
-                    <td>
-                      <strong>{channelLabel[row.fulfillment_channel]}</strong>
-                      <small>{row.best_supplier_name ? `${row.best_supplier_name} (${vnd(row.best_unit_price)})` : 'Chưa có giá NCC duyệt'}</small>
-                    </td>
-                    <td>
-                      {needOrder ? (
-                        <button
-                          type="button"
-                          className="qcw-button qcw-button--primary"
-                          onClick={() => { setProposalSku(row.sku); setShowProposals(true) }}
-                        >
-                          Tạo đề xuất
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="qcw-button"
-                          onClick={() => {
-                            setSku(row.sku)
-                            setStore(row.store)
-                            setMode('store')
-                            setQuery({ sku: row.sku, store: row.store })
-                          }}
-                        >
-                          Chi tiết
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </> : <>
       <form className="qcw-toolbar" onSubmit={event => {
         event.preventDefault()
+        if (!product || (mode === 'store' && !store)) return
         clearResult()
-        setQuery({ sku: sku.trim(), store: mode === 'store' ? store.trim() : null })
+        setQuery({ sku: product.sku, store: mode === 'store' ? store : null })
       }}>
-        <Field label="Mã SKU" required maxLength={128} value={sku} onChange={event => setSku(event.target.value)} />
-        {mode === 'store' && <Field label="Mã cửa hàng" required maxLength={128} value={store} onChange={event => setStore(event.target.value)} />}
-        <button className="qcw-button qcw-button--primary" disabled={!sku.trim() || (mode === 'store' && !store.trim())}>
+        {mode === 'store' && <label><input type="checkbox" checked={simulation} onChange={e => {
+          clearResult(); setQuery(null); setSimulation(e.target.checked)
+        }} /> Mô phỏng · chỉ xem</label>}
+        {mode === 'store' && <CatalogLookup label="Cửa hàng" load={lookupReplenishmentStore} value={point} onChange={next => {
+          if (next?.id !== point?.id) { setProduct(null); setQuery(null); clearResult() }
+          setPoint(next)
+        }} />}
+        <CatalogLookup key={mode === 'store' ? store : mode} label="SKU" load={lookupReplenishmentProducts(mode === 'store' ? store : '')}
+          value={product} onChange={next => {
+            if (next?.id !== product?.id) { setQuery(null); clearResult() }
+            setProduct(next)
+          }} disabled={mode === 'store' && !store} />
+        <button className="qcw-button qcw-button--primary" disabled={!product || (mode === 'store' && !store)}>
           {mode === 'store' ? 'Tính thiếu hụt' : 'Xem trước phân bổ'}
         </button>
       </form>
       {error ? <div className="qcw-message qcw-message--error" role="alert">{error}</div> : !query ?
-        (mode === 'store' ? <Empty title="Chọn SKU và cửa hàng">Nhập mã SKU và mã cửa hàng trong phạm vi bạn được giao.</Empty>
+        (mode === 'store' ? <Empty title="Chọn SKU và cửa hàng">Chọn cửa hàng trong phạm vi được giao, sau đó tra SKU.</Empty>
           : <Empty title="Chọn SKU để xem phân bổ">Cần quyền xem tồn tại kho trung tâm và các cửa hàng cần tra cứu.</Empty>) :
         query.store === null ? (allocation ? <AllocationResult preview={allocation}
-          onPropose={() => { setProposalSku(allocation.sku); setShowProposals(true) }} /> : <p role="status">Đang tính phân bổ…</p>) : !preview ?
+          onPropose={staff ? undefined : () => { setProposalSku(allocation.sku); setShowProposals(true) }} /> : <p role="status">Đang tính phân bổ…</p>) : !preview ?
         <p role="status">Đang tính thiếu hụt…</p> : <>
           <div className="qcw-section-heading"><div><h2>{preview.sku} · {preview.product_name}</h2>
             <p>{preview.store} · {preview.location} · Ngày đánh giá {dateLabel(preview.as_of)}</p></div>
@@ -375,13 +151,24 @@ export default function ReplenishmentPreviewPage({ csrfToken }: { csrfToken: str
           {preview.status !== 'READY' && <p role="status">{checks[preview.status]}</p>}
           {preview.policy && <p>Cấu hình #{preview.policy.id} · Hiệu lực {dateLabel(preview.policy.effective_from)} · Giao {preview.policy.lead_time_days} ngày · Tồn an toàn {quantity(preview.policy.safety_stock)} {preview.unit}</p>}
           {preview.forecast && <p>Dự báo #{preview.forecast.run_id} · {preview.forecast.model_version} · Chốt {dateLabel(preview.forecast.cutoff)}<br />
-            Nguồn: {preview.forecast.source} · {preview.forecast.source_version}
+            {simulation ? 'Mô phỏng · chỉ xem' : 'POS đã xác minh'} · {preview.forecast.source} · {preview.forecast.source_version}
             {preview.forecast.window_start && preview.forecast.window_end && <> · Kỳ tính {dateLabel(preview.forecast.window_start)}–{dateLabel(preview.forecast.window_end)}</>}</p>}
+          {preview.calculation && <div className="forecast-explain">
+            <p><strong>Thiếu {quantity(preview.calculation.shortfall)} {preview.unit}</strong> · Nhu cầu trong kỳ cộng tồn an toàn, trừ khả dụng đủ hạn và hàng đang về đủ điều kiện. Mức thiếu thấp nhất là 0.</p>
+            {preview.forecast?.totals && <p>Dự báo tính từ ngày sau mốc chốt · {[7,14,30].map(day =>
+              day + ' ngày ' + quantity(preview.forecast!.totals![day]) + ' ' + preview.unit).join(' · ')}</p>}
+            {preview.forecast?.silent_history && <p role="status" className="forecast-notice">Dự báo bằng 0. Hãy kiểm tra ngày hết hàng và lịch sử bán 28 ngày trước khi duyệt. Không tự điều chỉnh lượng.</p>}
+            <p>Nếu chỉ dùng tồn đủ hạn hiện có, {preview.projected_stockout ? 'dự kiến hết vào ' + dateLabel(preview.projected_stockout) : 'chưa thấy hết hàng trong kỳ dự báo còn lại'}.</p>
+            {preview.incoming && <details>
+              <summary>Đang về {quantity(preview.incoming.outstanding)} {preview.unit} · Loại khỏi kỳ tính {quantity(preview.incoming.excluded)} {preview.unit}</summary>
+              <p>Chỉ xét lượng đã xuất còn chưa nhận, sau khi trừ thiếu đã đóng. Ngày đến ước tính bằng ngày xuất cộng thời gian giao. Lô phải đủ hạn đến cuối kỳ. Lượng đã nhận nằm trong tồn vật lý.</p>
+              {preview.incoming.estimates.map((row,i) => <p key={i}>{quantity(row.quantity)} {preview.unit} · {row.eta ? 'Dự kiến ' + dateLabel(row.eta) : 'Chưa rõ ngày đến'} · {row.counted ? 'Tính vào kỳ' : 'Đã loại'}</p>)}
+            </details>}
+          </div>}
           {preview.calculation && <div className="qcw-table-wrap"><table className="qcw-table"><thead><tr><th>Căn cứ</th><th>Lượng ({preview.unit})</th></tr></thead>
             <tbody>{Object.entries(preview.calculation).map(([key, amount]) => <tr key={key}><th scope="row">{metrics[key as keyof typeof metrics]}</th><td>{quantity(amount)}</td></tr>)}</tbody></table></div>}
           {preview.stock && <p>{Object.entries(preview.stock).map(([key, amount]) => `${stockLabels[key as keyof typeof stockLabels]}: ${quantity(amount)} ${preview.unit}`).join(' · ')}</p>}
         </>}
-      </>}
     </section>
     {mode === 'store' && query && preview?.central_source && <SourcePreview source={preview.central_source} unit={preview.unit} />}
     </>}</>}
@@ -395,6 +182,7 @@ function SourcePreview({ source, unit }: { source: CentralSource; unit: string }
       {source.status === 'READY' && <p>{source.location} · Kế hoạch #{source.plan_id} · Hiệu lực từ {dateLabel(source.effective_from)}</p>}
     </div></div>
     {source.status === 'SOURCE_UNAVAILABLE' && <p role="status">Không có dữ liệu nguồn trung tâm trong phạm vi xem của bạn.</p>}
+    {source.status === 'MISSING_QUANTITY_STEP' && <p role="status">Chưa có bước số lượng SKU.</p>}
     {source.status === 'MISSING_PLAN' && <p role="status">{source.location} chưa có kế hoạch và tồn an toàn có hiệu lực cho SKU này.</p>}
     {source.status === 'READY' && <>
       <div className="qcw-table-wrap"><table className="qcw-table">
@@ -403,12 +191,12 @@ function SourcePreview({ source, unit }: { source: CentralSource; unit: string }
           <th scope="row">{sourceLabels[key as keyof typeof sourceLabels]}</th><td>{quantity(amount)}</td>
         </tr>)}</tbody>
       </table></div>
-      <p>Số lượng xem trước dành cho cửa hàng đang tra cứu, trước khi làm tròn theo bước lượng SKU và phân bổ giữa các cửa hàng.</p>
+      <p>Lượng dư đã trừ kế hoạch và tồn an toàn ở nguồn. Lượng có thể đáp ứng đã làm tròn xuống theo bước SKU, trước khi phân bổ cho nhiều cửa hàng. Cần duyệt độc lập trước khi xuất.</p>
     </>}
   </section>
 }
 
-function AllocationResult({ preview, onPropose }: { preview: AllocationPreview; onPropose: () => void }) {
+function AllocationResult({ preview, onPropose }: { preview: AllocationPreview; onPropose?: () => void }) {
   return <>
     <div className="qcw-section-heading"><div><h2>{preview.sku} · {preview.product_name}</h2>
       <p>Ngày đánh giá {dateLabel(preview.as_of)} · Cửa hàng trong phạm vi xem</p></div></div>
@@ -427,8 +215,8 @@ function AllocationResult({ preview, onPropose }: { preview: AllocationPreview; 
       {preview.skipped.length > 0 && <details><summary>Cửa hàng thiếu căn cứ ({preview.skipped.length})</summary>
         <ul>{preview.skipped.map(row => <li key={row.store}>{row.store} · {checks[row.status]}</li>)}</ul>
       </details>}
-      <p>Ngày dự kiến hết hàng tính từ tồn khả dụng tại cửa hàng. Lượng đang về vẫn được tính vào vị thế tồn, nhưng chưa có ngày đến để đưa vào lịch dự kiến hết hàng.</p>
-      {preview.can_create && Number(preview.total_allocated) > 0 && <button type="button"
+      <p>Ngày dự kiến hết hàng tính từ tồn khả dụng tại cửa hàng. Lượng đang về đủ hạn có ngày đến ước tính trong kỳ được cộng vào vị thế tồn. Ngày dự kiến hết hàng chỉ dựa trên tồn hiện có.</p>
+      {onPropose && preview.can_create && Number(preview.total_allocated) > 0 && <button type="button"
         className="qcw-button qcw-button--primary" onClick={onPropose}>Lập hồ sơ đề xuất</button>}
     </> : <p role="status">{preview.status === 'MISSING_PLAN'
       ? 'Chưa có kế hoạch bảo vệ tồn nguồn có hiệu lực cho SKU này.'

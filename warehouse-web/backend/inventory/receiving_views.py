@@ -46,6 +46,7 @@ class PurchaseReceiptView(APIView):
         try:
             result = post_purchase_receipt(
                 actor=request.user, code=request.data.get("code"),
+                request_id=request.data.get("request_id"),
                 po_code=request.data.get("po_code"),
                 supplier_code=request.data.get("supplier_code"),
                 supplier_document_number=request.data.get("supplier_document_number"),

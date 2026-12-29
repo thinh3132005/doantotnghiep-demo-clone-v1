@@ -1,3 +1,4 @@
+import { showDay } from './calendarDay'
 import { useEffect, useRef, useState } from 'react'
 import { Badge, ConfirmDialog, Empty, Field } from './qc/Controls'
 import { quantity } from './qc/workflow'
@@ -107,7 +108,7 @@ export default function ReplenishmentProposals({ csrfToken, createSku }: { csrfT
                 if (id === item.id) return
                 setId(item.id); setProposal(null); setReason(''); setReductions({}); setError(''); setDetailError('')
               }}>#{item.id}</button></td>
-            <td>{item.sku}</td><td>{item.as_of}</td><td>{statuses[item.status]}</td>
+            <td>{item.sku}</td><td>{showDay(item.as_of)}</td><td>{statuses[item.status]}</td>
           </tr>)}</tbody>
         </table></div>}
     {list && list.pages > 1 && <div className="qcw-toolbar">

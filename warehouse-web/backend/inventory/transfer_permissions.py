@@ -1,6 +1,6 @@
 """Explicit transfer actions over the existing per-location profile grants."""
 from access_audit.models import StaffProfile
-from access_audit.policy import has_action_at_location
+from .warehouse_access import has_action_at_location
 
 ACTIONS = {
     'view': ('inventory.transfer.view', {StaffProfile.MANAGEMENT, StaffProfile.POINT_OPERATIONS}),

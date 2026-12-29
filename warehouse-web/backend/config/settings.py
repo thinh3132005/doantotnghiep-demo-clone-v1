@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 from dotenv import load_dotenv
 
@@ -10,21 +9,20 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR.parent / ".env")
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "warehouse-datn-default-secret-change-in-prod")
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,.onrender.com").split(",")
+    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",")
     if host.strip()
 ]
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
-    for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "https://*.onrender.com").split(",")
+    for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
     if origin.strip()
 ]
 if DEBUG:
-    CSRF_TRUSTED_ORIGINS.extend(["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"])
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    CSRF_TRUSTED_ORIGINS.extend(["http://127.0.0.1:5173", "http://localhost:5173"])
 
 INSTALLED_APPS = [
     "django.contrib.auth",
@@ -63,44 +61,16 @@ TEMPLATES = [
 ]
 WSGI_APPLICATION = "config.wsgi.application"
 
-_database_url = os.getenv("DATABASE_URL", "").strip()
-if _database_url.startswith(("postgres://", "postgresql://")):
-    _parsed = urlparse(_database_url)
-    _q = parse_qs(_parsed.query)
-    _pg_options = {k: v[0] for k, v in _q.items() if v}
-    if "sslmode" not in _pg_options:
-        _pg_options["sslmode"] = "require"
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": _parsed.path.lstrip("/"),
-            "USER": _parsed.username or "",
-            "PASSWORD": _parsed.password or "",
-            "HOST": _parsed.hostname or "127.0.0.1",
-            "PORT": str(_parsed.port or 5432),
-            "CONN_MAX_AGE": 120,
-            "CONN_HEALTH_CHECKS": True,
-            "OPTIONS": _pg_options,
-        }
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.getenv("POSTGRES_DB", "datn_retail"),
+        "USER": os.getenv("POSTGRES_USER", "datn_user"),
+        "PASSWORD": os.environ["POSTGRES_PASSWORD"],
+        "HOST": os.getenv("POSTGRES_HOST", "127.0.0.1"),
+        "PORT": os.getenv("POSTGRES_PORT", "5432"),
     }
-elif os.getenv("DJANGO_DB_ENGINE", "sqlite").strip().lower() == "sqlite":
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR.parent / ".local_github_db.sqlite3",
-        }
-    }
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.getenv("POSTGRES_DB", "datn_retail"),
-            "USER": os.getenv("POSTGRES_USER", "datn_user"),
-            "PASSWORD": os.environ["POSTGRES_PASSWORD"],
-            "HOST": os.getenv("POSTGRES_HOST", "127.0.0.1"),
-            "PORT": os.getenv("POSTGRES_PORT", "5432"),
-        }
-    }
+}
 
 REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
@@ -155,3 +125,22 @@ PO_PDF_FONT_BOLD_PATH = os.getenv(
 
 # QC uploads are served only through an authenticated, point-scoped view.
 QC_PRIVATE_ROOT = Path(os.getenv("QC_PRIVATE_ROOT", str(BASE_DIR.parent / ".private_qc")))
+
+# Independently approved Warehouse catalog target. Disabled unless fully configured.
+WAREHOUSE_REGISTRAR = os.getenv("WAREHOUSE_REGISTRAR", "").strip()
+WAREHOUSE_REGISTRATION_TARGET = tuple(os.getenv("WAREHOUSE_CATALOG_" + k, "").strip()
+                                      for k in ("HOST", "PORT", "NAME", "USER"))
+
+if os.getenv("WAREHOUSE_PRODUCTION") == "1":
+    from django.core.exceptions import ImproperlyConfigured
+    required = ("POSTGRES_DB", "POSTGRES_USER", "POSTGRES_HOST", "POSTGRES_PORT", "QC_PRIVATE_ROOT")
+    if (DEBUG or len(SECRET_KEY) < 50 or not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS
+            or any(not os.getenv(key, "").strip() for key in required)
+            or os.getenv("DATABASE_URL") or os.getenv("DJANGO_DB_ENGINE") != "postgresql"
+            or not QC_PRIVATE_ROOT.is_absolute() or QC_PRIVATE_ROOT.resolve().is_relative_to(BASE_DIR)
+            or any(not origin.startswith("https://") for origin in CSRF_TRUSTED_ORIGINS)):
+        raise ImproperlyConfigured("Missing or unsafe Warehouse production configuration.")
+    SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_NAME = "warehouse_sessionid"
+    CSRF_COOKIE_NAME = "warehouse_csrftoken"
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

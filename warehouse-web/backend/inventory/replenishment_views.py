@@ -8,9 +8,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from access_audit.models import StaffLocationGrant, StaffProfile
+from access_audit.models import StaffProfile
 from sales.models import Product
 
+from .warehouse_access import points_for
 from .models import PurchaseOrder, ReplenishmentProposal, StockLocation, Store
 from .permissions import APPROVE_PO_ACTION, CREATE_PO_ACTION, SEND_PO_ACTION, can_view_stock, has_chain_purchase_action
 from .business_time import business_date
@@ -40,7 +41,7 @@ class ReplenishmentPreviewView(APIView):
         product = Product.objects.filter(sku__iexact=sku).select_related('base_unit').first()
         if product is None:
             return Response({'detail': 'Không tìm thấy SKU.'}, status=404)
-        result = preview_store_replenishment(store=store, product=product)
+        result = preview_store_replenishment(store=store, product=product, simulation=request.query_params.get('simulation') == '1')
         result['central_source'] = None
         if result['status'] == 'READY':
             shortfall = Decimal(result['calculation']['shortfall'])
@@ -51,6 +52,7 @@ class ReplenishmentPreviewView(APIView):
                 else:
                     result['central_source'] = preview_central_source(
                         source=source, product=product, as_of=date.fromisoformat(result['as_of']), shortfall=shortfall,
+                        usable_through=date.fromisoformat(result['forecast']['window_end']),
                     )
         return Response(result, headers={'Cache-Control': 'no-store'})
 
@@ -121,6 +123,56 @@ def _proposal_payload(item, user):
     }
 
 
+from .replenishment_proposals import staff_stores, staff_summary, staff_owns_scope
+from .warehouse_access import is_local_staff
+
+
+def _own_summary(actor, item):
+    accepted = item.status == ReplenishmentProposal.Status.ACCEPTED
+    data = {'id': item.pk, 'sku': item.snapshot['sku'], 'unit': item.product.base_unit.code,
+            'kind': item.kind, 'status': item.status}
+    if item.kind == Kind.PURCHASE:
+        data['quantity'] = item.accepted['quantity'] if accepted else None
+        data['can_link'] = accepted and has_chain_purchase_action(actor, StaffProfile.PURCHASING, CREATE_PO_ACTION)
+    else:
+        drafts = {d.destination_id: d.transfer.code for d in item.drafts.all()}
+        codes = {p.pk: p.code for p in item.destinations.all()}
+        data['routes'] = []
+        for row in item.snapshot['basis']:
+            pk = row['location_id']
+            qty = item.accepted.get(row['store']) if accepted else None
+            data['routes'].append({
+                'destination': codes[pk], 'quantity': qty, 'draft': drafts.get(pk),
+                'can_draft': bool(qty and Decimal(qty) > 0 and pk not in drafts
+                                  and transfer_allowed(actor, 'create', item.source)),
+            })
+    return data
+
+
+def _own_proposals(request, source, kind):
+    try:
+        stores = staff_stores(request.user, source, kind)
+    except PermissionError as exc:
+        return Response({'detail': str(exc)}, status=403)
+    items = ReplenishmentProposal.objects.filter(
+        source=source, kind=kind, created_by=request.user,
+    ).select_related('product__base_unit', 'source').prefetch_related('destinations', 'drafts__transfer').order_by('-pk')
+    key = request.query_params.get('id')
+    if key is not None:
+        if not key.isascii() or not key.isdigit() or len(key) > 18:
+            return Response({'detail': 'Mã hồ sơ không hợp lệ.'}, status=400)
+        item = items.filter(pk=int(key)).first()
+        if not item or not staff_owns_scope(request.user, item, stores=stores):
+            return Response({'detail': 'Hồ sơ không thuộc phạm vi.'}, status=404)
+        payload = _own_summary(request.user, item)
+    else:
+        visible = [it for it in items if staff_owns_scope(request.user, it, stores=stores)]
+        page = Paginator(visible, 15).get_page(request.query_params.get('page'))
+        payload = {'page': page.number, 'pages': page.paginator.num_pages,
+                   'results': [_own_summary(request.user, it) for it in page]}
+    return Response(payload, headers={'Cache-Control': 'no-store'})
+
+
 class ReplenishmentProposalView(APIView):
     authentication_classes = [SessionAuthentication]
     permission_classes = [IsAuthenticated]
@@ -132,6 +184,33 @@ class ReplenishmentProposalView(APIView):
         source = StockLocation.objects.filter(is_central=True).first()
         if source is None or not can_view_stock(request.user, source):
             return Response({'detail': 'Cần quyền xem tồn tại kho trung tâm.'}, status=403)
+        if request.query_params.get('prepare') == '1':
+            if not is_local_staff(request.user):
+                return Response({'detail': 'Chỉ dành cho nhân viên.'}, status=403)
+            try:
+                stores = staff_stores(request.user, source, kind)
+                routes = [s.stock_location.code for s in stores]
+                sku = request.query_params.get('sku', '').strip()
+                if not sku or not stores:
+                    return Response({'routes': routes}, headers={'Cache-Control': 'no-store'})
+                product = Product.objects.select_related('base_unit').filter(sku__iexact=sku).first()
+                if not product or len(sku) > 128:
+                    return Response({'detail': 'SKU không hợp lệ.'}, status=400)
+                if kind == Kind.PURCHASE:
+                    snapshot = preview_purchase(source=source, product=product, stores=stores)
+                    if snapshot["status"] == "READY" and purchase_conflict_messages(request.user, source, product, snapshot):
+                        raise ValidationError('Trùng phạm vi.')
+                else:
+                    snapshot = preview_central_allocation(source=source, product=product, stores=stores, include_basis=True)
+                return Response({**staff_summary(snapshot, kind), 'routes': routes,
+                                 'sku': product.sku, 'unit': product.base_unit.code},
+                                headers={'Cache-Control': 'no-store'})
+            except PermissionError as error:
+                return Response({'detail': str(error)}, status=403)
+            except ValidationError:
+                return Response({'detail': 'Chưa đủ dự báo POS, chính sách, nguồn hoặc nhu cầu hợp lệ.'}, status=409)
+        if is_local_staff(request.user):
+            return _own_proposals(request, source, kind)
         if kind == Kind.PURCHASE and request.query_params.get('preview') == '1':
             sku = request.query_params.get('sku', '').strip()
             if not sku or len(sku) > 128:
@@ -149,7 +228,7 @@ class ReplenishmentProposalView(APIView):
                 request.user, CREATE, source, [store.stock_location for store in stores],
             )
             return Response(result, headers={'Cache-Control': 'no-store'})
-        granted = StaffLocationGrant.objects.filter(user=request.user).values('location_id')
+        granted = points_for(request.user).values('pk')
         outside = StockLocation.objects.exclude(pk__in=granted)
         items = ReplenishmentProposal.objects.filter(source=source, kind=kind).exclude(destinations__in=outside)
         items = items.select_related('source', 'created_by', 'reviewed_by').prefetch_related(

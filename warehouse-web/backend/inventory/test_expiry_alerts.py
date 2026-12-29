@@ -110,3 +110,16 @@ class ExpiryAlertTests(TestCase):
         self.assertIn(self.client.get('/api/inventory/expiry-alerts/').status_code, (401, 403))
         self.client.force_login(self.user)
         self.assertEqual(self.get().json()['count'], 0)
+
+    def test_refresh_reads_new_lot_and_new_expiry_from_database(self):
+        self.client.force_login(self.user)
+        self.assertEqual(self.get('?q=p').json()['count'], 0)
+        new_lot = self.lot(30)
+        first = self.get('?q=p').json()['results']
+        self.assertEqual([(row['lot_id'], row['level']) for row in first], [(new_lot.pk, 'WARNING')])
+        StockLot.objects.filter(pk=new_lot.pk).update(expires_on=date(2026, 11, 30))
+        updated = self.get('?q=HÀNG+CÓ').json()['results']
+        self.assertEqual([(row['lot_id'], row['remaining_days'], row['level']) for row in updated],
+                         [(new_lot.pk, 7, 'URGENT')])
+        self.assertEqual(self.get('?q=ot-30&level=URGENT').json()['count'], 1)
+        self.assertEqual(self.get('?q=not-found').json()['count'], 0)
